@@ -6,6 +6,7 @@
 
 const axios = require('axios');
 const { slackMessageAllText } = require('./conversation-policy');
+const { getBanterGif } = require('./banter-gifs');
 const { SLACK_TABLE_FORMATTING_INSTRUCTION, normalizeSlackMrkdwn,
   formatSlackMessagePayload } = require('./table-format');
 
@@ -194,7 +195,7 @@ async function resolveSlackUserByName(name) {
 }
 
 // Post a requested Slack reply to a channel or user, threaded if given.
-async function postSlackMessageReceipt(target, text, threadTs, { post = axios.post } = {}) {
+async function postSlackMessageReceipt(target, text, threadTs, { post = axios.post, head = axios.head, gifId = null } = {}) {
   if (!target || !text) return { ok: false, error: 'target and text are required' };
   let channelId = target;
   if (String(target).startsWith('U')) {
@@ -204,12 +205,27 @@ async function postSlackMessageReceipt(target, text, threadTs, { post = axios.po
     channelId = dm?.data?.channel?.id || target;
   }
   const payload = { channel: channelId, ...formatSlackMessagePayload(text) };
+  let attachedGif = null;
+  const gif = getBanterGif(gifId);
+  if (gif) {
+    // Probe only a fixed reviewed URL, with no Slack credentials or conversation in the request.
+    // A missing image falls back BEFORE posting; never double-send after uncertain delivery.
+    const image = await head(gif.url, { timeout: 2000, maxRedirects: 0 }).catch(() => null);
+    if (image?.status === 200 && /^image\/gif(?:;|$)/i.test(image.headers?.['content-type'] || '')) {
+      payload.blocks = [{ type: 'image', image_url: gif.url, alt_text: gif.alt }];
+      payload.text = `${payload.text} [GIF: ${gif.alt}]`;
+      payload.unfurl_links = false;
+      payload.unfurl_media = false;
+      attachedGif = gif.id;
+    }
+  }
   if (threadTs) payload.thread_ts = threadTs;
   const r = await post('https://slack.com/api/chat.postMessage', payload, {
     headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeout: 5000,
   }).catch(e => ({ data: { ok: false, error: e.message } }));
   return { ok: r.data?.ok === true, channel: r.data?.channel || channelId,
     ts: r.data?.ts || null, error: r.data?.error || null,
+    ...(attachedGif ? { gif_id: attachedGif } : {}),
     retry_safe: ['invalid_auth', 'token_revoked', 'not_authed', 'account_inactive',
       'channel_not_found', 'not_in_channel', 'missing_scope', 'is_archived',
       'ratelimited', 'msg_too_long', 'no_text'].includes(r.data?.error) };

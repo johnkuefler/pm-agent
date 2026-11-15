@@ -29,6 +29,28 @@ Social replies do not join an operational thread or create a task session.
   sensitive topics, frustration, and jokes nobody responded to.
 - Replies stay inline in channel conversation, or inside an existing thread.
 
+## Occasional GIFs and personality
+
+On 30% of otherwise eligible evaluations, Nora can choose from four reviewed
+reactions: Kermit typing, Gatsby's toast, a computer thumbs-up, and a bewildered
+blink. This is an opportunity, not a posting probability or quota: the model still
+chooses silence, plain text, or a precisely fitting GIF. Her voice mixes dry
+understatement, playful confidence, and self-deprecation without a fixed catchphrase.
+Exact repeated punchlines from the recent conversation are suppressed.
+
+A GIF replaces the visible text in one bot message, using Slack's
+[image block](https://docs.slack.dev/reference/block-kit/blocks/image-block/).
+The short text reply stays in the accessible notification fallback. A fixed alt
+description accompanies each image. An unavailable GIF falls back to text before
+posting. There is no second message or automatic retry after an uncertain send.
+
+GIFs consume the same banter allowance and have extra durable limits: at most one
+per rolling 24 hours, three intervening text replies, and no consecutive reuse of
+the same reaction. A reserved or uncertain GIF attempt consumes this allowance too.
+The model receives IDs and descriptions, never URLs; the transport accepts only
+those reviewed IDs. No live GIF search, API key, or sharing of Slack conversation
+with a GIF search provider is involved. Media is hosted by GIPHY.
+
 The existing financial-content scrubber applies regardless of who triggered the
 reply. Financial messages are excluded from context. Output with links, mentions,
 execution claims, or more than 350 characters is suppressed.

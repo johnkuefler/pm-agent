@@ -11,6 +11,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nora-banter-'));
 Object.assign(process.env, { NORA_DATA_DIR: dataDir, NORA_TEST_MODE: '1', DATABASE_URL: '',
   NORA_API_KEY: 'test-key', SLACK_SIGNING_SECRET: 'test-secret', SLACK_BOT_TOKEN: 'test-bot-token',
   NORA_PM_TEAM_BANTER_ENABLED: 'true', ANTHROPIC_API_KEY: 'test-model-key' });
+// The production runtime captures its randomness dependency during construction.
+test.mock.method(Math, 'random', () => 0);
 const runtime = require('../../server');
 let base;
 test.before(async () => {
@@ -22,8 +24,12 @@ test.after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-test('signed untagged Slack events reach the bot-only social path once without any work tools', async t => {
+test('signed untagged Slack events deliver one bot GIF reply without any work tools', async t => {
   const sent = [], models = [], unexpected = [];
+  t.mock.method(axios, 'head', async url => {
+    assert.equal(url, 'https://media.giphy.com/media/XIqCQx02E1U9W/giphy.gif');
+    return { status: 200, headers: { 'content-type': 'image/gif' } };
+  });
   t.mock.method(axios, 'get', async url => {
     if (url.startsWith('https://slack.com/api/conversations.history?')) return { data: { ok: true, messages: [] } };
     unexpected.push(url);
@@ -33,7 +39,7 @@ test('signed untagged Slack events reach the bot-only social path once without a
     if (url === 'https://api.anthropic.com/v1/messages') {
       models.push(payload);
       return { data: { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({
-        reply: 'My fantasy roster is mostly backup connectors.', participation: 'unprompted',
+        reply: 'My fantasy roster is mostly backup connectors.', participation: 'unprompted', gif: 'typing',
       }) }] } };
     }
     if (url === 'https://slack.com/api/chat.postMessage') {
@@ -68,10 +74,14 @@ test('signed untagged Slack events reach the bot-only social path once without a
   assert.equal(sent.length, 1);
   assert.equal(sent[0].channel, 'C031HHSBM1Q');
   assert.equal(sent[0].thread_ts, undefined);
+  assert.equal(sent[0].blocks.length, 1);
+  assert.equal(sent[0].blocks[0].type, 'image');
+  assert.match(sent[0].blocks[0].alt_text, /Kermit/);
   assert.equal(models.length, 1);
   assert.equal(models[0].tools, undefined);
   assert.deepEqual(unexpected, []);
   const markers = JSON.parse(fs.readFileSync(path.join(dataDir, 'nora-markers.json'), 'utf8'));
   assert.equal(markers['slack-banter:C031HHSBM1Q'].last_reply_ts, '123.456');
   assert.equal(markers['slack-banter:C031HHSBM1Q'].unprompted_count, 1);
+  assert.equal(markers['slack-banter:C031HHSBM1Q'].last_reply_gif_id, 'typing');
 });

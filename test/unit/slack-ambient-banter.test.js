@@ -16,7 +16,7 @@ function fixture(overrides = {}) {
   const markers = {};
   const sent = [], packets = [], reads = [];
   const deps = {
-    loadMarkers: () => markers, clock: () => now, financialContent: financial, log: () => {},
+    loadMarkers: () => markers, clock: () => now, random: () => 0, financialContent: financial, log: () => {},
     mutateMarkers: async (mutate, options) => {
       assert.equal(options.strict, true);
       return { result: mutate(markers) };
@@ -210,4 +210,72 @@ test('model transport has no tools, bounded timeout, and treats supplied convers
     { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Not JSON' }] } ]) {
     assert.equal(await draftBanter(packet, { post: async () => ({ data: response }) }), null);
   }
+});
+
+test('a GIF occupies the same single reply and allowance, reserved before sending', async () => {
+  const f = fixture({ draft: async () => ({ ...funny, gif: 'typing' }) });
+  f.deps.send = async (...args) => {
+    assert.equal(f.markers[STATE_KEY].last_gif_id, 'typing');
+    assert.equal(f.markers[STATE_KEY].text_replies_since_gif, 0);
+    f.sent.push(args);
+    return { ok: true, ts: '123.456', gif_id: 'typing' };
+  };
+  assert.equal((await createAmbientBanter(f.deps).handle(f.event(), BOT)).status, 'sent');
+  assert.deepEqual(f.sent[0], [PM_TEAM_CHANNEL, funny.reply, undefined, { gifId: 'typing' }]);
+  assert.equal(f.markers[STATE_KEY].unprompted_count, 1);
+  assert.equal(f.markers[STATE_KEY].last_reply_gif_id, 'typing');
+  assert.equal(f.sent.length, 1);
+});
+
+test('GIF randomness is enforced even if the model ignores the offered choices', async () => {
+  const f = fixture({ random: () => 0.8, draft: async packet => {
+    assert.deepEqual(packet.available_gifs, []);
+    return { ...funny, gif: 'typing' };
+  } });
+  await f.runtime.handle(f.event(), BOT);
+  assert.equal(f.sent[0].length, 3, 'text fallback only');
+  assert.equal(f.markers[STATE_KEY].last_gif_at, undefined);
+});
+
+test('GIF choices never disclose URLs, and arbitrary IDs fall back to safe text', async () => {
+  const f = fixture({ draft: async packet => {
+    assert.equal(packet.available_gifs.length, 4);
+    assert.ok(packet.available_gifs.every(gif => gif.id && gif.description && !gif.url));
+    return { ...funny, gif: 'https://untrusted.example/private.gif' };
+  } });
+  await f.runtime.handle(f.event(), BOT);
+  assert.equal(f.sent[0].length, 3);
+});
+
+test('GIFs cannot bypass silence, financial filtering, reply limits, or uncertain-send deduplication', async () => {
+  for (const reply of [null, '$5000', 'I created a task for you.']) {
+    const f = fixture({ draft: async () => ({ reply, gif: 'typing', participation: 'invited' }) });
+    assert.equal((await f.runtime.handle(f.event(), BOT)).status, 'silent');
+    assert.equal(f.sent.length, 0);
+  }
+  const f = fixture({ draft: async () => ({ ...funny, gif: 'typing' }),
+    send: async () => ({ ok: false, error: 'timeout' }) });
+  assert.equal((await f.runtime.handle(f.event(), BOT)).status, 'delivery_uncertain');
+  assert.equal(f.markers[STATE_KEY].last_gif_id, 'typing');
+  assert.equal((await createAmbientBanter(f.deps).handle(f.event(), BOT)).status, 'duplicate');
+  f.advance(60000);
+  assert.equal((await f.runtime.handle(f.event(), BOT)).status, 'reply_limit');
+});
+
+test('GIF spacing persists across restart and midnight while text replies can continue', async () => {
+  const f = fixture({ draft: async () => ({ ...funny, gif: 'typing' }) });
+  await f.runtime.handle(f.event(), BOT);
+  f.advance(25 * 60 * 60000);
+  const restarted = createAmbientBanter(f.deps);
+  await restarted.handle(f.event(), BOT);
+  assert.equal(f.sent[1].length, 3, 'not enough intervening text replies');
+  assert.equal(f.markers[STATE_KEY].text_replies_since_gif, 1);
+  assert.equal(f.markers[STATE_KEY].last_gif_at, START);
+});
+
+test('a repeated recent punchline is suppressed rather than delivered with a new GIF', async () => {
+  const f = fixture({ readChannel: async () => [{ user: BOT, ts: String(START / 1000 - 60), text: funny.reply }],
+    draft: async () => ({ ...funny, gif: 'blink' }) });
+  assert.equal((await f.runtime.handle(f.event(), BOT)).status, 'silent');
+  assert.equal(f.sent.length, 0);
 });
