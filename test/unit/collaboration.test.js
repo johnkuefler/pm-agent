@@ -1,0 +1,218 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { collaborationStore, keyFor } = require('../../src/runtime/collaboration-store');
+const { slackScope, meetingScope } = require('../../src/runtime/access-context');
+const { knowledgeService } = require('../../src/runtime/knowledge-service');
+const { answerKnowledge } = require('../../src/runtime/knowledge-answer');
+const { meetingService } = require('../../src/surfaces/meeting/meeting-service');
+const { meetingIntent, meetingMessage } = require('../../src/surfaces/slack/meeting-commands');
+const { voiceLookup } = require('../../src/surfaces/meeting/live-lookup');
+
+const origin = { team: 'T', user: 'U', channel: 'D', direct: true };
+const cfg = { workspace: 'T', version: 1, actors: { U: { groups: ['make'] }, X: { resources: ['private'] } },
+  groups: { make: { resources: ['wiki','project'], actions: ['meet'] } },
+  channels: { C: { resources: ['wiki'], actions: ['meet'] } },
+  meetingDefault: { resources: ['wiki'] }, resources: { wiki: { type: 'wiki', title: 'Policy',
+    vault: 'shared', link: 'https://agency.example/wiki/{path}' }, project: {}, private: {} } };
+async function fixture(t) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nora-collab-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  return () => collaborationStore({ directory, postgres: () => false });
+}
+test('Make group, actor, workspace, destination and meeting bindings intersect', () => {
+  assert.deepEqual(slackScope(cfg, origin).resources, ['project','wiki']);
+  assert.deepEqual(slackScope(cfg, { ...origin, direct: false, channel: 'C' }).resources, ['wiki']);
+  assert.equal(slackScope(cfg, { ...origin, team: 'other' }), null);
+  assert.equal(slackScope(cfg, { ...origin, user: 'outsider' }), null);
+  assert.deepEqual(meetingScope(cfg, { ...origin, roomId: '123' }).resources, ['wiki']);
+  assert.deepEqual(meetingScope(cfg, { ...origin, user: 'X', roomId: '123' }).resources, []);
+});
+test('wiki scope is checked before contact, on readback and for restricted titles', async t => {
+  const old = [process.env.NORA_WIKI_TOKEN, process.env.NORA_WIKI_ORIGIN];
+  process.env.NORA_WIKI_TOKEN = 'fixture';
+  process.env.NORA_WIKI_ORIGIN = 'https://agency.example';
+  t.after(() => ['NORA_WIKI_TOKEN','NORA_WIKI_ORIGIN'].forEach((k,i) => old[i] === undefined ? delete process.env[k] : process.env[k] = old[i]));
+  let scope = slackScope(cfg, origin), calls = 0, revoke = false, sensitive = false;
+  const lookup = knowledgeService({ financial: s => s.includes('$95'), get: async (url, options) => {
+    calls++;
+    assert.equal(url, 'https://agency.example/api/wiki/shared/page');
+    assert.equal(options.maxRedirects, 0);
+    if (revoke) scope = null;
+    return { data: { vault: 'shared', path: 'index.md', title: sensitive ? '$95' : 'Approval',
+      edited_at: '2026-12-01', content: 'Approved document' } };
+  } });
+  const args = { resource: 'wiki', documentId: 'index.md' };
+  await assert.rejects(lookup(() => scope, { ...args, resource: 'private' }));
+  await assert.rejects(lookup(() => scope, { ...args, documentId: '../secrets.md' }));
+  assert.equal(calls, 0);
+  assert.equal((await lookup(() => scope, args)).updated, '2026-12-01');
+  sensitive = true;
+  await assert.rejects(lookup(() => scope, args), /financial/);
+  revoke = true;
+  await assert.rejects(lookup(() => scope, args), /Access changed/);
+});
+test('the model can cite a full read but cannot invent a source number', async () => {
+  let round = 0;
+  const answer = await answerKnowledge({ question: 'Who approves?', scopeNow: () => slackScope(cfg, origin),
+    financial: () => false, lookup: async () => ({ resource: 'wiki', documentId: 'a.md', content: 'Sam approves.', title: 'Approvals', url: 'https://example.org/a' }),
+    post: async () => ({ data: { content: ++round === 1 ? [{ type: 'tool_use', name: 'knowledge_read', id: 'a', input: { resource: 'wiki', documentId: 'a.md' } }] :
+      [{ type: 'text', text: '{"answer":"Sam approves.","citations":[1]}' }] } }) });
+  assert.equal(answer.sources[0].documentId, 'a.md');
+  await assert.rejects(answerKnowledge({ question: 'who?', scopeNow: () => slackScope(cfg, origin), financial: () => false,
+    post: async () => ({ data: { content: [{ type: 'text', text: '{"answer":"Sam","citations":[3]}' }] } }) }), /citation/);
+});
+test('room and bot receipts survive restart, repeated requests, admission and explicit mute', async t => {
+  const fresh = await fixture(t);
+  let created = 0, joined = 0, now = 100000;
+  const deps = { authorized: () => true, ready: () => true, now: () => now, zoom: { create: async () => {
+    created++; return { id: '123456789', url: 'https://zoom.us/j/123456789', hostReady: true };
+  } }, join: async () => { joined++; if (joined === 1) throw Object.assign(new Error(), { response: { status: 429 } }); return 'bot1'; },
+  recoverBot: async () => null, onMute: async () => {}, notify: async () => {}, leave: async () => {} };
+  let store = fresh(), service = meetingService({ ...deps, store });
+  const input = { origin, requestId: 'event', topic: 'Client handoff' };
+  const [a,b] = await Promise.all([service.request(input),service.request(input)]);
+  assert.equal(a,b);
+  await service.advance(a);
+  assert.equal((await store.read(a)).state, 'room_created');
+  now += 61000;
+  store = fresh(); service = meetingService({ ...deps, store });
+  await service.tick();
+  assert.equal(created, 1); assert.equal(joined, 2);
+  assert.equal((await store.read(a)).state, 'bot_requested');
+  assert.equal(await service.request({ ...input, requestId: 'other', url: 'https://zoom.us/j/123456789?pwd=another' }), a);
+  await service.status('bot1','in_waiting_room',new Date(now).toISOString());
+  assert.equal((await store.read(a)).state, 'waiting_for_admission');
+  now++;
+  await service.status('bot1','in_call_recording',new Date(now).toISOString());
+  await service.control(a,'mute',origin);
+  await assert.rejects(service.control(a,'end',{ ...origin, user: 'another' }));
+  assert.equal((await service.forBot('bot1')).muted, true);
+  await service.control(a,'end',origin);
+  await service.status('bot1','call_ended',new Date(now + 1).toISOString());
+  assert.equal((await store.read(a)).state, 'ended');
+  const next = await service.request({ ...input, requestId: 'next', url: 'https://zoom.us/j/123456789' });
+  assert.notEqual(next,a);
+});
+test('calendar cancellation removes the scheduled bot and an explicit Slack invitation adopts a recurring occurrence', async t => {
+  const { calendarCollaboration } = require('../../src/surfaces/meeting/calendar-collaboration');
+  const prev = process.env.NORA_ZOOM_ENABLED; process.env.NORA_ZOOM_ENABLED = '1';
+  t.after(() => { if (prev === undefined) delete process.env.NORA_ZOOM_ENABLED; else process.env.NORA_ZOOM_ENABLED = prev; });
+  const fresh = await fixture(t), store = fresh(), leaves = [];
+  let counter = 0;
+  const svc = meetingService({ store, now: () => Date.parse('2026-12-05T20:00:00Z'), ready: () => true, authorized: () => true,
+    notify: async () => {}, onMute: async () => {}, leave: async bot => leaves.push(bot), join: async () => 'bot-' + ++counter });
+  const config = { ...cfg, calendarOrigin: { user: 'U', channel: 'C' } };
+  const event = { id: 'evt', start_time: '2026-12-05T20:00:00Z', meeting_url: 'https://zoom.us/j/123456789' };
+  await calendarCollaboration(svc, config, event);
+  assert.equal((await svc.forBot('bot-1')).muted, true);
+  const key = await svc.request({ origin, requestId: 'user', url: event.meeting_url });
+  assert.equal((await store.read(key)).muted, false); assert.equal(counter, 1);
+  await calendarCollaboration(svc, config, { ...event, start_time: '2026-12-12T20:00:00Z' });
+  await calendarCollaboration(svc, config, { id: 'evt', cancelled: true });
+  assert.deepEqual(leaves, ['bot-2']);
+  assert.equal((await svc.forBot('bot-2')).state, 'cancelled');
+  assert.equal((await svc.forBot('bot-1')).muted, false);
+});
+test('uncertain Zoom creation reconciles against the request receipt before any further create', async t => {
+  const fresh = await fixture(t); let now = 1000, created = 0, recovered = 0;
+  const store = fresh();
+  const svc = meetingService({ store, now: () => now, authorized: () => true, ready: () => true, notify: async () => {},
+    zoom: { create: async () => { created++; throw new Error('timeout'); }, recover: async () => {
+      recovered++; return { id: '123', url: 'https://zoom.us/j/123456789', hostReady: true };
+    } }, join: async () => 'bot' });
+  const key = await svc.request({ origin, requestId: 'one' });
+  await svc.advance(key); now += 16000; await svc.advance(key);
+  assert.equal(created, 1); assert.equal(recovered, 1); assert.equal((await store.read(key)).bot, 'bot');
+});
+test('an unknown Slack post outcome is recovered and later status edits the same message', async t => {
+  const { meetingStatus } = require('../../src/surfaces/slack/meeting-status');
+  const fresh = await fixture(t);
+  const key = keyFor('meeting', 'status');
+  let now = 100000, clientId, posts = 0, updates = 0;
+  await fresh().update(key, () => ({ origin, created: now, state: 'requested', topic: 'Handoff' }));
+  const restart = () => meetingStatus({ store: fresh(), permitted: () => true, serialize: (_key, work) => work(), now: () => now,
+    slack: async (method, payload) => {
+      if (method === 'chat.postMessage') { posts++; clientId = payload.client_msg_id; throw new Error('Receipt lost'); }
+      if (method === 'conversations.history') return { messages: [{ client_msg_id: clientId, ts: '10.1' }] };
+      assert.equal(method, 'chat.update'); assert.equal(payload.ts, '10.1'); updates++;
+    } });
+  await restart()(key);
+  now += 21000;
+  await restart()(key);
+  await restart()(key);
+  assert.equal(posts, 1);
+  assert.equal(updates, 1);
+  await fresh().update(key, r => ({ ...r, state: 'ended' }));
+  await restart()(key);
+  assert.equal(updates, 2);
+  assert.equal((await fresh().read(key)).messageTs, '10.1');
+});
+test('signed participant metadata gates mixed audio and never trusts the display name', () => {
+  const { applyParticipantEvent, humanSpeaking } = require('../../src/surfaces/meeting/participant-audio');
+  let sequence = 1000, resets = 0, greetings = 0;
+  const session = { resetVoiceAudience: () => resets++, greetHuman: () => greetings++ };
+  const event = (action, id, conf_user_id) => applyParticipantEvent(session, { event: 'participant_events.' + action,
+    data: { data: { timestamp: { absolute: new Date(sequence++).toISOString() },
+      participant: { id, name: 'Approved Human', extra_data: { zoom: { conf_user_id } } } } } }, { humanZoomAccounts: ['verified'] });
+  event('join', 1, 'verified'); event('speech_on', 1, 'verified');
+  assert.equal(humanSpeaking(session), true);
+  event('join', 2, 'unknown'); event('speech_on', 2, 'unknown');
+  assert.equal(humanSpeaking(session), false);
+  assert.equal(resets, 1); assert.equal(greetings, 1);
+  event('leave', 2, 'unknown');
+  assert.equal(humanSpeaking(session), true);
+  event('speech_off', 1, 'verified');
+  assert.equal(humanSpeaking(session), false);
+});
+test('only the original requester can confirm a delivered task preview while it remains current', async t => {
+  const { scopedTasks } = require('../../src/surfaces/slack/scoped-task');
+  const fresh = await fixture(t), messages = [], store = fresh();
+  let verified = 0;
+  const scopeNow = () => ({ revision: 'v1', actions: ['task'], resources: ['p'],
+    catalog: { p: { type: 'teamwork', projectId: '1', title: 'Project', tasklists: { 2: 'Review' } } } });
+  const fields = { project_id: '1', tasklist_id: '2', name: 'Review', start_date: '2026-12-10',
+    due_date: '2026-12-11', assignee_ids: ['3'], estimate_minutes: 20 };
+  const handle = scopedTasks({ store, financial: () => false, post: async () => ({ data: { content: [{ type: 'text', text: JSON.stringify(fields) }] } }),
+    identity: async user => { verified++; return { id: user, deleted: true }; } });
+  const turn = (user, text) => handle({ origin: { ...origin, user }, scopeNow, text,
+    publish: async msg => { messages.push(msg); return { ok: true }; } });
+  await turn('U', 'Create a task');
+  assert.match(messages.at(-1), /Create this task/);
+  assert.equal(await turn('someone-else', 'yes'), false); assert.equal(verified, 0);
+  await turn('U', 'yes'); assert.equal(verified, 1); assert.match(messages.at(-1), /verify the requester/);
+  assert.equal(await turn('U', 'What about Friday?'), false);
+  assert.equal(await turn('U', 'yes'), false); assert.equal(verified, 1);
+});
+test('natural meeting commands and controls expose only guest URLs', () => {
+  assert.equal(meetingIntent('let’s talk through it.').mode, 'conversation');
+  assert.equal(meetingIntent('take notes on this call: https://zoom.us/j/123456789').mode, 'listen');
+  assert.equal(meetingIntent('join https://zoom.us/j/123456789 --listen', true).mode, 'listen');
+  assert.equal(meetingIntent('https://zoom.us/j/123456789'), null);
+  assert.equal(meetingIntent('join https://zoom.us/s/123456789?zak=host', true), null);
+  const message = meetingMessage('key', { state:'in_call', muted: false, bot:'b', topic:'x', room:{ url:'https://zoom.us/j/123456789' } });
+  assert.equal(message.blocks[1].elements.length,3);
+});
+test('a changed voice question, mute or scope revocation suppresses late speech and links', async t => {
+  const fresh = await fixture(t);
+  for (const kind of ['question','mute','revoked']) {
+    const store = fresh(); let grant = { revision:'v1' }, available = true, resolve, started;
+    const entered = new Promise(r => { started = r; }); const sent = [];
+    const live = voiceLookup({ bot:kind, store, scopeNow:() => grant, available:() => available,
+      send:e => sent.push(e.type), references:async () => sent.push('links'),
+      answer:() => { started(); return new Promise(r => { resolve = r; }); } });
+    live.hear({ type:'session.input_transcript.delta',delta:'Who approves?',start_ms:0,end_ms:800 });
+    const request = live.delegate({ delegation:{ id:'q',target:'client' } });
+    await entered;
+    if (kind === 'question') live.hear({ type:'session.input_transcript.delta',delta:'What about B?',start_ms:1500,end_ms:1900 });
+    if (kind === 'mute') available = false;
+    if (kind === 'revoked') grant = null;
+    resolve({ text:'sensitive result',sources:[{}] }); await request;
+    assert.deepEqual(sent,['session.thinking.append']);
+    assert.equal((await store.read(keyFor('lookup',[kind,'q']))).status,'cancelled');
+  }
+});

@@ -69,6 +69,9 @@ const { createRecallTranscriptRecoveryRuntime } = require('./src/surfaces/meetin
 const { createRecallWebhookVerificationMiddleware } = require('./src/surfaces/meeting/recall-verification');
 const { createGptLiveMeetingRelay, DEFAULT_MODEL: MEETING_VOICE_MODEL } = require('./src/surfaces/meeting/gpt-live-relay');
 const { createMeetingAssistance } = require('./src/surfaces/meeting/assistance-runtime');
+const { createCollaboration } = require('./src/runtime/collaboration');
+const { recallAdapter } = require('./src/integrations/collaboration-recall');
+const { desktopRoom } = require('./src/surfaces/meeting/desktop-transport');
 const { registerMeetingChatControls, parseNoraMuteCommand } = require('./src/surfaces/meeting/chat-controls');
 // Slack surface. Extracted from this file; see CLAUDE.md for why new Slack code belongs in
 // src/surfaces/slack/ rather than here.
@@ -1075,7 +1078,9 @@ function normalizeMeetingVoiceTokens(records, now = Date.now()) {
     const createdAt = Date.parse(record.created_at);
     if (!record.bot_id || !Number.isFinite(createdAt)) continue;
     if (createdAt > now + 60 * 60 * 1000 || now - createdAt > MEETING_VOICE_TOKEN_MAX_AGE_MS) continue;
-    active[token] = { bot_id: String(record.bot_id), created_at: new Date(createdAt).toISOString() };
+    active[token] = { bot_id: String(record.bot_id), created_at: new Date(createdAt).toISOString(),
+      ...(record.meetingKey ? { meetingKey: record.meetingKey } : {}),
+      ...(typeof record.muted === 'boolean' ? { muted: record.muted } : {}) };
   }
   return active;
 }
@@ -1108,9 +1113,9 @@ function resolveMeetingVoiceBotId(token) {
   return typeof record === 'string' ? record : record?.bot_id || null;
 }
 
-function registerMeetingVoiceToken(token, botId) {
+function registerMeetingVoiceToken(token, botId, meetingKey = null) {
   if (!token || !botId) return;
-  sessionTokens[token] = { bot_id: botId, created_at: new Date().toISOString() };
+  sessionTokens[token] = { bot_id: botId, created_at: new Date().toISOString(), ...(meetingKey ? { meetingKey } : {}) };
 }
 
 function revokeMeetingVoiceTokens(botId) {
@@ -1162,7 +1167,12 @@ const meetingVoiceRelay = createGptLiveMeetingRelay({
   server,
   apiKey: process.env.OPENAI_API_KEY,
   resolveBotId: resolveMeetingVoiceBotId,
-  getSession: botId => sessions[botId] || (sessions[botId] = newSession()),
+  voiceAccess: (bot, token) => collaboration.voice(bot, sessionTokens[token]),
+  getSession: (botId, token) => {
+    const session = sessions[botId] || (sessions[botId] = newSession());
+    if (typeof sessionTokens[token]?.muted === 'boolean') session.muted = sessionTokens[token].muted;
+    return session;
+  },
   getContext: botId => meetingAssistance.voiceContext(botId),
   voice: process.env.NORA_MEETING_VOICE || 'gleam',
 });
@@ -1193,10 +1203,19 @@ function extractMeetingUrl(text) {
 
 // Core join logic, shared by the dashboard and Slack. Recall records the transcript while the
 // webpage audio bridge lets GPT-Live answer participants who explicitly address Nora.
-async function startMeetingJoin({ meeting_url, source = 'manual_join', host, context = '' }) {
+async function startMeetingJoin({ meeting_url, source = 'manual_join', host, context = '', meetingKey = null, token = null, joinAt = null }) {
   if (!meeting_url) throw new Error('meeting_url is required');
-  const sessionToken = issueMeetingVoiceToken();
+  if (desktopRoom(meeting_url)) throw new Error('The dedicated desktop is the participant for this test room.');
+  const sessionToken = token || issueMeetingVoiceToken();
   const botConfig = buildBotConfig(host || publicHost(), 'Nora', sessionToken);
+  if (meetingKey) {
+    botConfig.metadata = { nora_meeting: meetingKey };
+    botConfig.recording_config.realtime_endpoints.at(-1).events.push(...require('./src/surfaces/meeting/participant-audio').EVENTS);
+    const seconds = Math.min(7200, Math.max(30, Number(process.env.NORA_MEETING_IDLE_SECONDS) || 1800));
+    botConfig.automatic_leave = { noone_joined_timeout: seconds, waiting_room_timeout: seconds, everyone_left_timeout: 60,
+      silence_detection: { timeout: seconds, activate_after: 60 } };
+  }
+  if (joinAt && Date.parse(joinAt) > Date.now()) botConfig.join_at = joinAt;
   const botRes = await axios.post(`${RECALL_BASE}/bot/`, { meeting_url, ...botConfig }, {
     headers: { Authorization: `Token ${process.env.RECALL_API_KEY}` },
     timeout: RECALL_JOIN_TIMEOUT_MS,
@@ -1205,7 +1224,7 @@ async function startMeetingJoin({ meeting_url, source = 'manual_join', host, con
   await meetingAssistance.joined(botId, { meeting_url, context }).catch(error => console.warn('Meeting preparation registration:', error.message));
   if (!sessions[botId]) sessions[botId] = newSession();
   if (sessionToken) {
-    registerMeetingVoiceToken(sessionToken, botId);
+    registerMeetingVoiceToken(sessionToken, botId, meetingKey);
     await persistSessionTokens();
   }
   console.log(`✅ Nora meeting bot joined. Bot ID: ${botId} (source: ${source}, voice: ${sessionToken ? MEETING_VOICE_MODEL : 'off'})`);
@@ -1223,6 +1242,14 @@ app.post('/join', requireAuth, async (req, res) => {
   }
 });
 // Dedup window so a redelivered Slack event (or the app posting twice) can't double-join a meeting.
+const recallCollaboration = recallAdapter({ http: axios, base: RECALL_BASE, start: startMeetingJoin, issueToken: issueMeetingVoiceToken,
+  registerToken: registerMeetingVoiceToken, persistTokens: persistSessionTokens, store: () => collaboration.store, sessions: () => sessions });
+const collaboration = createCollaboration({ app, db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
+  transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
+  post: (origin, message) => postSlackMessageReceipt(origin.channel, message, origin.thread), engage: shouldEngageInThread,
+  taskIntake: { get: twApiGet, send: twApiSend, identity: getSlackUserIdentity, loadMarkers, mutateMarkers },
+  desktop: { requireAuth, requireOperatorAuth, issueToken: issueMeetingVoiceToken, registerToken: registerMeetingVoiceToken,
+    persist: persistSessionTokens, revoke: revokeMeetingVoiceTokens, host: publicHost }, ...recallCollaboration, leave: cancelRecallBot });
 const _recentAutoJoin = new Map();
 async function handleSlackAutoJoin(event, link) {
   const now = Date.now();
@@ -1501,8 +1528,7 @@ app.post('/webhook/recall-calendar', verifyRecallDashboard, async (req, res) => 
     const SERVER_HOST = req.get('host');
 
     for (const ev of events) {
-      if (ev.is_deleted) continue;
-      if (!ev.meeting_url) continue;
+      if (ev.is_deleted || !ev.meeting_url) { await collaboration.calendar({ id: ev.id, cancelled: true }); continue; }
 
       // Skip past meetings (end time in the past). Slight grace window for late starts.
       const endTs = ev.end_time ? new Date(ev.end_time).getTime() : null;
@@ -1531,6 +1557,7 @@ app.post('/webhook/recall-calendar', verifyRecallDashboard, async (req, res) => 
       const eventEmails = collectEmails(ev);
       const noraInvited = eventEmails.has(noraEmail);
       if (!noraInvited) {
+        await collaboration.calendar({ id: ev.id, cancelled: true });
         console.log(`📅 Skipping event ${ev.id} — Nora (${noraEmail}) not found. Emails on event: [${[...eventEmails].join(', ') || '(none)'}]`);
         continue;
       }
@@ -1538,10 +1565,12 @@ app.post('/webhook/recall-calendar', verifyRecallDashboard, async (req, res) => 
       // Opt-out keyword in event title
       const title = (ev.raw?.summary || ev.summary || '').toLowerCase();
       if (title.includes('[no-nora]') || title.includes('[skip-nora]')) {
+        await collaboration.calendar({ id: ev.id, cancelled: true });
         console.log(`📅 Skipping event ${ev.id} — opt-out keyword in title`);
         continue;
       }
 
+      if (desktopRoom(ev.meeting_url) || await collaboration.calendar(ev)) continue;
       const sessionToken = issueMeetingVoiceToken();
       const botConfig = buildBotConfig(SERVER_HOST, 'Nora', sessionToken);
 
@@ -1620,7 +1649,11 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
 });
 
 registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
-  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS });
+  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, collaboration, persistMute: async (bot, muted) => {
+    for (const record of Object.values(sessionTokens)) if (record?.bot_id === bot) record.muted = muted;
+    recallCollaboration.onMute(bot, muted);
+    await persistSessionTokens();
+  } });
 // Meeting status updates — track bot_id and clean up
 app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
   res.sendStatus(200);
@@ -1630,6 +1663,7 @@ app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
   console.log('📡 Status webhook:', JSON.stringify(req.body).slice(0, 300));
   const status = parseRecallStatusEvent(req.body);
   const bot_id = status?.bot_id || null;
+  if (bot_id && process.env.NORA_COLLAB_POLICY) await collaboration.meetings.status(bot_id, status.code, status.updated_at).catch(() => console.warn('Meeting status reconciliation pending'));
   if (status?.code === 'done') {
     console.log(`Meeting ended. Cleaning up session ${bot_id}`);
     if (revokeMeetingVoiceTokens(bot_id)) {
@@ -3498,9 +3532,11 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
 
   if (event.bot_id || event.app_id || event.subtype === 'bot_message') {
     const link = authorizedZoomAppLink(body, sourceAttestation, process.env.NORA_ZOOM_APP_DM_BINDINGS);
-    if (link && event.user !== noraBotUserId) await handleSlackAutoJoin(event, link);
+    if (link && event.user !== noraBotUserId && !(await collaboration.botDm(body, link))) await handleSlackAutoJoin(event, link);
     return;
   }
+
+  if (await collaboration.conversations.inbound(body, sourceAttestation)) return;
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;
@@ -3682,6 +3718,7 @@ async function handleSlack(channel, user, text, threadTs, channelType, rootThrea
 async function handleSlackImpl(channel, user, text, threadTs, channelType, rootThreadTs, sessionKey, triggerTs,
   sourceAttestation = null, interactionStartedAt = Date.now(), terminalAtOverride = null,
   inboundVersion = null) {
+  if (!collaboration.legacyTurn(user, channel, channelType === 'im', sourceAttestation?.source_snapshot?.team_id)) return;
   const handlerStartedAt = Date.now();
   const latencyStages = { queue_ms: handlerStartedAt - interactionStartedAt };
   let providerStartedAt = null;
@@ -3824,7 +3861,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     // Pass the recent conversation only to select explicitly named local project context.
     const convText = claudeMessages.slice(-12).map(m => typeof m.content === 'string' ? m.content : '').join(' ');
     const isDirect = true;
-    const financialApproved = isFinancialApproved(user);
+    const financialApproved = channelType === 'im' && isFinancialApproved(user);
     const attachLiveTools = conversationPolicy.attachLiveTools;
     // Absolute end-to-end deadline. Context enrichment above already spent part of this budget;
     // preflights, tool calls, fallback retries, and delivery must share what remains.
@@ -6478,6 +6515,7 @@ async function completePostListenStartup(background) {
   // scoring do not depend on a long startup race.
   processResources.start();
   if (background) {
+    if (process.env.NORA_COLLAB_POLICY) scheduleRecurringRuntimeJob('collaboration', 30000, args => collaboration.tick(args), { initialDelayMs: 1000, timeoutMs: 120000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });
     scheduleStartupBackgroundTask('startup transcript date backfill', 8000, () => backfillTranscriptDates());

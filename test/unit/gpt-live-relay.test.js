@@ -15,9 +15,9 @@ test('meeting voice is pinned to GPT-Live 1.1 with a feminine North American voi
   assert.equal(DEFAULT_VOICE, 'gleam');
 });
 
-test('meeting voice prompt keeps Nora quiet unless directly addressed', () => {
+test('unmuted meeting voice accepts follow-ups and preserves read-only constraints', () => {
   assert.match(MEETING_VOICE_INSTRUCTIONS, /Stay silent by default/i);
-  assert.match(MEETING_VOICE_INSTRUCTIONS, /explicitly says Nora/i);
+  assert.match(MEETING_VOICE_INSTRUCTIONS, /without requiring your name/i);
   assert.match(MEETING_VOICE_INSTRUCTIONS, /no tools/i);
   assert.match(MEETING_VOICE_INSTRUCTIONS, /Yield immediately/i);
 });

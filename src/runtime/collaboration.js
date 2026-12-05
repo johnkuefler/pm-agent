@@ -1,0 +1,143 @@
+'use strict';
+
+const axios = require('axios');
+const { meetingStatus } = require('../surfaces/slack/meeting-status');
+const { collaborationStore } = require('./collaboration-store');
+const { policy, slackScope, meetingScope } = require('./access-context');
+const { knowledgeService } = require('./knowledge-service');
+const { answerKnowledge } = require('./knowledge-answer');
+const { zoomMeetings } = require('../integrations/zoom-meetings');
+const { meetingService } = require('../surfaces/meeting/meeting-service');
+const { voiceLookup } = require('../surfaces/meeting/live-lookup');
+const { scopedConversations } = require('../surfaces/slack/scoped-conversation');
+const { registerCommands } = require('../surfaces/slack/meeting-commands');
+
+function createCollaboration({ app, db, directory, financial, twGet, transcript, serialize, track, botId,
+  join, recoverBot, observe, leave, onMute, chat, post, engage, taskIntake, desktop }) {
+  const store = collaborationStore({ db, directory });
+  const scope = origin => slackScope(policy(), origin);
+  const knowledge = knowledgeService({ financial, twGet, transcript });
+  const answer = options => answerKnowledge({ ...options, financial, lookup: knowledge });
+  const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
+  const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
+    process.env.NORA_ZOOM_CLIENT_ID && process.env.NORA_ZOOM_CLIENT_SECRET);
+  const permitted = origin => Boolean(scope(origin)?.actions.includes('meet'));
+  async function slack(method, body, verb = 'post') {
+    const { data } = await axios.request({ method: verb, url: 'https://slack.com/api/' + method,
+      ...(verb === 'get' ? { params: body } : { data: body }), headers: { Authorization: 'Bearer ' + process.env.SLACK_BOT_TOKEN }, timeout: 5500 });
+    if (!data.ok) throw new Error('Slack could not deliver the meeting status.');
+    return data;
+  }
+  const notify = meetingStatus({ store, serialize, permitted, slack });
+  const meetings = meetingService({ store, zoom: zoomMeetings(), join, recoverBot, observe, leave, onMute, notify, authorized, permitted, ready });
+  async function reserve(origin, requestId, intent) {
+    if (intent.topic && financial(intent.topic)) throw new Error('This topic is restricted.');
+    const key = await meetings.request({ origin, requestId, ...intent });
+    const m = await store.read(key);
+    const sharedRequest = m && (m.origin.user !== origin.user || m.origin.channel !== origin.channel ||
+      (m.origin.thread || '') !== (origin.thread || ''));
+    return { key, sharedRequest };
+  }
+  async function run(key) {
+    await notify(key);
+    await meetings.advance(key);
+  }
+  function unavailable(origin, intent) {
+    return authorized(origin) && !intent.url && !ready() ? 'The Zoom host has not been verified for calls without a host present.' :
+      'I could not start a meeting with the current access and configuration.';
+  }
+  async function command(origin, requestId, intent) {
+    let admission;
+    try { admission = await reserve(origin, requestId, intent); }
+    catch { await post(origin, unavailable(origin, intent)); return; }
+    if (admission.sharedRequest) {
+      if (authorized(origin)) await post(origin, 'Nora already has a request for the Zoom link you supplied.');
+      return;
+    }
+    await run(admission.key);
+  }
+  registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope });
+  require('../surfaces/meeting/desktop-transport').registerDesktop(app, { store, policy, scope, onMute, ...desktop });
+  const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ store, financial, ...taskIntake });
+  const conversations = scopedConversations({ policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
+  async function voice(bot, tokenRecord) {
+    if (!tokenRecord?.meetingKey) return null;
+    const key = tokenRecord.meetingKey;
+    const m = await store.read(key);
+    if (!m || m.ending || m.expires <= Date.now() || (m.bot && m.bot !== bot) || ['ended','cancelled','failed'].includes(m.state)) throw new Error('Meeting has ended.');
+    const scopeNow = () => meetingScope(policy(), { ...m.origin, roomId: m.room.id });
+    const isDesktop = key.startsWith('collab:desktop:');
+    const allowAudio = session => isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
+    const shared = scopeNow();
+    const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
+    const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
+    const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
+    return { mode: m.mode, muted: m.muted, key, scopeNow, context, allowAudio, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+      async greet() {
+        const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
+          ? { ...cur, greeted: true } : null);
+        return claim.changed;
+      },
+      mute: async () => {
+        const until = Date.now() + 60000;
+        await store.update(key, cur => cur.state === 'ended' ? null : { ...cur, muted: true, quietUntil: until });
+        await onMute(bot, true);
+        const timer = setTimeout(() => resumeQuiet(key, until).catch(() => {}), 60000);
+        timer.unref?.();
+      },
+      bridge: opts => voiceLookup({ ...opts, bot, store, answer, scopeNow,
+        available: () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1' && authorized(m.origin) && opts.available(),
+        references: async (sources, active) => {
+          if (!active() || !sources.length) return '';
+          const links = sources.map(s => s.title + ' ' + s.url).join('\n');
+          if (!isDesktop) {
+            try { await chat(bot, links); return 'References are in meeting chat.'; } catch {}
+          }
+          const destination = scope(m.origin);
+          if (active() && !m.origin.calendar && destination && sources.every(s => destination.resources.includes(s.resource))
+            && policy()?.allowOriginReferences === true) {
+            const receipt = await post(m.origin, links);
+            if (receipt?.ok) return 'References are in the originating Slack conversation.';
+          }
+          return 'Reference links could not be posted in this call.';
+        } }),
+    };
+  }
+  async function resumeQuiet(key, until) {
+    const result = await store.update(key, cur => cur?.quietUntil === until && cur.muted && cur.state !== 'ended' && authorized(cur.origin)
+      ? { ...cur, muted: false, quietUntil: null } : null);
+    if (result.changed) {
+      await onMute(result.value.bot, false);
+      if (!key.startsWith('collab:desktop:')) await notify(key);
+    }
+  }
+  let ticking = false;
+  async function tick({ signal } = {}) {
+    if (ticking || !policy()) return;
+    ticking = true;
+    try {
+      for (const kind of ['desktop', 'meeting']) {
+        for (const { key, value } of await store.scan(kind)) {
+          if (value?.quietUntil && value.quietUntil <= Date.now()) await resumeQuiet(key, value.quietUntil);
+        }
+      }
+      await meetings.tick(signal);
+    } finally { ticking = false; }
+  }
+  async function botDm(body, url) {
+    const cfg = policy();
+    if (!cfg) return false;
+    const channel = body.event.channel;
+    const user = cfg.zoomDmOwners?.[channel];
+    const origin = { team: body.team_id, channel, user, direct: true };
+    if (user && authorized(origin)) await command(origin, body.event_id, { url, mode: 'conversation' });
+    return true;
+  }
+  const calendar = event => require('../surfaces/meeting/calendar-collaboration').calendarCollaboration(meetings, policy(), event);
+  function legacyTurn(user, channel, direct, team) {
+    const cfg = policy();
+    return !cfg || conversations.legacy(cfg, { user, channel, direct, team });
+  }
+  return { meetings, command, voice, conversations, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+}
+module.exports = { createCollaboration };

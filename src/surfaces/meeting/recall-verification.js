@@ -47,7 +47,7 @@ function createRecallWebhookVerificationMiddleware({ getSecrets, logger = consol
   return function verifyRecallWebhook(req, res, next) {
     const secrets = (typeof getSecrets === 'function' ? getSecrets() : [])
       .filter(Boolean);
-    if (!secrets.length && allowUntilConfigured) return next();
+    if (!secrets.length && allowUntilConfigured && !process.env.NORA_COLLAB_POLICY) return next();
     try {
       verifyRecallWebhookRequest({ headers: req.headers, rawBody: req.rawBody,
         secrets, now: now() });

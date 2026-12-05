@@ -151,7 +151,8 @@ test('scheduled Slack delivery refuses a task without a recorded destination', a
   assert.equal(ctx.getTasks()[0].status, 'pending');
 });
 
-test('recurring delivery deduplicates the old occurrence after rollover and restart', async () => {
+test('recurring delivery deduplicates the old occurrence after rollover and restart', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-09T19:01:00Z') });
   const task = { id: 'recurring', status: 'pending', recurrence: 'every:2:weeks:13:00',
     scheduled_for: '2026-11-09T19:00:00Z', metadata: { destination_channel: 'CAGENDA' } };
   const body = { text: 'Agenda', scope: taskDeliveryScope(task) };
