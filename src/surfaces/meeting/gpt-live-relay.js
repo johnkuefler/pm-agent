@@ -124,6 +124,7 @@ function createGptLiveMeetingRelay({
       session.greetHuman = () => greetHuman().catch(() => {});
       session.resetVoiceAudience = () => { bridge?.cancel(); client.close(1000, 'Meeting audience changed'); };
     }
+    transport.direct = session?.direct === true;
     transports.add(transport);
     if (session) {
       session.voiceClientWs = client;
@@ -131,17 +132,17 @@ function createGptLiveMeetingRelay({
     }
 
     client.send(JSON.stringify({ type: 'nora.session', bot_id: botId, model, voice,
-      portrait: true, animation: process.env.NORA_AVATAR_ANIMATION === '1' }));
+      portrait: true, animation: transport.direct || process.env.NORA_AVATAR_ANIMATION === '1' }));
     client.send(JSON.stringify({ type: 'nora.mute', muted: session?.muted !== false }));
 
     provider.on('open', () => {
-      transport.context = access ? access.context || '' : getContext(botId);
+      transport.context = transport.direct ? '' : access ? access.context || '' : getContext(botId);
       provider.send(JSON.stringify({
         type: 'session.start',
         event_id: `meeting_${crypto.randomUUID()}`,
         session: {
           model,
-          instructions: access ? conversationInstructions(Boolean(process.env.NORA_VOICE_LOOKUPS_ENABLED === '1')) : instructions,
+          instructions: access ? conversationInstructions(Boolean(process.env.NORA_VOICE_LOOKUPS_ENABLED === '1')) : transport.direct ? conversationInstructions(false) : instructions,
           input: transport.context ? [{ type: 'message', role: 'user',
             content: [{ type: 'input_text', text: transport.context }] }] : [],
           audio: {
@@ -189,6 +190,17 @@ function createGptLiveMeetingRelay({
       }
       if (event.type === 'error') {
         logger.error(`GPT-Live meeting voice error for ${botId}:`, event.error?.message || event);
+      }
+      if (transport.direct && event.type === 'session.input_transcript.delta' && event.delta && !transport.heard) {
+        transport.heard = true;
+        logger.log(`Meeting participant speech detected for bot ${botId}`);
+      }
+      if (event.type === 'session.output_audio.delta') {
+        if (session?.muted || session?.voiceClientWs !== client) return;
+        if (transport.direct && !transport.answered) {
+          transport.answered = true;
+          logger.log(`Meeting voice audio returned for bot ${botId}`);
+        }
       }
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(event));
     });
@@ -268,7 +280,7 @@ function createGptLiveMeetingRelay({
 
   function publishContext(botId, context) {
     for (const transport of transports) {
-      if (transport.scoped || transport.botId !== botId || !transport.ready || !context || context === transport.context
+      if (transport.direct || transport.scoped || transport.botId !== botId || !transport.ready || !context || context === transport.context
         || transport.provider.readyState !== WebSocket.OPEN) continue;
       // GPT-Live accepts at most 500 tokens per append. Small chunks keep the payload below that
       // limit even with unusual Unicode. Thinking context never requests an audible announcement.
