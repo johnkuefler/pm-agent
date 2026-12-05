@@ -41,7 +41,7 @@ function createMeetingPortrait(tile, report) {
     tile.replaceChildren(layer);
     try {
       const loaded = await Promise.race([
-        import('/assets/approved-avatar/renderer.js').then(async m => {
+        import('/assets/approved-avatar/renderer.js?v=2').then(async m => {
           controller.signal.throwIfAborted();
           const instance = await m.createRenderer(layer, { signal: controller.signal, onFailure: fallback });
           if (version !== generation) { instance.dispose?.(); throw new Error('Replaced'); }
