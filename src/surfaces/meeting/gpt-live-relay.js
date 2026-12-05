@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 
-const DEFAULT_MODEL = 'gpt-live-1';
+const DEFAULT_MODEL = 'gpt-live-1.1';
 const DEFAULT_VOICE = 'gleam';
 const MAX_AUDIO_MESSAGE_CHARS = 128 * 1024;
 

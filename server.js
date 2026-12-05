@@ -67,7 +67,7 @@ const { parseRecallTranscriptEvent, parseRecallStatusEvent,
   appendUniqueUtterance, mergeKeyedTranscriptHistories } = require('./src/surfaces/meeting/recall-events');
 const { createRecallTranscriptRecoveryRuntime } = require('./src/surfaces/meeting/recall-recovery');
 const { createRecallWebhookVerificationMiddleware } = require('./src/surfaces/meeting/recall-verification');
-const { createGptLiveMeetingRelay } = require('./src/surfaces/meeting/gpt-live-relay');
+const { createGptLiveMeetingRelay, DEFAULT_MODEL: MEETING_VOICE_MODEL } = require('./src/surfaces/meeting/gpt-live-relay');
 const { createMeetingAssistance } = require('./src/surfaces/meeting/assistance-runtime');
 const { registerMeetingChatControls, parseNoraMuteCommand } = require('./src/surfaces/meeting/chat-controls');
 // Slack surface. Extracted from this file; see CLAUDE.md for why new Slack code belongs in
@@ -1163,7 +1163,6 @@ const meetingVoiceRelay = createGptLiveMeetingRelay({
   resolveBotId: resolveMeetingVoiceBotId,
   getSession: botId => sessions[botId] || (sessions[botId] = newSession()),
   getContext: botId => meetingAssistance.voiceContext(botId),
-  model: 'gpt-live-1',
   voice: process.env.NORA_MEETING_VOICE || 'gleam',
 });
 
@@ -1208,7 +1207,7 @@ async function startMeetingJoin({ meeting_url, source = 'manual_join', host, con
     registerMeetingVoiceToken(sessionToken, botId);
     await persistSessionTokens();
   }
-  console.log(`✅ Nora meeting bot joined. Bot ID: ${botId} (source: ${source}, voice: ${sessionToken ? 'gpt-live-1' : 'off'})`);
+  console.log(`✅ Nora meeting bot joined. Bot ID: ${botId} (source: ${source}, voice: ${sessionToken ? MEETING_VOICE_MODEL : 'off'})`);
   return { bot_id: botId, voice_enabled: Boolean(sessionToken) };
 }
 

@@ -10,8 +10,8 @@ const {
   isValidAudioMessage,
 } = require('../../src/surfaces/meeting/gpt-live-relay');
 
-test('meeting voice is pinned to GPT-Live 1 with a feminine North American voice', () => {
-  assert.equal(DEFAULT_MODEL, 'gpt-live-1');
+test('meeting voice is pinned to GPT-Live 1.1 with a feminine North American voice', () => {
+  assert.equal(DEFAULT_MODEL, 'gpt-live-1.1');
   assert.equal(DEFAULT_VOICE, 'gleam');
 });
 
