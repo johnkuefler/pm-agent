@@ -1,5 +1,17 @@
 # Meeting preparation and draft notes
 
+## Zoom app invitations in Slack DMs
+
+An administrator can enable auto-join for an individual DM by setting
+`NORA_ZOOM_APP_DM_BINDINGS` to a comma-separated list of
+`workspace_id:zoom_app_id:zoom_bot_id:dm_channel_id` entries. Verify the app installation and
+the authorized human's DM with Nora in Slack before adding its entry. Remove the entry to
+revoke future auto-joins. An empty setting disables app-triggered joins.
+Nora verifies the Slack signature and accepts participant links under `https://*.zoom.us/j/`
+or `https://zoom.us/j/`. Only the participant passcode is forwarded to the meeting service.
+
+## Preparation and notes
+
 The server checks invited calendar meetings every 30 seconds. When a meeting is within 15 minutes,
 one bounded background job gathers context and asks Claude to prepare a brief. This is separate
 from the hourly task routine. A busy Slack interaction can defer or interrupt preparation.

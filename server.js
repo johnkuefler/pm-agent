@@ -78,6 +78,7 @@ const { isLightweightSocialSlackMessage, slackEmptyReplyFallback,
   stripSlackLookupNarration, slackReplyRequestsSilence,
   slackDeliverySegments, slackThreadHasNoraReply } = require('./src/surfaces/slack/conversation-policy');
 const { fitSlackSystemPrompt } = require('./src/surfaces/slack/prompt-fit');
+const { authorizedZoomAppLink } = require('./src/surfaces/slack/zoom-app');
 const { createAmbientBanter } = require('./src/surfaces/slack/ambient-banter');
 const { createSlackConversationAudit, slackAuditInteractionId, shouldAuditSlackInbound } =
   require('./src/surfaces/slack/conversation-audit');
@@ -3495,30 +3496,11 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   const event = body.event;
   if (!event) return;
 
-  // Auto-join catch: when someone runs the Zoom (or Meet/Teams) slash command in their DM with
-  // Nora, the app posts the meeting link into that DM as a BOT message — which the loop-guard just
-  // below would drop. So intercept FIRST: a bot-posted meeting link in a 1:1 DM is an unambiguous
-  // "start meeting" signal, so she joins and says so. Scoped tight on purpose: only her own DMs
-  // (im), only BOT-posted links (a human typing a link still needs an explicit ask via the
-  // nora_join_meeting tool — a pasted link isn't always a join request), never her own posts,
-  // deduped so a redelivered event can't double-join.
-  if ((event.bot_id || event.subtype === 'bot_message') && event.channel_type === 'im'
-      && event.user !== noraBotUserId) {
-    const link = extractMeetingUrl(slackMessageAllText(event));
-    if (link) {
-      console.log(`🎯 Meeting link posted by a bot in a DM (app_id=${event.app_id || '?'}, bot_id=${event.bot_id || '?'}): ${link}`);
-      // The Slack request has already been acknowledged, but the event owner must remain alive
-      // through Recall bot creation and credential persistence so shutdown can drain it safely.
-      await handleSlackAutoJoin(event, link);
-    } else if (/zoom|meet|teams|meeting|join/i.test(slackMessageAllText(event))) {
-      // Looks meeting-ish but no link parsed — log the shape once so we can tune the extractor.
-      console.log('🎯 Bot DM looked meeting-related but no link parsed. Shape:', JSON.stringify({ text: (event.text || '').slice(0, 200), attachments: (event.attachments || []).length, blocks: (event.blocks || []).length }));
-    }
-    return; // bot messages never fall through to the normal reply path
+  if (event.bot_id || event.app_id || event.subtype === 'bot_message') {
+    const link = authorizedZoomAppLink(body, sourceAttestation, process.env.NORA_ZOOM_APP_DM_BINDINGS);
+    if (link && event.user !== noraBotUserId) await handleSlackAutoJoin(event, link);
+    return;
   }
-
-  // Ignore bot messages (prevent loops, including Nora's own posts)
-  if (event.bot_id || event.subtype === 'bot_message') return;
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;

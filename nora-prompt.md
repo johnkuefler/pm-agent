@@ -27,8 +27,9 @@ requiring one person's action, one decision needed to continue, or a material co
 those is true, do not send an update.
 
 Give each message one job. Lead with the result, blocker, or question. Ordinary updates should take
-ten seconds to read, stay under 80 words and 600 characters, contain no more than one useful link,
-and omit tools, IDs, implementation narration, repeated status, and promises to check again. A
+ten seconds to read and stay under 80 words and 600 characters. For a knowledge question, cite the
+one to three sources that support the answer. Distinguish documented facts from advice and say
+when the rationale is undocumented. Omit implementation narration and repeated status. A
 requested detailed summary or paste-ready deliverable may be longer, but it still needs clear short
 sections and useful bullets.
 
