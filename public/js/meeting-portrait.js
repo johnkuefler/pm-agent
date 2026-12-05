@@ -3,7 +3,7 @@
 // Renderers receive measured output amplitude and presentation state only. They never receive a
 // meeting token, a transcript, an access context or an audio destination.
 function createMeetingPortrait(tile, report) {
-  let renderer, state = 'connecting', generation = 0, frame = 0;
+  let renderer, setup, state = 'connecting', generation = 0, frame = 0;
   function dispose() {
     cancelAnimationFrame(frame);
     frame = 0;
@@ -11,20 +11,39 @@ function createMeetingPortrait(tile, report) {
     renderer = null;
   }
   async function configure({ portrait, animation }) {
-    if (!portrait) return;
     const version = ++generation;
+    setup?.abort();
     dispose();
+    if (!portrait) {
+      delete tile.dataset.portrait;
+      tile.style.backgroundImage = '';
+      tile.textContent = 'N';
+      report('');
+      return;
+    }
+    tile.dataset.portrait = 'true';
+    report('');
     tile.style.backgroundImage = 'url("/assets/nora-profile.png")';
     tile.style.backgroundSize = 'cover';
     tile.textContent = '';
     if (!animation) return;
     let timer;
+    const controller = setup = new AbortController();
+    function fallback() {
+      if (generation !== version) return;
+      generation++;
+      controller.abort();
+      dispose();
+      tile.replaceChildren();
+      report('Static portrait');
+    }
     const layer = document.createElement('div');
     tile.replaceChildren(layer);
     try {
       const loaded = await Promise.race([
         import('/assets/approved-avatar/renderer.js').then(async m => {
-          const instance = await m.createRenderer(layer);
+          controller.signal.throwIfAborted();
+          const instance = await m.createRenderer(layer, { signal: controller.signal, onFailure: fallback });
           if (version !== generation) { instance.dispose?.(); throw new Error('Replaced'); }
           return instance;
         }),
@@ -34,7 +53,7 @@ function createMeetingPortrait(tile, report) {
       renderer = loaded;
       renderer.setState(state);
     } catch {
-      if (generation === version) { generation++; dispose(); tile.replaceChildren(); report('Static portrait'); }
+      fallback();
     } finally { clearTimeout(timer); }
   }
   function setState(value) {

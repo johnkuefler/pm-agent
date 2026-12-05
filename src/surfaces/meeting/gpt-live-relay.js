@@ -131,7 +131,7 @@ function createGptLiveMeetingRelay({
     }
 
     client.send(JSON.stringify({ type: 'nora.session', bot_id: botId, model, voice,
-      portrait: Boolean(access), animation: Boolean(access && process.env.NORA_AVATAR_ANIMATION === '1') }));
+      portrait: true, animation: process.env.NORA_AVATAR_ANIMATION === '1' }));
     client.send(JSON.stringify({ type: 'nora.mute', muted: session?.muted !== false }));
 
     provider.on('open', () => {

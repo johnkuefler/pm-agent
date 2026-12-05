@@ -11,21 +11,54 @@ const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '..');
 (async () => {
   const files = { '/voice-agent': 'meeting-avatar.html', '/assets/js/meeting-portrait.js': 'public/js/meeting-portrait.js',
-    '/assets/nora-profile.png': 'public/nora-profile.png' };
+    '/assets/nora-profile.png': 'public/nora-profile.png',
+    '/assets/approved-avatar/renderer.js': 'public/approved-avatar/renderer.js',
+    '/assets/approved-avatar/nora.glb': 'public/approved-avatar/nora.glb' };
   const server = createServer(async (req,res) => {
     if (!files[req.url]) { res.writeHead(404).end(); return; }
-    res.setHeader('Content-Type', req.url.endsWith('.js') ? 'application/javascript' : req.url.endsWith('.png') ? 'image/png' : 'text/html');
+    const mime = { '.js':'application/javascript', '.png':'image/png', '.glb':'model/gltf-binary' };
+    res.setHeader('Content-Type', mime[path.extname(req.url)] || 'text/html');
     res.end(await fs.readFile(path.join(root, files[req.url])));
   });
   server.listen(0, '127.0.0.1'); await once(server,'listening');
   let browser;
   try {
     browser = await chromium.launch({ executablePath: process.env.NORA_CHROMIUM || undefined,
-      args: ['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--autoplay-policy=no-user-gesture-required'] });
-    const page = await browser.newPage();
+      args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'] });
+    const page = await browser.newPage({ viewport:{ width:900, height:900 }, reducedMotion:'reduce' });
+    await page.route('**/nora.glb', route => route.abort());
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
       window.sockets = [];
+      // Observe the actual morph weights submitted to the GPU. Reduced motion disables blinking
+      // and idle rotation, so any positive weight must come from the rendered speech.
+      const proto = WebGLRenderingContext.prototype;
+      const uniforms = new WeakMap();
+      const locate = proto.getUniformLocation, send = proto.uniform1f, clear = proto.clear;
+      proto.getUniformLocation = function(program,name) {
+        const location = locate.call(this,program,name);
+        if (location) uniforms.set(location,name);
+        return location;
+      };
+      proto.clear = function(mask) { window.frameWeight=0; return clear.call(this,mask); };
+      proto.uniform1f = function(location,value) {
+        if (uniforms.get(location)==='weight') window.frameWeight = Math.max(window.frameWeight,value);
+        return send.call(this,location,value);
+      };
+      navigator.mediaDevices.getUserMedia = async () => {
+        const ctx = new AudioContext(), tone = ctx.createOscillator(), gain = ctx.createGain();
+        window.micGain = gain;
+        gain.gain.value = 0;
+        const out = ctx.createMediaStreamDestination();
+        tone.connect(gain).connect(out); tone.start(); await ctx.resume();
+        return out.stream;
+      };
+      window.speak = () => {
+        const pcm = new Int16Array(24000);
+        for (let i=0; i<pcm.length; i++) pcm[i] = Math.round(6600*Math.sin(2*Math.PI*220*i/24000));
+        const bytes = new Uint8Array(pcm.buffer);
+        window.sockets.at(-1).emit({ type:'session.output_audio.delta', delta:btoa(String.fromCharCode(...bytes)) });
+      };
       class Socket {
         static OPEN = 1;
         constructor() { this.readyState = 1; window.sockets.push(this); setTimeout(() => this.onopen?.(), 0); }
@@ -53,7 +86,29 @@ const root = path.resolve(__dirname, '..');
     await page.evaluate(() => window.sockets.at(-1).emit({ type:'nora.mute', muted:true }));
     assert.match(await page.locator('#status').textContent(), /Voice muted/);
     assert.equal(await page.evaluate(() => playbackContext === null && analyser === null),true);
+    await page.unroute('**/nora.glb');
+    await page.evaluate(() => {
+      const s = window.sockets.at(-1);
+      s.emit({ type:'nora.session', portrait:true, animation:true });
+      s.emit({ type:'nora.mute', muted:false });
+    });
+    await page.waitForFunction(() => window.frameWeight === 0 && !document.querySelector('#status').textContent.includes('Static portrait'));
+    if (process.env.NORA_AVATAR_PREVIEW_PNG) await page.locator('#avatar').screenshot({ path:process.env.NORA_AVATAR_PREVIEW_PNG });
+    await page.evaluate(() => window.speak());
+    await page.waitForFunction(() => window.frameWeight > .2);
+    await page.evaluate(() => { window.micGain.gain.value=.4; });
+    await page.waitForFunction(() => playbackContext === null && window.frameWeight === 0, null, { timeout:2500 });
+    await page.evaluate(() => { window.micGain.gain.value=0; });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => window.speak());
+    await page.waitForFunction(() => window.frameWeight > .2);
+    assert.equal(await page.evaluate(() => {
+      window.sockets.at(-1).emit({ type:'nora.mute', muted:true });
+      return window.frameWeight === 0 && playbackContext === null;
+    }),true);
+    await page.evaluate(() => document.querySelector('.nora-model').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+    await page.waitForFunction(() => !document.querySelector('canvas') && document.querySelector('#status').textContent.includes('Static portrait'));
     assert.deepEqual(errors,[]);
-    console.log('Passed: initialization timeout, manual retry, renderer failure with healthy voice, PCM playback, immediate mute.');
+    console.log('Passed: timeout/retry, static fallback, 3D model load, playback-driven jaw, interruption, synchronous mute and WebGL context loss.');
   } finally { await browser?.close(); server.close(); }
 })().catch(e => { console.error(e.message); process.exitCode = 1; });

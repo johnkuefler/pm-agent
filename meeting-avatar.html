@@ -35,6 +35,27 @@
     .avatar.speaking { box-shadow: 0 22px 70px rgba(0, 0, 0, 0.38), 0 0 0 18px rgba(139, 92, 246, 0.24); transform: scale(1.025); }
     .name { font-size: clamp(30px, 5vw, 52px); font-weight: 700; letter-spacing: -0.03em; }
     .status { font-size: clamp(16px, 2.5vw, 24px); color: #c9c4d8; }
+    .identity:has(.avatar[data-portrait]) {
+      width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center;
+      justify-content: flex-end; gap: 5px; padding: 0 16px max(12px, 2.4vh);
+      background: radial-gradient(ellipse at 46% 30%, #28366b, #101935 62%, #090f24);
+    }
+    .avatar[data-portrait] {
+      width: min(88vw, 79vh, 720px); height: min(88vw, 79vh, 720px); flex: 0 0 auto;
+      border: 0; overflow: hidden; border-radius: 50%; transform: none; margin-bottom: 8px;
+      box-shadow: 0 0 0 1px #7584be55, 0 14px 50px #05091966;
+    }
+    .avatar[data-portrait] > div, .nora-model { display: block; width: 100%; height: 100%; }
+    .nora-studio {
+      background: radial-gradient(circle at 30% 29%, #f5d4b5 0%, #efcfb6 21%, transparent 21.2%),
+        radial-gradient(ellipse at 81% 94%, #8882d2, transparent 56%),
+        linear-gradient(135deg, #7383c8, #455a9d 62%, #394071);
+    }
+    .identity:has(.avatar[data-portrait]) .name { font-size: clamp(17px, 3.8vh, 34px); }
+    .identity:has(.avatar[data-portrait]) .status { font-size: clamp(12px, 2.45vh, 20px); text-align: center; }
+    @media (max-height: 270px) {
+      .avatar[data-portrait] { width: min(76vw, 64vh); height: min(76vw, 64vh); margin: 0; }
+    }
   </style>
 </head>
 <body>
@@ -178,7 +199,11 @@
 
     function connect() {
       clearTimeout(reconnectTimer);
-      if (!sessionToken) { setStatus('Meeting notes. Voice is off.'); return; }
+      if (!sessionToken) {
+        portrait.configure({ portrait: true, animation: false });
+        setStatus('Meeting notes. Voice is off.', 'muted');
+        return;
+      }
       retry.hidden = true;
       const attempt = activeAttempt = { ready: false, captured: false };
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
