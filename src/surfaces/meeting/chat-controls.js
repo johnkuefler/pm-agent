@@ -9,7 +9,7 @@ function parseNoraMuteCommand(text) {
 }
 
 function registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
-  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS }) {
+  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, persistMute }) {
 function setMeetingMuted(botId, muted) {
   if (!botId) return null;
   const session = sessions[botId] || (sessions[botId] = newSession());
@@ -39,11 +39,12 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
 
   const muted = command === 'mute';
   setMeetingMuted(botId, muted);
+  await persistMute?.(botId, muted);
   const speaker = eventData?.participant?.name || 'participant';
   console.log(`Meeting voice ${muted ? 'muted' : 'unmuted'} by ${speaker} for bot ${botId}`);
   const message = muted
     ? 'Muted. Type “Nora unmute” when you want me to speak again.'
-    : 'Voice on. Say “Nora” when you want me.';
+    : 'Voice on. I can hear you.';
   try {
     await axios.post(`${RECALL_BASE}/bot/${botId}/send_chat_message/`, { message }, {
       headers: { Authorization: `Token ${process.env.RECALL_API_KEY}` },

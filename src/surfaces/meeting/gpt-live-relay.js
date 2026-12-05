@@ -77,7 +77,7 @@ function createGptLiveMeetingRelay({
       return;
     }
 
-    const session = getSession(botId);
+    const session = getSession(botId, token);
     for (const oldSocket of [session?.voiceClientWs, session?.voiceProviderWs]) {
       if (oldSocket && (oldSocket.readyState === WebSocket.OPEN
         || oldSocket.readyState === WebSocket.CONNECTING)) {
@@ -93,23 +93,27 @@ function createGptLiveMeetingRelay({
       handshakeTimeout: 10000,
     });
     const transport = { client, provider, botId, ready: false, queuedAudio: [], context: '' };
+    transport.direct = session?.direct === true;
     transports.add(transport);
     if (session) {
       session.voiceClientWs = client;
       session.voiceProviderWs = provider;
     }
 
-    client.send(JSON.stringify({ type: 'nora.session', bot_id: botId, model, voice }));
+    client.send(JSON.stringify({ type: 'nora.session', bot_id: botId, model, voice,
+      ...(transport.direct ? { portrait: true, animation: true } : {}) }));
     client.send(JSON.stringify({ type: 'nora.mute', muted: session?.muted !== false }));
 
     provider.on('open', () => {
-      transport.context = getContext(botId);
+      transport.context = transport.direct ? '' : getContext(botId);
       provider.send(JSON.stringify({
         type: 'session.start',
         event_id: `meeting_${crypto.randomUUID()}`,
         session: {
           model,
-          instructions,
+          instructions: transport.direct
+            ? 'You are Nora, LimeLight Marketing’s AI project-management assistant. Answer ordinary questions and follow-ups naturally. You do not need a wake word. Yield when interrupted. Do not reply to yourself or other bots. You have no company records or tools in this conversation. Never invent client facts, disclose financial information or claim to have performed an external action.'
+            : instructions,
           input: transport.context ? [{ type: 'message', role: 'user',
             content: [{ type: 'input_text', text: transport.context }] }] : [],
           audio: {
@@ -136,6 +140,17 @@ function createGptLiveMeetingRelay({
       }
       if (event.type === 'error') {
         logger.error(`GPT-Live meeting voice error for ${botId}:`, event.error?.message || event);
+      }
+      if (transport.direct && event.type === 'session.input_transcript.delta' && event.delta && !transport.heard) {
+        transport.heard = true;
+        logger.log(`Meeting participant speech detected for bot ${botId}`);
+      }
+      if (event.type === 'session.output_audio.delta') {
+        if (session?.muted || session?.voiceClientWs !== client) return;
+        if (transport.direct && !transport.answered) {
+          transport.answered = true;
+          logger.log(`Meeting voice audio returned for bot ${botId}`);
+        }
       }
       if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(event));
     });
@@ -210,6 +225,7 @@ function createGptLiveMeetingRelay({
 
   function publishContext(botId, context) {
     for (const transport of transports) {
+      if (transport.direct) continue;
       if (transport.botId !== botId || !transport.ready || !context || context === transport.context
         || transport.provider.readyState !== WebSocket.OPEN) continue;
       // GPT-Live accepts at most 500 tokens per append. Small chunks keep the payload below that

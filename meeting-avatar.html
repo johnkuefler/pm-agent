@@ -35,19 +35,45 @@
     .avatar.speaking { box-shadow: 0 22px 70px rgba(0, 0, 0, 0.38), 0 0 0 18px rgba(139, 92, 246, 0.24); transform: scale(1.025); }
     .name { font-size: clamp(30px, 5vw, 52px); font-weight: 700; letter-spacing: -0.03em; }
     .status { font-size: clamp(16px, 2.5vw, 24px); color: #c9c4d8; }
+    .identity:has(.avatar[data-portrait]) {
+      width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center;
+      justify-content: flex-end; gap: 5px; padding: 0 16px max(12px, 2.4vh);
+      background: radial-gradient(ellipse at 46% 30%, #28366b, #101935 62%, #090f24);
+    }
+    .avatar[data-portrait] {
+      width: min(88vw, 79vh, 720px); height: min(88vw, 79vh, 720px); flex: 0 0 auto;
+      border: 0; overflow: hidden; border-radius: 50%; transform: none; margin-bottom: 8px;
+      box-shadow: 0 0 0 1px #7584be55, 0 14px 50px #05091966;
+    }
+    .avatar[data-portrait] > div, .nora-model { display: block; width: 100%; height: 100%; }
+    .nora-studio {
+      background: radial-gradient(circle at 30% 29%, #f5d4b5 0%, #efcfb6 21%, transparent 21.2%),
+        radial-gradient(ellipse at 81% 94%, #8882d2, transparent 56%),
+        linear-gradient(135deg, #7383c8, #455a9d 62%, #394071);
+    }
+    .identity:has(.avatar[data-portrait]) .name { font-size: clamp(17px, 3.8vh, 34px); }
+    .identity:has(.avatar[data-portrait]) .status { font-size: clamp(12px, 2.45vh, 20px); text-align: center; }
+    @media (max-height: 270px) {
+      .avatar[data-portrait] { width: min(76vw, 64vh); height: min(76vw, 64vh); margin: 0; }
+    }
   </style>
 </head>
 <body>
   <main class="identity" aria-label="Nora, meeting assistant">
     <div id="avatar" class="avatar" aria-hidden="true">N</div>
-    <div class="name">Nora</div>
+    <div class="name">Nora · AI assistant</div>
+    <button id="retry" type="button" hidden>Retry voice connection</button>
     <div id="status" class="status">Joining the conversation</div>
   </main>
+  <script src="/assets/js/meeting-portrait.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
-    const sessionToken = params.get('token');
+    const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');
     const statusEl = document.getElementById('status');
     const avatarEl = document.getElementById('avatar');
+    let portraitStatus = '';
+    const portrait = createMeetingPortrait(avatarEl, label => { portraitStatus = label; voiceStatus(); });
+    let analyser;
     const targetRate = 24000;
     let relay;
     let captureContext;
@@ -55,9 +81,23 @@
     let playbackEnd = 0;
     let reconnectAttempt = 0;
     let muted = true;
+    let captureStream, activeAttempt, reconnectTimer, holdPlaybackUntil = 0;
+    const retry = document.getElementById('retry');
+    function voiceStatus() {
+      if (!activeAttempt?.ready || !activeAttempt.captured) return;
+      setStatus(muted ? 'Voice muted. Type “Nora unmute” in chat.' : 'Listening', muted ? 'muted' : 'listening');
+    }
+    function resetMedia() {
+      stopPlayback();
+      captureStream?.getTracks().forEach(track => track.stop());
+      captureStream = null;
+      captureContext?.close().catch(() => {});
+      captureContext = null;
+    }
 
     function setStatus(text, state = '') {
-      statusEl.textContent = text;
+      statusEl.textContent = [text, portraitStatus].filter(Boolean).join(' · ');
+      portrait.setState(state || 'disconnected');
       avatarEl.className = `avatar ${state}`.trim();
     }
 
@@ -90,33 +130,50 @@
       return output;
     }
 
-    async function startCapture() {
-      if (captureContext) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      captureContext = new AudioContext();
-      await captureContext.resume();
-      const source = captureContext.createMediaStreamSource(stream);
-      const processor = captureContext.createScriptProcessor(4096, 1, 1);
+    async function startCapture(attempt) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (attempt !== activeAttempt) { stream.getTracks().forEach(track => track.stop()); return; }
+      captureStream = stream;
+      const context = captureContext = new AudioContext();
+      await context.resume();
+      if (attempt !== activeAttempt) return;
+      const source = context.createMediaStreamSource(stream);
+      const processor = context.createScriptProcessor(2048, 1, 1);
+      let loudFrames = 0;
       processor.onaudioprocess = event => {
-        if (!relay || relay.readyState !== WebSocket.OPEN) return;
-        const samples = resample(event.inputBuffer.getChannelData(0), captureContext.sampleRate);
+        if (attempt !== activeAttempt || !attempt.ready || muted || relay.readyState !== WebSocket.OPEN) return;
+        const samples = resample(event.inputBuffer.getChannelData(0), context.sampleRate);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        loudFrames = Math.sqrt(energy / samples.length) > 0.033 ? loudFrames + 1 : 0;
+        if (loudFrames >= 2) {
+          holdPlaybackUntil = performance.now() + 160;
+          if (playbackContext) { stopPlayback(); voiceStatus(); }
+        }
         relay.send(JSON.stringify({ type: 'session.input_audio.append', audio: base64Pcm16(samples) }));
       };
       source.connect(processor);
-      processor.connect(captureContext.destination);
-      setStatus(muted ? 'Muted — type “Nora unmute” in chat' : 'Listening — say “Nora” to talk', muted ? '' : 'listening');
+      processor.connect(context.destination);
+      attempt.captured = true;
+      if (attempt.ready) { clearTimeout(attempt.timer); reconnectAttempt = 0; }
+      voiceStatus();
     }
 
     function stopPlayback() {
+      portrait.silence();
+      analyser = null;
       playbackEnd = 0;
       if (playbackContext && playbackContext.state !== 'closed') playbackContext.close().catch(() => {});
       playbackContext = null;
     }
 
     function playAudio(base64) {
-      if (!base64 || muted) return;
+      if (!base64 || muted || performance.now() < holdPlaybackUntil) return;
       if (!playbackContext || playbackContext.state === 'closed') {
         playbackContext = new AudioContext({ sampleRate: targetRate });
+        analyser = playbackContext.createAnalyser();
+        analyser.connect(playbackContext.destination);
+        portrait.measure(analyser);
         playbackEnd = 0;
       }
       const raw = atob(base64);
@@ -128,58 +185,67 @@
       for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
       const source = playbackContext.createBufferSource();
       source.buffer = buffer;
-      source.connect(playbackContext.destination);
+      source.connect(analyser);
       const startAt = Math.max(playbackContext.currentTime, playbackEnd);
       source.start(startAt);
       playbackEnd = startAt + buffer.duration;
       setStatus('Speaking', 'speaking');
       source.onended = () => {
         if (playbackContext && playbackContext.currentTime >= playbackEnd - 0.04) {
-          setStatus('Listening — say “Nora” to talk', 'listening');
+          voiceStatus();
         }
       };
     }
 
     function connect() {
+      clearTimeout(reconnectTimer);
       if (!sessionToken) {
-        setStatus('Transcribing this meeting');
+        portrait.configure({ portrait: true, animation: false });
+        setStatus('Meeting notes. Voice is off.', 'muted');
         return;
       }
+      retry.hidden = true;
+      const attempt = activeAttempt = { ready: false, captured: false };
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      relay = new WebSocket(`${protocol}//${location.host}/ws/gpt-live?token=${encodeURIComponent(sessionToken)}`);
-      setStatus('Connecting voice…');
-      relay.onopen = async () => {
-        reconnectAttempt = 0;
-        try { await startCapture(); }
-        catch (error) {
-          console.error('Meeting audio capture failed', error);
-          setStatus('Transcribing — voice unavailable');
-        }
-      };
-      relay.onmessage = event => {
+      const socket = relay = new WebSocket(protocol + '//' + location.host + '/ws/gpt-live?token=' + encodeURIComponent(sessionToken));
+      muted = true;
+      setStatus('Connecting voice');
+      function failed(message, again = true) {
+        if (attempt !== activeAttempt) return;
+        activeAttempt = null;
+        clearTimeout(attempt.timer);
+        resetMedia();
+        socket.onclose = null;
+        socket.close();
+        retry.hidden = false;
+        setStatus(message);
+        if (again && reconnectAttempt < 3) reconnectTimer = setTimeout(connect, 1000 * 2 ** reconnectAttempt++);
+      }
+      attempt.timer = setTimeout(() => failed('Voice setup timed out. Check meeting audio and retry.'), 12000);
+      socket.onopen = () => startCapture(attempt).catch(() => failed('Microphone unavailable. Check its permissions and retry.', false));
+      socket.onmessage = event => {
+        if (activeAttempt !== attempt) return;
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
+        if (message.type === 'nora.session') portrait.configure(message);
+        if (message.type === 'nora.thinking') setStatus('Looking up the answer', 'thinking');
         if (message.type === 'session.started') {
-          setStatus(muted ? 'Muted — type “Nora unmute” in chat' : 'Listening — say “Nora” to talk', muted ? '' : 'listening');
+          attempt.ready = true;
+          if (attempt.captured) { clearTimeout(attempt.timer); reconnectAttempt = 0; }
+          voiceStatus();
         }
-        if (message.type === 'session.output_audio.delta') playAudio(message.delta);
+        if (message.type === 'session.output_audio.delta' && attempt.ready && attempt.captured) playAudio(message.delta);
         if (message.type === 'nora.mute') {
           muted = message.muted !== false;
           if (muted) stopPlayback();
-          setStatus(muted ? 'Muted — type “Nora unmute” in chat' : 'Listening — say “Nora” to talk', muted ? '' : 'listening');
+          voiceStatus();
         }
-        if (message.type === 'error') {
-          console.error('GPT-Live error', message.error);
-          setStatus('Transcribing — voice unavailable');
-        }
+        if (message.type === 'error') failed('Voice provider unavailable. Retry the connection.');
       };
-      relay.onclose = () => {
-        setStatus('Reconnecting voice…');
-        const delay = Math.min(15000, 1000 * (2 ** reconnectAttempt++));
-        setTimeout(connect, delay);
-      };
-      relay.onerror = error => console.error('Meeting voice relay error', error);
+      socket.onclose = event => failed('Voice disconnected. Retry the connection.', event.code !== 4003);
+      socket.onerror = () => failed('Voice connection failed. Check the network and retry.');
     }
+    retry.onclick = () => { reconnectAttempt = 0; connect(); };
 
     connect();
   </script>
