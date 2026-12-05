@@ -72,13 +72,41 @@ function link(gl, resources) {
   return program;
 }
 
+// Hosted meeting cameras may have no GPU. These six poses come from this exact model.
+async function createPoseRenderer(layer, signal) {
+  const image = new Image();
+  image.src = new URL('./poses.webp', import.meta.url).href;
+  await image.decode();
+  signal?.throwIfAborted();
+  const face = document.createElement('div');
+  face.className = 'nora-poses';
+  layer.append(face);
+  let speaking = false;
+  function setLevel(value) {
+    const pose = speaking ? Math.round(Math.min(1, Math.max(0, value * 1.55)) * 5) : 0;
+    face.style.backgroundPositionX = (pose * 20) + '%';
+  }
+  return {
+    setLevel,
+    setState(state) {
+      speaking = state === 'speaking';
+      face.dataset.state = state;
+      if (!speaking) setLevel(0);
+    },
+    dispose() { face.remove(); },
+  };
+}
+
 export async function createRenderer(layer, { signal, onFailure } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'nora-model';
   layer.className = 'nora-studio';
   layer.append(canvas);
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
-  if (!gl) throw new Error('WebGL unavailable');
+  if (!gl) {
+    canvas.remove();
+    return createPoseRenderer(layer, signal);
+  }
   const resources = [];
   let frame = 0, disposed = false, level = 0, state = 'listening';
   function dispose() {
