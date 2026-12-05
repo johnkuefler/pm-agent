@@ -209,6 +209,11 @@ function createGptLiveMeetingRelay({
       let message;
       try { message = JSON.parse(data.toString()); }
       catch { return; }
+      if (message?.type === 'nora.avatar.ready' && ['webgl-3d','software-3d','poses','static'].includes(message.renderer)) {
+        if (transport.renderer !== message.renderer) logger.log(`Meeting avatar ${message.renderer} for bot ${botId}`);
+        transport.renderer = message.renderer;
+        return;
+      }
       if (!isValidAudioMessage(message) || (access && !current())) return;
       if (access?.allowAudio && !access.allowAudio(session)) {
         // Preserve the provider's clock and end-of-turn detection without forwarding unknown voices.

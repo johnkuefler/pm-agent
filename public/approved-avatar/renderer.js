@@ -43,7 +43,7 @@ void main() {
   gl_FragColor = vec4(pow(max(shaded,vec3(0.)),vec3(1./2.2)),1.);
 }`;
 
-function unpack(bytes) {
+export function unpack(bytes) {
   const view = new DataView(bytes);
   if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2) throw new Error('Invalid Nora GLB');
   const length = view.getUint32(12, true);
@@ -72,13 +72,89 @@ function link(gl, resources) {
   return program;
 }
 
+// Hosted meeting cameras may have no GPU. These six poses come from this exact model.
+async function createPoseRenderer(layer, signal) {
+  const image = new Image();
+  image.src = new URL('./poses.webp', import.meta.url).href;
+  await image.decode();
+  signal?.throwIfAborted();
+  const face = document.createElement('div');
+  face.className = 'nora-poses';
+  layer.append(face);
+  let speaking = false;
+  function setLevel(value) {
+    const pose = speaking ? Math.round(Math.min(1, Math.max(0, value * 1.55)) * 5) : 0;
+    face.style.backgroundPositionX = (pose * 20) + '%';
+  }
+  return {
+    kind: 'poses',
+    setLevel,
+    setState(state) {
+      speaking = state === 'speaking';
+      face.dataset.state = state;
+      if (!speaking) setLevel(0);
+    },
+    dispose() { face.remove(); },
+  };
+}
+
+async function createSoftwareRenderer(layer, signal, onFailure) {
+  const canvas = document.createElement('canvas');
+  canvas.className = 'nora-model';
+  const surface = canvas.transferControlToOffscreen();
+  const worker = new Worker(new URL('./software-renderer.js', import.meta.url), { type: 'module' });
+  let settled = false, disposed = false, timer, rejectInit;
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clearTimeout(timer);
+    worker.terminate();
+    canvas.remove();
+    signal?.removeEventListener('abort', dispose);
+    if (!settled) rejectInit?.(new Error('Software renderer stopped'));
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      rejectInit = reject;
+      function failed() {
+        if (disposed) return;
+        dispose();
+        if (settled) onFailure?.();
+      }
+      worker.onerror = failed;
+      worker.onmessage = ({ data }) => {
+        if (data !== 'ready') { failed(); return; }
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      signal?.addEventListener('abort', dispose, { once: true });
+      signal?.throwIfAborted();
+      timer = setTimeout(failed, 2900);
+      worker.postMessage({ canvas: surface, still: matchMedia('(prefers-reduced-motion: reduce)').matches }, [surface]);
+    });
+    signal?.throwIfAborted();
+    layer.append(canvas);
+    return { kind: 'software-3d', dispose,
+      setState(state) { worker.postMessage({ state }); },
+      setLevel(level) { worker.postMessage({ level }); } };
+  } catch (error) { dispose(); throw error; }
+}
+
 export async function createRenderer(layer, { signal, onFailure } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'nora-model';
   layer.className = 'nora-studio';
   layer.append(canvas);
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
-  if (!gl) throw new Error('WebGL unavailable');
+  if (!gl) {
+    canvas.remove();
+    try { return await createSoftwareRenderer(layer, signal, onFailure); }
+    catch {
+      signal?.throwIfAborted();
+      return createPoseRenderer(layer, signal);
+    }
+  }
   const resources = [];
   let frame = 0, disposed = false, level = 0, state = 'listening';
   function dispose() {
@@ -198,6 +274,7 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
     draw(performance.now(),true);
     frame = requestAnimationFrame(animate);
     return {
+      kind: 'webgl-3d',
       setState(next) { state=next; if (next !== 'speaking') level=0; draw(performance.now(),true); },
       setLevel(value) {
         const previous=level;

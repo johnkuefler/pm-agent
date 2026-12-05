@@ -2,7 +2,7 @@
 
 // Renderers receive measured output amplitude and presentation state only. They never receive a
 // meeting token, a transcript, an access context or an audio destination.
-function createMeetingPortrait(tile, report) {
+function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   let renderer, setup, state = 'connecting', generation = 0, frame = 0;
   function dispose() {
     cancelAnimationFrame(frame);
@@ -36,12 +36,13 @@ function createMeetingPortrait(tile, report) {
       dispose();
       tile.replaceChildren();
       report('Static portrait');
+      rendererChanged('static');
     }
     const layer = document.createElement('div');
     tile.replaceChildren(layer);
     try {
       const loaded = await Promise.race([
-        import('/assets/approved-avatar/renderer.js').then(async m => {
+        import('/assets/approved-avatar/renderer.js?v=3').then(async m => {
           controller.signal.throwIfAborted();
           const instance = await m.createRenderer(layer, { signal: controller.signal, onFailure: fallback });
           if (version !== generation) { instance.dispose?.(); throw new Error('Replaced'); }
@@ -52,6 +53,7 @@ function createMeetingPortrait(tile, report) {
       if (typeof loaded.setLevel !== 'function' || typeof loaded.setState !== 'function') throw new Error('Unsupported renderer');
       renderer = loaded;
       renderer.setState(state);
+      rendererChanged(renderer.kind);
     } catch {
       fallback();
     } finally { clearTimeout(timer); }

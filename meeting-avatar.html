@@ -46,6 +46,17 @@
       box-shadow: 0 0 0 1px #7584be55, 0 14px 50px #05091966;
     }
     .avatar[data-portrait] > div, .nora-model { display: block; width: 100%; height: 100%; }
+    .nora-poses {
+      width: 100%; height: 100%;
+      background: url('/assets/approved-avatar/poses.webp') left center / 600% 100% no-repeat;
+      transform-origin: center bottom;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .nora-poses:is([data-state="listening"], [data-state="speaking"], [data-state="thinking"]) {
+        animation: nora-breathe 4.4s ease-in-out infinite alternate;
+      }
+      @keyframes nora-breathe { to { transform: translateY(.35%) rotate(.35deg); } }
+    }
     .nora-studio {
       background: radial-gradient(circle at 30% 29%, #f5d4b5 0%, #efcfb6 21%, transparent 21.2%),
         radial-gradient(ellipse at 81% 94%, #8882d2, transparent 56%),
@@ -65,14 +76,16 @@
     <button id="retry" type="button" hidden>Retry voice connection</button>
     <div id="status" class="status">Joining the conversation</div>
   </main>
-  <script src="/assets/js/meeting-portrait.js"></script>
+  <script src="/assets/js/meeting-portrait.js?v=3"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');
     const statusEl = document.getElementById('status');
     const avatarEl = document.getElementById('avatar');
     let portraitStatus = '';
-    const portrait = createMeetingPortrait(avatarEl, label => { portraitStatus = label; voiceStatus(); });
+    const portrait = createMeetingPortrait(avatarEl, label => { portraitStatus = label; voiceStatus(); }, renderer => {
+      if (relay?.readyState === WebSocket.OPEN) relay.send(JSON.stringify({ type: 'nora.avatar.ready', renderer }));
+    });
     let analyser;
     const targetRate = 24000;
     let relay;
