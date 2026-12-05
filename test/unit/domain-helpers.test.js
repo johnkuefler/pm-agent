@@ -132,11 +132,11 @@ test('meeting voice credentials discard the obsolete voice system and expire bou
 
 test('meeting avatar carries only the narrow GPT-Live audio bridge', () => {
   const avatar = fs.readFileSync(path.join(__dirname, '../../meeting-avatar.html'), 'utf8');
-  assert.match(avatar, /say “Nora” to talk/);
+  assert.match(avatar, /Nora · AI assistant/);
   assert.match(avatar, /id="avatar"[^>]*>N</);
   assert.match(avatar, /session\.input_audio\.append/);
   assert.match(avatar, /session\.output_audio\.delta/);
-  assert.match(avatar, /Muted — type “Nora unmute” in chat/);
+  assert.match(avatar, /Voice muted\. Type “Nora unmute” in chat/);
   assert.doesNotMatch(avatar, /screen.?share|participant_events|webhook\/chat/i);
 });
 

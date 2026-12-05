@@ -1074,7 +1074,8 @@ function normalizeMeetingVoiceTokens(records, now = Date.now()) {
     const createdAt = Date.parse(record.created_at);
     if (!record.bot_id || !Number.isFinite(createdAt)) continue;
     if (createdAt > now + 60 * 60 * 1000 || now - createdAt > MEETING_VOICE_TOKEN_MAX_AGE_MS) continue;
-    active[token] = { bot_id: String(record.bot_id), created_at: new Date(createdAt).toISOString() };
+    active[token] = { bot_id: String(record.bot_id), created_at: new Date(createdAt).toISOString(),
+      ...(record.direct === true ? { direct: true, muted: record.muted !== false } : {}) };
   }
   return active;
 }
@@ -1161,7 +1162,11 @@ const meetingVoiceRelay = createGptLiveMeetingRelay({
   server,
   apiKey: process.env.OPENAI_API_KEY,
   resolveBotId: resolveMeetingVoiceBotId,
-  getSession: botId => sessions[botId] || (sessions[botId] = newSession()),
+  getSession: (botId, token) => {
+    const session = sessions[botId] || (sessions[botId] = newSession());
+    if (sessionTokens[token]?.direct) Object.assign(session, { direct: true, muted: sessionTokens[token].muted });
+    return session;
+  },
   getContext: botId => meetingAssistance.voiceContext(botId),
   voice: process.env.NORA_MEETING_VOICE || 'gleam',
 });
@@ -1192,19 +1197,26 @@ function extractMeetingUrl(text) {
 
 // Core join logic, shared by the dashboard and Slack. Recall records the transcript while the
 // webpage audio bridge lets GPT-Live answer participants who explicitly address Nora.
-async function startMeetingJoin({ meeting_url, source = 'manual_join', host, context = '' }) {
+async function startMeetingJoin({ meeting_url, source = 'manual_join', host, context = '', direct = false }) {
   if (!meeting_url) throw new Error('meeting_url is required');
   const sessionToken = issueMeetingVoiceToken();
   const botConfig = buildBotConfig(host || publicHost(), 'Nora', sessionToken);
+  if (direct) {
+    if (!sessionToken || !process.env.OPENAI_API_KEY) throw new Error('Meeting voice is unavailable.');
+    botConfig.bot_name = 'Nora (AI assistant)';
+    botConfig.recording_config = { video_mixed_mp4: null, realtime_endpoints: botConfig.recording_config.realtime_endpoints.slice(1) };
+    botConfig.automatic_leave = { waiting_room_timeout: 900, noone_joined_timeout: 900 };
+  }
   const botRes = await axios.post(`${RECALL_BASE}/bot/`, { meeting_url, ...botConfig }, {
     headers: { Authorization: `Token ${process.env.RECALL_API_KEY}` },
     timeout: RECALL_JOIN_TIMEOUT_MS,
   });
   const botId = botRes.data.id;
-  await meetingAssistance.joined(botId, { meeting_url, context }).catch(error => console.warn('Meeting preparation registration:', error.message));
+  if (!direct) await meetingAssistance.joined(botId, { meeting_url, context }).catch(error => console.warn('Meeting preparation registration:', error.message));
   if (!sessions[botId]) sessions[botId] = newSession();
   if (sessionToken) {
     registerMeetingVoiceToken(sessionToken, botId);
+    if (direct) Object.assign(sessionTokens[sessionToken], { direct: true, muted: false });
     await persistSessionTokens();
   }
   console.log(`✅ Nora meeting bot joined. Bot ID: ${botId} (source: ${source}, voice: ${sessionToken ? MEETING_VOICE_MODEL : 'off'})`);
@@ -1215,7 +1227,7 @@ app.post('/join', requireAuth, async (req, res) => {
   try {
     const { meeting_url } = req.body;
     if (!meeting_url) return res.status(400).json({ error: 'meeting_url is required' });
-    res.json(await startMeetingJoin({ meeting_url, host: req.get('host') }));
+    res.json(await startMeetingJoin({ meeting_url, host: publicHost(req.get('host')), direct: req.body.mode === 'conversation' }));
   } catch (err) {
     console.error('Join error:', err.response?.data || err.message);
     res.status(500).json({ error: err.response?.data || err.message });
@@ -1619,7 +1631,10 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
 });
 
 registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
-  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS });
+  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, persistMute: async (id, muted) => {
+    const record = Object.values(sessionTokens).find(r => r.direct && r.bot_id === id);
+    if (record) { record.muted = muted; await persistSessionTokens(); }
+  } });
 // Meeting status updates — track bot_id and clean up
 app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
   res.sendStatus(200);
