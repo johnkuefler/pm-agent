@@ -70,7 +70,9 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
     const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
     if (!policy() && enrolled(slackPolicy(), origin)) {
       if (process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready)) return true;
-      if (await conversations.knowledgeTurn(origin, event)) return conversations.inbound(body, attestation);
+      const binding = slackPolicy()?.actors?.[origin.user];
+      const staffDm = origin.direct && binding?.existingSlackTools === true && binding.dmChannel === origin.channel && Boolean(conversationScope(origin));
+      if (!staffDm || await conversations.knowledgeTurn(origin, event)) return conversations.inbound(body, attestation, staffDm);
       return false;
     }
     if (!enrolled(policy(), origin)) {
