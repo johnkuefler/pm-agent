@@ -59,13 +59,18 @@ async function answerKnowledge({ question, history = [], allowOperationalHandoff
   // For broad spoken updates, the administrator can identify relevant briefing pages.
   // They are read live and pass the same vault, identity and financial checks as search hits.
   const wikiIds = resources.filter(id => (wantsWiki || wantsMeeting) && scope.catalog[id].type === 'wiki');
-  const broadUpdate = /\b(?:status|latest|update|what.s (?:up|going on)|meetings?|priorities)\b/i.test([previous?.question, question].join(' '));
+  const correction = /\b(?:look|check|search)\s+(?:in\s+)?(?:the |their )?(?:client )?wiki\b[^?]*\b(?:not|instead of|rather than)\b/i.test(question);
+  const broadUpdate = /\b(?:client status|what.s (?:up|going on)|(?:latest|status|update) (?:on|with|from)|live priorities)\b/i.test(question)
+    || (correction && /\b(?:status|latest|going on|meetings?|priorities)\b/i.test(previous?.question || ''));
   const briefs = wikiIds.length === 1 && broadUpdate ? (scope.catalog[wikiIds[0]].briefingPages || []).slice(0, 3)
     .map(path => [wikiIds[0], path]) : [];
   const refreshed = await Promise.allSettled([...briefs, ...projectIds, ...priorIds].filter(pair => Array.isArray(pair) && resources.includes(pair[0]))
     .map(([resource, documentId]) => lookup(scopeNow, { resource, documentId }, signal)));
   check();
   const recentPages = refreshed.filter(row => row.status === 'fulfilled' && row.value?.content).map(row => cite(row.value));
+  // A general update already has verified full pages. Repeated model-selected searches used
+  // the entire spoken deadline even after all the evidence for that answer had arrived.
+  const summarizeBriefs = briefs.length > 0 && recentPages.some(page => briefs.some(([id, path]) => id === page.resource && path === page.documentId));
   const compatible = history.every(turn => !Array.isArray(turn?.sources) || turn.sources.every(pair =>
     Array.isArray(pair) && scope.resources.includes(pair[0])));
   const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];
@@ -84,7 +89,7 @@ async function answerKnowledge({ question, history = [], allowOperationalHandoff
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
       model: 'claude-sonnet-4-6', max_tokens: 650, system, messages, output_config: { format },
-      ...(step < 3 && catalog.length ? { tools: [READ, SEARCH] } : {}),
+      ...(step < 3 && catalog.length && !summarizeBriefs ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
     const calls = data.content.filter(b => b.type === 'tool_use');

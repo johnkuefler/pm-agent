@@ -388,6 +388,7 @@ test('a spoken client wiki correction reads the wiki and excludes earlier Teamwo
       assert.deepEqual(context.catalog.map(r => r.resource), ['w']);
       assert.match(context.priorConversation[0].question, /Code of Silence/);
       assert.equal(context.recentPages.length, 1);
+      assert.equal(body.tools, undefined);
       if (body.messages.length === 1) return { data: { content: [{ type: 'tool_use', id: 'call1', name: 'knowledge_read', input: { resource: 'p', documentId: 'record' } }] } };
       assert.match(body.messages.at(-1).content[0].content, /unavailable/);
       return { data: { content: [{type:'text',text:'{"answer":"Review is scheduled.","kind":"fact","citations":[1]}'}] } };
