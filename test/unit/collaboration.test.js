@@ -318,3 +318,24 @@ test('a short follow-up re-reads only previous citations still granted to this a
   assert.deepEqual(lookupCalls, [{ resource: 'wiki', documentId: 'page.md' }]);
   assert.equal(result.sources[0].title, 'Guide');
 });
+
+test('live Teamwork task titles cannot turn read or write requests into handbook questions', () => {
+  const { isTeamworkRecordQuestion, deniesTeamworkCapability } = require('../../src/surfaces/slack/scoped-conversation');
+  for (const text of [
+    'Can you check the Teamwork task Review the kickoff notes and tell me what its parent is?',
+    'Is Review the kickoff notes actually under Final handoff review in the dashboard test project now?',
+    'Are my kickoff subtasks done?', 'Show me the open tasks in that project.',
+  ]) assert.equal(isTeamworkRecordQuestion(text), true, text);
+  assert.equal(isTeamworkRecordQuestion('What does our guide say about tasks in Teamwork?'), false);
+  assert.equal(deniesTeamworkCapability("I don't have direct read access to live Teamwork task data."), true);
+  assert.equal(deniesTeamworkCapability("I cannot create or edit tasks in Teamwork."), true);
+  assert.equal(deniesTeamworkCapability('The scheduling guide covers tentative tasks.'), false);
+});
+
+test('only an explicitly enabled operations handoff can send a knowledge turn back to Slack tools', async () => {
+  const input = { question: 'Did the review land under the handoff?', scopeNow: () => slackScope(cfg, origin),
+    financial: () => false, post: async () => ({ data: { content: [{ type:'text',
+      text:'{"kind":"teamwork","answer":"Check the task.","citations":[]}' }] } }) };
+  assert.equal((await answerKnowledge({ ...input, allowOperationalHandoff:true })).handoff, 'teamwork');
+  await assert.rejects(answerKnowledge(input));
+});

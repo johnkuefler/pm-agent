@@ -4,6 +4,21 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { meetingIntent } = require('./meeting-commands');
 const { audit } = require('../../runtime/source-attestation');
 
+function isTeamworkRecordQuestion(text) {
+  const process = /\b(?:what (?:does|do) (?:our|the) (?:sop|guide|handbook|wiki)|what(?:'s| is) our (?:process|policy)|how (?:do|should) we (?:usually|normally)|what does .{0,35} say about)\b/i;
+  if (process.test(text)) return false;
+  // A document topic can be part of a task title. Resolve the operation first.
+  return /\b(?:teamwork tasks?|tasks? (?:in|on|called|named|under)|subtasks?|tasklists?|parent (?:task|id)|task (?:hierarchy|status|structure)|(?:this|that|the) (?:intake |handoff )?task)\b/i.test(text)
+    || (/\b(?:in|on|from|under) (?:the |my |our )?[\w &'-]{0,65}project\b/i.test(text)
+      && /\b(?:task|under|nested|parent|progress|open|closed|done|due|assigned|comments?)\b/i.test(text))
+    || (/\bteamwork\b/i.test(text) && /\b(?:check|look up|find|show|pull up|create|add|can you (?:read|write|manage))\b/i.test(text));
+}
+
+function deniesTeamworkCapability(text) {
+  return /\b(?:teamwork|task manager|tasks?)\b/i.test(text)
+    && /\b(?:no (?:direct )?(?:read|write) access|(?:don.t|do not) have (?:direct |live |any )?(?:(?:read|write) )?access|(?:can.t|cannot|not able to) (?:directly )?(?:create|edit|write|query|manage|restructure|read|add) (?:or |and )?(?:\w+ ){0,5}(?:tasks?|teamwork))\b/i.test(text);
+}
+
 function scopedConversations({ policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake, now = Date.now }) {
   const retention = () => Math.min(90, Math.max(1, Number(process.env.NORA_HISTORY_DAYS) || 30)) * 86400000;
   // Only explicitly identified internal users may keep the unscoped legacy tool inventory.
@@ -28,7 +43,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       return knowledge;
     }
     const operational = /\b(?:put|add|drop|stick)\b.{0,60}\b(?:my|the|our|same) list\b|\b(?:create|rename|reopen|reschedule|assign|reassign)\b|\b(?:add|move|push|bump|update|finish|close|cancel|schedule|complete|mark|leave)\b.{0,35}\b(?:it|one|that|task|back|day|note|done)\b|\b(?:subtasks?|task lists?|inbox|email draft)\b/i;
-    if (!operational.test(text)) {
+    if (!operational.test(text) && !isTeamworkRecordQuestion(text)) {
       if (/\b(?:confluence|wikis?|handbook|documentation|documented|agency process)\b/i.test(text)) return select(true);
       if (current.resources.some(id => {
         const vault = current.catalog[id]?.vault;
@@ -42,7 +57,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
     }
     return select(false);
   }
-  async function inbound(body, attestation) {
+  async function inbound(body, attestation, allowOperationalHandoff = false) {
     const cfg = policy();
     if (!cfg) return false;
     const event = body.event || {};
@@ -61,7 +76,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       return true;
     }
     const key = keyFor('conversation', [origin.team, origin.channel, origin.direct ? origin.user : origin.thread]);
-    await serialize(key, async () => {
+    const disposition = await serialize(key, async () => {
       const current = scopeNow();
       if (!current) return;
       const stored = await store.read(key);
@@ -98,10 +113,16 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       }
       let result;
       try {
-        result = await answer({ question: text, history: history ? [history.summary, ...history.turns] : [], scopeNow,
+        result = await answer({ question: text, allowOperationalHandoff, history: history ? [history.summary, ...history.turns] : [], scopeNow,
           signal: AbortSignal.timeout(40000) });
       } catch { result = { text: 'I couldn’t verify an answer from the sources available to this conversation.', sources: [] }; }
       if (scopeNow()?.revision !== current.revision || process.env.NORA_KNOWLEDGE_ENABLED !== '1') return;
+      if (allowOperationalHandoff && (result.handoff === 'teamwork' || deniesTeamworkCapability(result.text))) {
+        const workflow = keyFor('workflow', [origin.team, origin.channel, origin.user]);
+        await store.update(workflow, prev => prev?.eventTime === Number(event.ts) ? { ...prev, knowledge: false } : null);
+        await store.update(id, prev => ({ ...prev, status: 'routed_to_teamwork' }));
+        return 'teamwork';
+      }
       const refs = result.sources.map(s => '<' + s.url + '|' + String(s.title).replace(/[<>|&]/g, ' ').slice(0, 180) + '>');
       const delivered = await post(origin, [result.text, refs.join(' · ')].filter(Boolean).join('\n'));
       if (!delivered?.ok) throw new Error('Slack delivery was not confirmed.');
@@ -118,8 +139,8 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       });
       await store.update(id, prev => ({ ...prev, status: 'delivered', receipt: delivered?.ts || null }));
     });
-    return true;
+    return disposition !== 'teamwork';
   }
   return { inbound, legacy, knowledgeTurn };
 }
-module.exports = { scopedConversations };
+module.exports = { scopedConversations, isTeamworkRecordQuestion, deniesTeamworkCapability };
