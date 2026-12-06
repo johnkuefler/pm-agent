@@ -225,3 +225,20 @@ test('legacy plaintext MCP records are migrated in place to encrypted storage', 
   assert.match(stored.secrets_encrypted, /^enc:v1:/);
   assert.doesNotMatch(JSON.stringify(stored), /secret-path|plain-token/);
 });
+
+test('dedicated knowledge connections expose only the pinned read methods to scoped callers', async t => {
+  const { manager, calls } = fixture({ tools: ['wiki_read','wiki_search','other_read'].map(name => ({
+    name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true },
+  })) });
+  const connection = await manager.create({ name: 'Pilot', url: 'https://mcp.example.com/mcp', knowledge_source: 'wiki' });
+  const previous = process.env.NORA_WIKI_MCP_ID;
+  process.env.NORA_WIKI_MCP_ID = connection.id;
+  t.after(() => { if (previous === undefined) delete process.env.NORA_WIKI_MCP_ID; else process.env.NORA_WIKI_MCP_ID = previous; });
+  await manager.testConnection(connection.id);
+  assert.deepEqual(manager.bindings({ allowWrites: true }).inventory, []);
+  await assert.rejects(manager.callTool(connection.id, 'wiki_read', {}), /scoped/);
+  assert.throws(() => manager.callKnowledgeTool('wiki', 'other_read', {}), /unavailable/);
+  await manager.callKnowledgeTool('wiki', 'wiki_read', { vault: 'bound', path: 'policy.md' });
+  assert.equal(calls.length, 1);
+});
+

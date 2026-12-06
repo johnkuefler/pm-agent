@@ -12,6 +12,22 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       && (origin.direct || cfg.legacyChannels?.includes(origin.channel))
       && !Object.hasOwn(cfg.actors || {}, origin.user) && !Object.hasOwn(cfg.channels || {}, origin.channel);
   }
+  async function knowledgeTurn(origin, event) {
+    const text = (event.text || '').trim();
+    if (!origin.direct || event.type !== 'message' || event.subtype || !text) return false;
+    if (/\b(?:confluence|wikis?|handbook|documentation|documented|agency process)\b/i.test(text)) return true;
+    // Operational requests keep their existing task, calendar and email handlers.
+    if (/\b(?:task|calendar|inbox|email draft|send|schedule|create|approve|teamwork)\b/i.test(text)) return false;
+    const current = scope(origin);
+    if (!current) return false;
+    if (current.resources.some(id => {
+      const vault = current.catalog[id]?.vault;
+      return vault && text.toLowerCase().includes(vault.replace(/-/g, ' '));
+    })) return true;
+    const row = await store.read(keyFor('conversation', [origin.team, origin.channel, origin.user]));
+    if (row?.revision !== current.revision || now() - row.last > 3600000) return false;
+    return /\?|^(?:why|who|what|how|when|where|which|and|the (?:first|second|last) one|tell me more|explain|compare|summarize|cite|show me)\b/i.test(text);
+  }
   async function inbound(body, attestation) {
     const cfg = policy();
     if (!cfg) return false;
@@ -90,6 +106,6 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
     });
     return true;
   }
-  return { inbound, legacy };
+  return { inbound, legacy, knowledgeTurn };
 }
 module.exports = { scopedConversations };

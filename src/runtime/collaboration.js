@@ -3,7 +3,7 @@
 const axios = require('axios');
 const { meetingStatus } = require('../surfaces/slack/meeting-status');
 const { collaborationStore } = require('./collaboration-store');
-const { policy, slackScope, meetingScope } = require('./access-context');
+const { policy, slackScope, meetingScope, enrolled } = require('./access-context');
 const { knowledgeService } = require('./knowledge-service');
 const { answerKnowledge } = require('./knowledge-answer');
 const { zoomMeetings } = require('../integrations/zoom-meetings');
@@ -14,10 +14,10 @@ const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
 function createCollaboration({ app, db, directory, financial, twGet, transcript, serialize, track, botId,
-  join, recoverBot, observe, leave, onMute, chat, post, engage, taskIntake, desktop }) {
+  join, recoverBot, observe, leave, onMute, chat, post, engage, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
-  const scope = origin => origin.meetingOnly || !policy() ? meetingDmScope(origin) : slackScope(policy(), origin);
-  const knowledge = knowledgeService({ financial, twGet, transcript });
+  const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
+  const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
   const answer = options => answerKnowledge({ ...options, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
@@ -32,7 +32,7 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
   const notify = meetingStatus({ store, serialize, permitted, slack });
   const meetings = meetingService({ store, zoom: zoomMeetings(), join, recoverBot, observe, leave, onMute, notify, authorized, permitted, ready });
   async function reserve(origin, requestId, intent) {
-    if (!policy() && meetingDmScope(origin)) origin = { ...origin, meetingOnly: true };
+    if (!enrolled(policy(), origin) && meetingDmScope(origin)) origin = { ...origin, meetingOnly: true };
     if (intent.topic && financial(intent.topic)) throw new Error('This topic is restricted.');
     const key = await meetings.request({ origin, requestId, ...intent });
     const m = await store.read(key);
@@ -61,17 +61,29 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
   registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope });
   require('../surfaces/meeting/desktop-transport').registerDesktop(app, { store, policy, scope, onMute, ...desktop });
   const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ store, financial, ...taskIntake });
-  const conversations = scopedConversations({ policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
+  // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
+  const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
+  const conversationScope = origin => slackScope(slackPolicy(), origin);
+  const conversations = scopedConversations({ policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
   async function inbound(body, attestation) {
-    if (!policy() && process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready)) return true;
+    const event = body.event || {};
+    const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
+    if (!policy() && enrolled(slackPolicy(), origin)) {
+      if (process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready)) return true;
+      if (await conversations.knowledgeTurn(origin, event)) return conversations.inbound(body, attestation);
+      return false;
+    }
+    if (!enrolled(policy(), origin)) {
+      return process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready);
+    }
     return conversations.inbound(body, attestation);
   }
-  async function voice(bot, tokenRecord) {
+  async function voice(bot, tokenRecord, roster = () => null) {
     if (!tokenRecord?.meetingKey) return null;
     const key = tokenRecord.meetingKey;
     const m = await store.read(key);
     if (!m || m.ending || m.expires <= Date.now() || (m.bot && m.bot !== bot) || ['ended','cancelled','failed'].includes(m.state)) throw new Error('Meeting has ended.');
-    const scopeNow = () => m.origin.meetingOnly ? meetingDmScope(m.origin) : meetingScope(policy(), { ...m.origin, roomId: m.room.id });
+    const scopeNow = () => m.origin.meetingOnly ? meetingDmScope(m.origin) : meetingScope(policy(), { ...m.origin, roomId: m.room.id }, roster());
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
     const shared = scopeNow();
@@ -142,7 +154,8 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
   const calendar = event => require('../surfaces/meeting/calendar-collaboration').calendarCollaboration(meetings, policy(), event);
   function legacyTurn(user, channel, direct, team) {
     const cfg = policy();
-    return !cfg || conversations.legacy(cfg, { user, channel, direct, team });
+    const origin = { user, channel, direct, team };
+    return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
   return { meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }

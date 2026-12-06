@@ -1,6 +1,7 @@
 'use strict';
 
 const axios = require('axios');
+const { knowledgeMcp } = require('../integrations/knowledge-mcp');
 
 function httpsLink(value) {
   const url = new URL(value);
@@ -14,7 +15,8 @@ function wikiPath(value) {
 const compact = (s, n = 8000) => String(s ?? '').slice(0, n);
 const plain = s => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
 
-function knowledgeService({ twGet, transcript, financial, get = axios.get, now = Date.now }) {
+function knowledgeService({ twGet, transcript, financial, get = axios.get, callKnowledgeTool, now = Date.now }) {
+  const mcp = knowledgeMcp(callKnowledgeTool);
   async function docsGet(origin, route, authorization, params, signal) {
     if (!origin || !authorization) throw new Error('Source connection unavailable');
     const { data } = await get(new URL(route, httpsLink(origin)).href, {
@@ -25,9 +27,15 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, now =
   }
   function wiki(r, method, args, signal) {
     if (!/^[a-z0-9][a-z0-9_-]*$/i.test(r.vault)) throw new Error('Invalid vault binding');
+    if (r.transport === 'mcp') return mcp.wiki(r, method, args, signal);
     const token = process.env.NORA_WIKI_TOKEN;
     return docsGet(process.env.NORA_WIKI_ORIGIN, '/api/wiki/' + r.vault + '/' + method,
       token && 'Bearer ' + token, args, signal);
+  }
+  function spacePages(r, signal) {
+    if (r.transport === 'mcp') return mcp.pages(r, signal);
+    return docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/spaces/' + r.spaceId + '/pages',
+      process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
   }
   async function read(r, documentId, signal) {
     let title = r.title, url = r.link, updated = null, content, partial = false;
@@ -40,10 +48,17 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, now =
       updated = page.edited_at || page.updated_at;
       url = r.link.replace('{path}', path.split('/').map(encodeURIComponent).join('/'));
       partial = Boolean(page.edit_is_stale);
+    } else if (r.type === 'confluence' && r.entireSite === true && r.transport === 'mcp') {
+      if (!/^\d+$/.test(documentId) || !r.cloudId) throw new Error('Invalid Confluence page');
+      const page = await mcp.page({ ...r, pageId: documentId }, signal);
+      if (String(page.id) !== documentId || page.status !== 'current') throw new Error('Page outside binding');
+      content = plain(page.body?.storage?.value);
+      title = page.title;
+      updated = page.version?.createdAt;
+      url = r.link.replace('{pageId}', documentId);
     } else if (r.type === 'confluence' && !r.pageId) {
       if (!/^\d+$/.test(documentId) || !/^\d+$/.test(r.spaceId)) throw new Error('Invalid Confluence page');
-      const listed = await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/spaces/' + r.spaceId + '/pages',
-        process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
+      const listed = await spacePages(r, signal);
       if (!listed.results?.some(page => String(page.spaceId) === String(r.spaceId) && String(page.id) === documentId && page.status === 'current')) {
         throw new Error('Page outside bound catalog');
       }
@@ -53,7 +68,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, now =
     else if (r.type === 'confluence') {
       if (!/^\d+$/.test(r.pageId) || !r.spaceId) throw new Error('Invalid Confluence binding');
       const auth = process.env.NORA_CONFLUENCE_AUTH;
-      const page = await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/pages/' + r.pageId,
+      const page = r.transport === 'mcp' ? await mcp.page(r, signal) : await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/pages/' + r.pageId,
         auth, { 'body-format': 'storage' }, signal);
       if (String(page.id) !== String(r.pageId) || String(page.spaceId) !== String(r.spaceId) || page.status !== 'current') throw new Error('Page outside binding');
       content = plain(page.body?.storage?.value);
@@ -104,10 +119,12 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, now =
       if (data.vault !== r.vault) throw new Error('Wiki returned another vault');
       result = (data.results || []).slice(0, 6).map(row => ({ resource: args.resource, documentId: wikiPath(row.path),
         title: compact(row.title, 240), excerpt: compact(row.snippet, 260), updated: row.updated_at }));
+    } else if (args.search && r.type === 'confluence' && r.entireSite === true && r.transport === 'mcp') {
+      if (!r.cloudId) throw new Error('Invalid Confluence site binding');
+      result = (await mcp.searchSite(r, compact(args.search, 200), signal)).map(item => ({ ...item, resource: args.resource }));
     } else if (args.search && r.type === 'confluence' && !r.pageId) {
       if (!/^\d+$/.test(r.spaceId)) throw new Error('Invalid Confluence space');
-      const data = await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/spaces/' + r.spaceId + '/pages',
-        process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
+      const data = await spacePages(r, signal);
       const terms = String(args.search).toLowerCase().split(/\s+/).filter(t => t.length >= 2);
       result = (data.results || []).filter(row => String(row.spaceId) === String(r.spaceId) && row.status === 'current')
         .map(row => ({ row, score: terms.filter(term => String(row.title).toLowerCase().includes(term)).length }))
