@@ -1967,6 +1967,7 @@ function slimTwTask(t, inc = {}) {
   const projId = tl && ((tl.project && tl.project.id) || tl.projectId);
   return {
     id: t.id, name: t.name, status: t.status,
+    parent_task_id: t.parentTask?.id || t.parentTaskId || null,
     tags: taskTags(t, inc),
     assignees: assignees.length ? assignees : undefined,
     due: t.dueDate || undefined,
@@ -2118,7 +2119,7 @@ const TEAMWORK_TOOLS = [
     } },
   { definition: {
       name: 'teamwork_get_task',
-      description: 'Get one task\'s full detail by id: description, assignees, due date, progress, status, tasklist, project.',
+      description: 'Get one task\'s full detail by id: description, assignees, due date, progress, status, tasklist, project and parent_task_id. To verify nesting, read the child and compare its parent_task_id to the proposed parent. The parent record does not list its children.',
       input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] }
     },
     execute: async ({ task_id }, request = {}) => {
