@@ -303,3 +303,17 @@ test('rapid follow-ups use the current workflow even before an answer has been d
   assert.equal(await route(15, 'What is our process for onboarding?'), true);
   assert.equal(await route(16, 'Yes'), true);
 });
+
+test('a short follow-up re-reads only previous citations still granted to this audience', async () => {
+  const lookupCalls = [];
+  const result = await answerKnowledge({ question: 'And which part matters most?', scopeNow: () => slackScope(cfg, origin),
+    financial: () => false, history: [{ sources: [['wiki','page.md'],['private','secret.md']] }],
+    lookup: async (_s, args) => { lookupCalls.push(args); return { ...args, title: 'Guide', content: 'Confirm the brief.', url: 'https://agency.example/guide' }; },
+    post: async (_u, body) => {
+      const input = JSON.parse(body.messages[0].content);
+      assert.equal(input.recentPages[0].citation, 1);
+      return { data: { content: [{ type: 'text', text: '{"answer":"Confirm the brief.","kind":"fact","citations":[1]}' }] } };
+    } });
+  assert.deepEqual(lookupCalls, [{ resource: 'wiki', documentId: 'page.md' }]);
+  assert.equal(result.sources[0].title, 'Guide');
+});
