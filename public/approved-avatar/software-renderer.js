@@ -1,5 +1,5 @@
 // Rasterize the packaged Nora mesh on a worker so camera rendering cannot stall meeting audio.
-import { unpack } from './renderer.js?v=4';
+import { unpack, expressionPosition } from './renderer.js?v=5';
 
 const width = 400, height = 400;
 let frame, depth, paint, texture, ctx, parts, still, state = 'listening', level = 0;
@@ -14,7 +14,7 @@ function attribute(model, raw, index) {
 }
 
 async function prepare(canvas) {
-  const response = await fetch(new URL('./nora.glb?v=4', import.meta.url));
+  const response = await fetch(new URL('./nora.glb?v=5', import.meta.url));
   if (!response.ok) throw new Error('Avatar mesh unavailable');
   const { model, raw } = unpack(await response.arrayBuffer());
   const image = model.images[0];
@@ -32,7 +32,8 @@ async function prepare(canvas) {
       const get = index => attribute(model, raw, index);
       const pos = get(prim.attributes.POSITION), material = model.materials[prim.material].pbrMetallicRoughness;
       parts.push({ pos, index: get(prim.indices), normal: get(prim.attributes.NORMAL), uv: get(prim.attributes.TEXCOORD_0),
-        delta: get(prim.targets?.[0]?.POSITION), morph: mesh.extras?.targetNames?.[0], head: head.children.includes(id),
+        jawDelta: get(expressionPosition(mesh, prim, 'jawOpen')), blinkDelta: get(expressionPosition(mesh, prim, 'blink')),
+        head: head.children.includes(id),
         base: material.baseColorFactor.slice(0,3).map(v => 255 * Math.pow(v, 1/2.2)), textured: !!material.baseColorTexture,
         projected: new Float32Array(pos.length / 3 * 4) });
     }
@@ -50,12 +51,13 @@ function project(part, seconds) {
   const roll = move ? .012*Math.sin(seconds*.6) : 0;
   const cy=Math.cos(yaw), sy=Math.sin(yaw), cx=Math.cos(pitch), sx=Math.sin(pitch), cz=Math.cos(roll), sz=Math.sin(roll);
   const blink = move ? Math.max(0, 1 - Math.abs((seconds+2.5)%4.9-.13)/.13) : 0;
-  const weight = part.morph==='jawOpen' && state==='speaking' ? Math.min(1,level*1.55) : part.morph==='blink' ? blink : 0;
+  const jaw = state==='speaking' ? Math.min(1,level*1.55) : 0;
   const breath = still ? 0 : .0018*Math.sin(seconds*1.45);
-  const { pos, normal, delta, projected } = part;
+  const { pos, normal, jawDelta, blinkDelta, projected } = part;
   for (let i=0, out=0; i<pos.length; i+=3, out+=4) {
-    const x=pos[i]+(delta ? delta[i]*weight : 0), y=pos[i+1]+(delta ? delta[i+1]*weight : 0)-.355;
-    const z=pos[i+2]+(delta ? delta[i+2]*weight : 0)+.025;
+    const x = pos[i] + (jawDelta ? jawDelta[i]*jaw : 0) + (blinkDelta ? blinkDelta[i]*blink : 0);
+    const y = pos[i+1] + (jawDelta ? jawDelta[i+1]*jaw : 0) + (blinkDelta ? blinkDelta[i+1]*blink : 0) - .355;
+    const z = pos[i+2] + (jawDelta ? jawDelta[i+2]*jaw : 0) + (blinkDelta ? blinkDelta[i+2]*blink : 0) + .025;
     const rx=cy*x+sy*z, rz=-sy*x+cy*z, ry=cx*y-sx*rz, pz=sx*y+cx*rz-.025;
     const perspective=1/(1-pz*.29);
     projected[out] = (.5+(cz*rx-sz*ry+.005)*1.135*perspective)*width;

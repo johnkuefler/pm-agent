@@ -1,17 +1,17 @@
 // Small WebGL renderer for Nora's packaged glTF 2.0 mesh. All attributes, textures and
 // expression targets live inside the GLB, which can also be opened in a standard 3D editor.
-const MODEL = new URL('./nora.glb?v=4', import.meta.url);
+const MODEL = new URL('./nora.glb?v=5', import.meta.url);
 const vertex = `
 attribute vec3 position;
 attribute vec3 normal;
 attribute vec2 texcoord;
-attribute vec3 expression;
-uniform float weight, yaw, pitch, roll, aspect, breath;
+attribute vec3 jawDelta, blinkDelta;
+uniform float jawWeight, blinkWeight, yaw, pitch, roll, aspect, breath;
 uniform vec3 pivot;
 varying vec3 n;
 varying vec2 uv;
 void main() {
-  vec3 p = position + expression * weight;
+  vec3 p = position + jawDelta * jawWeight + blinkDelta * blinkWeight;
   mat3 ry = mat3(cos(yaw),0.,-sin(yaw), 0.,1.,0., sin(yaw),0.,cos(yaw));
   mat3 rx = mat3(1.,0.,0., 0.,cos(pitch),sin(pitch), 0.,-sin(pitch),cos(pitch));
   mat3 rz = mat3(cos(roll),sin(roll),0., -sin(roll),cos(roll),0., 0.,0.,1.);
@@ -56,6 +56,11 @@ export function unpack(bytes) {
   return { model, raw };
 }
 
+export function expressionPosition(mesh, primitive, name) {
+  const index = mesh.extras?.targetNames?.indexOf(name);
+  return primitive.targets?.[index]?.POSITION;
+}
+
 function link(gl, resources) {
   const program = gl.createProgram();
   resources.push(() => gl.deleteProgram(program));
@@ -75,7 +80,7 @@ function link(gl, resources) {
 // Hosted meeting cameras may have no GPU. These six poses come from this exact model.
 async function createPoseRenderer(layer, signal) {
   const image = new Image();
-  image.src = new URL('./poses.webp?v=4', import.meta.url).href;
+  image.src = new URL('./poses.webp?v=5', import.meta.url).href;
   await image.decode();
   signal?.throwIfAborted();
   const face = document.createElement('div');
@@ -102,7 +107,7 @@ async function createSoftwareRenderer(layer, signal, onFailure) {
   const canvas = document.createElement('canvas');
   canvas.className = 'nora-model';
   const surface = canvas.transferControlToOffscreen();
-  const worker = new Worker(new URL('./software-renderer.js?v=4', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./software-renderer.js?v=5', import.meta.url), { type: 'module' });
   let settled = false, disposed = false, timer, rejectInit;
   function dispose() {
     if (disposed) return;
@@ -193,8 +198,8 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
 
     const program = link(gl, resources);
     gl.useProgram(program);
-    const attrs = Object.fromEntries(['position','normal','texcoord','expression'].map(name => [name, gl.getAttribLocation(program,name)]));
-    const u = Object.fromEntries(['weight','yaw','pitch','roll','aspect','breath','pivot','base','painted'].map(name => [name, gl.getUniformLocation(program,name)]));
+    const attrs = Object.fromEntries(['position','normal','texcoord','jawDelta','blinkDelta'].map(name => [name, gl.getAttribLocation(program,name)]));
+    const u = Object.fromEntries(['jawWeight','blinkWeight','yaw','pitch','roll','aspect','breath','pivot','base','painted'].map(name => [name, gl.getUniformLocation(program,name)]));
     const buffers = new Map();
     function buffer(index, target = gl.ARRAY_BUFFER) {
       if (index == null) return null;
@@ -214,9 +219,10 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
       const mesh = model.meshes[node.mesh];
       for (const part of mesh.primitives) {
         const paint = model.materials[part.material].pbrMetallicRoughness;
-        parts.push({ head: head.children.includes(id), morph: mesh.extras?.targetNames[0],
+        parts.push({ head: head.children.includes(id),
           position: buffer(part.attributes.POSITION), normal: buffer(part.attributes.NORMAL),
-          texcoord: buffer(part.attributes.TEXCOORD_0), expression: buffer(part.targets?.[0].POSITION),
+          texcoord: buffer(part.attributes.TEXCOORD_0), jawDelta: buffer(expressionPosition(mesh, part, 'jawOpen')),
+          blinkDelta: buffer(expressionPosition(mesh, part, 'blink')),
           indices: buffer(part.indices,gl.ELEMENT_ARRAY_BUFFER), count: model.accessors[part.indices].count,
           painted: Boolean(paint.baseColorTexture), color: paint.baseColorFactor.slice(0,3) });
       }
@@ -250,6 +256,8 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
       const idle = reduced.matches || state === 'disconnected' ? 0 : 1;
       const blink = idle * Math.max(0,1-Math.abs((t+2.5)%4.9-.13)/.13);
       const jaw = state === 'speaking' ? Math.min(1,level*1.55) : 0;
+      gl.uniform1f(u.jawWeight, jaw);
+      gl.uniform1f(u.blinkWeight, blink);
       for (const p of parts) {
         const moving = p.head ? idle : 0;
         gl.uniform3f(u.pivot,0,.355,-.025);
@@ -257,11 +265,11 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
         gl.uniform1f(u.pitch, moving*(.016*Math.cos(t*.8) + (state === 'listening' ? -.012 : 0)));
         gl.uniform1f(u.roll, moving*.012*Math.sin(t*.6));
         gl.uniform1f(u.breath, idle*.0018*Math.sin(t*1.45));
-        gl.uniform1f(u.weight,p.morph === 'jawOpen' ? jaw : p.morph === 'blink' ? blink : 0);
         gl.uniform3fv(u.base,p.color);
         gl.uniform1i(u.painted,p.painted);
         attribute('position',p.position,3); attribute('normal',p.normal,3);
-        attribute('texcoord',p.texcoord,2); attribute('expression',p.expression,3);
+        attribute('texcoord',p.texcoord,2);
+        attribute('jawDelta',p.jawDelta,3); attribute('blinkDelta',p.blinkDelta,3);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,p.indices);
         gl.drawElements(gl.TRIANGLES,p.count,gl.UNSIGNED_SHORT,0);
       }
