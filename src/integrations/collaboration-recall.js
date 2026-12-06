@@ -6,7 +6,8 @@ function recallAdapter({ http, base, start, issueToken, registerToken, persistTo
     const updated = await store().update(key, cur => cur.voiceToken ? null : { ...cur, voiceToken: issueToken() });
     const token = updated.value.voiceToken;
     if (!token) throw new Error('Meeting voice is disabled.');
-    const result = await start({ meeting_url: meeting.room.url, source: meeting.origin.calendar ? 'calendar' : 'slack', meetingKey: key, token, joinAt: meeting.scheduledAt });
+    const result = await start({ meeting_url: meeting.room.url, source: meeting.origin.calendar ? 'calendar' : 'slack',
+      meetingKey: key, token, joinAt: meeting.scheduledAt, direct: meeting.origin.meetingOnly && meeting.mode === 'conversation' });
     return result.bot_id;
   }
   async function recoverBot(meeting, key) {

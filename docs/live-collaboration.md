@@ -8,6 +8,10 @@
 
 ## Administrator setup
 
+For an incremental DM rollout, set `NORA_MEETING_DM_ACTORS` to a comma-separated list of verified Slack workspace ID and user ID pairs (`TEAM:USER`) and enable `NORA_ZOOM_ENABLED`. This grants meeting access in those direct messages with no company sources. Existing Slack work continues through its usual routing. Users can DM `meeting status` to check availability or `join this call: <participant URL>` to invite Nora. Creating rooms also needs the Zoom host configuration below.
+
+The current Zoom asset and its attribution are documented in [Zoom camera avatar](zoom-camera-avatar.md). John verified the original camera transport, speaking, and interruption in a real call. The replacement Julia model passed the production browser test on CPU rendering, including audio-driven mouth motion and mute.
+
 Apply these settings to a pilot instance of the existing Nora application. Use a dedicated Slack app installation for isolated qualification or merge the entries below into the existing Slack app. Keep the existing scopes, interactions, event subscriptions and webhook signing secret. Never put credentials in a manifest or source control.
 
 | Slack setting | Value |

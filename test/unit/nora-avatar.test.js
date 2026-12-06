@@ -17,16 +17,17 @@ test('the shipped Nora GLB contains the portrait, a volumetric head and usable s
   assert.equal(model.buffers[0].uri, undefined);
   assert.equal(model.images.length, 1);
   const pigment = model.bufferViews[model.images[0].bufferView];
-  assert.equal(bin.readUInt16BE(pigment.byteOffset), 0xffd8);
+  assert.equal(model.images[0].mimeType, 'image/png');
+  assert.equal(bin.readUInt32BE(pigment.byteOffset), 0x89504e47);
   const head = model.nodes.find(n => n.name === 'Head');
   const parts = head.children.map(i => model.meshes[model.nodes[i].mesh]);
-  const face = parts.find(p => p.name === 'Face');
+  const face = parts.find(p => p.name === 'Wolf3D_Head');
   const volumes = face.primitives.map(p => model.accessors[p.attributes.POSITION]);
   const depth = Math.max(...volumes.map(a => a.max[2])) - Math.min(...volumes.map(a => a.min[2]));
   assert.ok(depth > .15, 'the head needs a front and a back');
-  for (const [name, targetName] of [['Face','jawOpen'], ['Articulated mouth','jawOpen'],
-    ['Near eyelid','blink'], ['Far eyelid','blink']]) {
-    const part = parts.find(p => p.name === name);
+  assert.ok(parts.some(p => p.name === 'Wolf3D_Glasses'));
+  for (const [name, targetName] of [['Wolf3D_Head','jawOpen'], ['Wolf3D_Teeth','jawOpen'], ['Wolf3D_Head','blink']]) {
+    const part = parts.find(p => p.name === name && p.extras?.targetNames?.includes(targetName));
     const index = part.extras.targetNames.indexOf(targetName);
     assert.ok(index >= 0);
     assert.ok(part.primitives.some(p => model.accessors[p.targets[index].POSITION].min[1] < -.003),

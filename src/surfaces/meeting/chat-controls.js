@@ -44,12 +44,15 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
   if (!botId) return;
 
   const muted = command === 'mute';
-  const mapping = collaboration && process.env.NORA_COLLAB_POLICY
+  const mapping = collaboration && (process.env.NORA_COLLAB_POLICY || process.env.NORA_MEETING_DM_ACTORS)
     ? await collaboration.store.read(require('../../runtime/collaboration-store').keyFor('bot', botId)) : null;
   if (mapping) {
     const account = eventData?.participant?.extra_data?.zoom?.conf_user_id;
     const humans = require('../../runtime/access-context').policy()?.humanZoomAccounts;
-    if (command === 'unmute' && (!account || !humans?.includes(account))) return;
+    if (command === 'unmute' && (!account || !humans?.includes(account))) {
+      const meeting = await collaboration.store.read(mapping.key);
+      if (!meeting?.origin.meetingOnly) return;
+    }
     await collaboration.meetings.control(mapping.key, command);
   }
   else { setMeetingMuted(botId, muted); await persistMute?.(botId, muted); }

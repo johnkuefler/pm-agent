@@ -11,11 +11,12 @@ const { meetingService } = require('../surfaces/meeting/meeting-service');
 const { voiceLookup } = require('../surfaces/meeting/live-lookup');
 const { scopedConversations } = require('../surfaces/slack/scoped-conversation');
 const { registerCommands } = require('../surfaces/slack/meeting-commands');
+const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
 function createCollaboration({ app, db, directory, financial, twGet, transcript, serialize, track, botId,
   join, recoverBot, observe, leave, onMute, chat, post, engage, taskIntake, desktop }) {
   const store = collaborationStore({ db, directory });
-  const scope = origin => slackScope(policy(), origin);
+  const scope = origin => origin.meetingOnly || !policy() ? meetingDmScope(origin) : slackScope(policy(), origin);
   const knowledge = knowledgeService({ financial, twGet, transcript });
   const answer = options => answerKnowledge({ ...options, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
@@ -31,6 +32,7 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
   const notify = meetingStatus({ store, serialize, permitted, slack });
   const meetings = meetingService({ store, zoom: zoomMeetings(), join, recoverBot, observe, leave, onMute, notify, authorized, permitted, ready });
   async function reserve(origin, requestId, intent) {
+    if (!policy() && meetingDmScope(origin)) origin = { ...origin, meetingOnly: true };
     if (intent.topic && financial(intent.topic)) throw new Error('This topic is restricted.');
     const key = await meetings.request({ origin, requestId, ...intent });
     const m = await store.read(key);
@@ -60,14 +62,18 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
   require('../surfaces/meeting/desktop-transport').registerDesktop(app, { store, policy, scope, onMute, ...desktop });
   const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ store, financial, ...taskIntake });
   const conversations = scopedConversations({ policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
+  async function inbound(body, attestation) {
+    if (!policy() && process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready)) return true;
+    return conversations.inbound(body, attestation);
+  }
   async function voice(bot, tokenRecord) {
     if (!tokenRecord?.meetingKey) return null;
     const key = tokenRecord.meetingKey;
     const m = await store.read(key);
     if (!m || m.ending || m.expires <= Date.now() || (m.bot && m.bot !== bot) || ['ended','cancelled','failed'].includes(m.state)) throw new Error('Meeting has ended.');
-    const scopeNow = () => meetingScope(policy(), { ...m.origin, roomId: m.room.id });
+    const scopeNow = () => m.origin.meetingOnly ? meetingDmScope(m.origin) : meetingScope(policy(), { ...m.origin, roomId: m.room.id });
     const isDesktop = key.startsWith('collab:desktop:');
-    const allowAudio = session => isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
+    const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
     const shared = scopeNow();
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
@@ -86,7 +92,7 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
         timer.unref?.();
       },
       bridge: opts => voiceLookup({ ...opts, bot, store, answer, scopeNow,
-        available: () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1' && authorized(m.origin) && opts.available(),
+        available: () => !m.origin.meetingOnly && process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1' && authorized(m.origin) && opts.available(),
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');
@@ -113,7 +119,7 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
   }
   let ticking = false;
   async function tick({ signal } = {}) {
-    if (ticking || !policy()) return;
+    if (ticking || (!policy() && !process.env.NORA_MEETING_DM_ACTORS)) return;
     ticking = true;
     try {
       for (const kind of ['desktop', 'meeting']) {
@@ -138,6 +144,6 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
     const cfg = policy();
     return !cfg || conversations.legacy(cfg, { user, channel, direct, team });
   }
-  return { meetings, command, voice, conversations, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  return { meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

@@ -1672,7 +1672,7 @@ app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
   console.log('📡 Status webhook:', JSON.stringify(req.body).slice(0, 300));
   const status = parseRecallStatusEvent(req.body);
   const bot_id = status?.bot_id || null;
-  if (bot_id && process.env.NORA_COLLAB_POLICY) await collaboration.meetings.status(bot_id, status.code, status.updated_at).catch(() => console.warn('Meeting status reconciliation pending'));
+  if (bot_id && (process.env.NORA_COLLAB_POLICY || process.env.NORA_MEETING_DM_ACTORS)) await collaboration.meetings.status(bot_id, status.code, status.updated_at).catch(() => console.warn('Meeting status reconciliation pending'));
   if (status?.code === 'done') {
     console.log(`Meeting ended. Cleaning up session ${bot_id}`);
     if (revokeMeetingVoiceTokens(bot_id)) {
@@ -3545,7 +3545,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     return;
   }
 
-  if (await collaboration.conversations.inbound(body, sourceAttestation)) return;
+  if (await collaboration.inbound(body, sourceAttestation)) return;
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;
@@ -6524,7 +6524,7 @@ async function completePostListenStartup(background) {
   // scoring do not depend on a long startup race.
   processResources.start();
   if (background) {
-    if (process.env.NORA_COLLAB_POLICY) scheduleRecurringRuntimeJob('collaboration', 30000, args => collaboration.tick(args), { initialDelayMs: 1000, timeoutMs: 120000 });
+    if (process.env.NORA_COLLAB_POLICY || process.env.NORA_MEETING_DM_ACTORS) scheduleRecurringRuntimeJob('collaboration', 30000, args => collaboration.tick(args), { initialDelayMs: 1000, timeoutMs: 120000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });
     scheduleStartupBackgroundTask('startup transcript date backfill', 8000, () => backfillTranscriptDates());
