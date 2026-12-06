@@ -279,3 +279,11 @@ test('a restricted wiki hit cannot hide a permitted page or be cited in an answe
     ['NORA_WIKI_ORIGIN','NORA_WIKI_TOKEN'].forEach((k,i) => old[i] === undefined ? delete process.env[k] : process.env[k] = old[i]);
   }
 });
+
+test('client wiki access questions describe only the grants for the current destination', async () => {
+  const result = await answerKnowledge({ question: 'Can you read another client’s private wiki from this DM?',
+    scopeNow: () => slackScope(cfg, origin), financial: () => false,
+    post: () => assert.fail('permissions do not require a model or provider call') });
+  assert.match(result.text, /Policy/);
+  assert.doesNotMatch(result.text, /private|project/);
+});
