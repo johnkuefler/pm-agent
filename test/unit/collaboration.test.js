@@ -287,3 +287,19 @@ test('client wiki access questions describe only the grants for the current dest
   assert.match(result.text, /Policy/);
   assert.doesNotMatch(result.text, /private|project/);
 });
+
+test('rapid follow-ups use the current workflow even before an answer has been delivered', async () => {
+  const { scopedConversations } = require('../../src/surfaces/slack/scoped-conversation');
+  let record;
+  const c = scopedConversations({ scope: () => slackScope(cfg, origin), now: () => 1000,
+    store: { read: async () => record, update: async (_, fn) => { record = fn(record) || record; } } });
+  const route = (ts,text) => c.knowledgeTurn(origin, { ts: String(ts), type: 'message', text });
+  assert.equal(await route(10, 'How do we kick off a client?'), true);
+  assert.equal(await route(11, 'And who owns that?'), true);
+  assert.equal(await route(12, 'Can you make the notes a subtask of my handoff review?'), false);
+  assert.equal(await route(13, 'What does it show now?'), false);
+  await route(9, 'Which handbook page?');
+  assert.equal(await route(14, 'And now?'), false);
+  assert.equal(await route(15, 'What is our process for onboarding?'), true);
+  assert.equal(await route(16, 'Yes'), true);
+});

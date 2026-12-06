@@ -86,7 +86,7 @@ async function answerKnowledge({ question, history = [], scopeNow, lookup, finan
           { resource: call.input.resource, documentId: call.input.documentId };
         value = await lookup(scopeNow, args, signal);
         if (!Array.isArray(value)) value = cite(value);
-        else if (call.name === SEARCH.name && value.length && !references.length) {
+        else if (call.name === SEARCH.name && value.length && !references.some(ref => ref.resource === args.resource)) {
           // Search snippets alone cannot support a claim. Read a bounded set before the next model turn.
           const records = await Promise.allSettled(value.slice(0, 3).map(hit =>
             lookup(scopeNow, { resource: args.resource, documentId: hit.documentId }, signal)));
