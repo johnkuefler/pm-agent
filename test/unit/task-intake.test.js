@@ -246,3 +246,16 @@ test('every nonempty combination of task fields is checked against an independen
     }
   }
 });
+
+test('DM task-title lookup filters provider results by verified requester and matching name', async () => {
+  const { findMyTasksByName } = require('../../src/integrations/teamwork-task-search');
+  const tool = findMyTasksByName(async path => {
+    if (path.includes('/people.json')) return { people: [{ id: 30, email: identity.email }] };
+    assert.match(path, /responsiblePartyIds=30/);
+    return { tasks: [{ id: 1, name: 'Review notes', assignees: [{ id: 30, type:'users' }], parentTaskId: 9 },
+      { id: 2, name: 'Review notes', assignees: [{ id: 40 }] },
+      { id: 3, name: 'Send unrelated file', assignees: [{ id: 30 }] }] };
+  }, identity);
+  const result = await tool.execute({ title: 'review notes' });
+  assert.deepEqual(result.matches.map(t => [t.task_id,t.parent_task_id]), [[1,9]]);
+});
