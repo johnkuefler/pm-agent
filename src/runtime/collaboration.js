@@ -97,7 +97,8 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
-    return { mode: m.mode, muted: m.muted, key, scopeNow, context, allowAudio, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+    const clientNames = canLookup() ? require('../surfaces/meeting/spoken-clients').sharedClientNames(shared).filter(name => !financial(name)).slice(0, 32) : [];
+    return { mode: m.mode, muted: m.muted, key, scopeNow, context, clientNames, allowAudio, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
       async greet() {
         const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
           ? { ...cur, greeted: true } : null);

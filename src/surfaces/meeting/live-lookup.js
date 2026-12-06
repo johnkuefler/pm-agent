@@ -2,13 +2,17 @@
 
 const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
+const { resolveSpokenClient, requestsWikiRead, confirmsClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true,
-  now = Date.now, timeoutMs = 16000, logger = console }) {
+  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500 }) {
   let pending, words = '', lastEnd = -1;
+  let timer, fallback;
   let history = [], historyRevision;
   const seen = new Set();
   function cancel() {
+    clearTimeout(timer);
+    fallback = null;
     pending?.abort();
     pending = null;
   }
@@ -18,17 +22,37 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     if (event.start_ms - lastEnd > 1300) words = '';
     words = (words + event.delta).slice(-2000);
     lastEnd = event.end_ms;
+    const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
+    if (direct && (requestsWikiRead(words) || confirmation) && available() && canLookup()) {
+      const revision = scopeNow()?.revision;
+      timer = setTimeout(() => {
+        if (!available() || !canLookup() || scopeNow()?.revision !== revision) return;
+        // A provider may acknowledge an explicit request without emitting a delegation.
+        // Unsolicited commentary uses a null delegation ID on the same active media session.
+        run(randomUUID(), { id: null }, true).catch(() => logger.warn?.('Meeting wiki read unavailable'));
+      }, settleMs);
+      timer.unref?.();
+    }
   }
   async function delegate(event) {
     const id = event.delegation?.id;
     if (!id || event.delegation.target !== 'client' || !available() || seen.has(id)) return;
     seen.add(id);
+    if (fallback) {
+      fallback.id = id;
+      if (pending) send({ type: 'session.thinking.append', delegation_id: id, event_id: randomUUID(), content: '' });
+      return;
+    }
+    return run(id, { id });
+  }
+  async function run(id, delivery, automatic = false) {
     cancel();
+    if (automatic) fallback = delivery;
     const controller = new AbortController();
     pending = controller;
     const scope = scopeNow();
     const current = () => available() && pending === controller && scopeNow()?.revision === scope?.revision;
-    const append = (type, content) => send({ type, delegation_id: id, event_id: randomUUID(), content });
+    const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => { if (current()) append('session.commentary.append', text); };
     const question = words.trim();
     const key = keyFor('lookup', [bot, id]);
@@ -40,10 +64,10 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     // Silence the provider's automatic promise before any database or network round trip.
     append('session.thinking.append', '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
-    let claimed = false, submitted = false, status = 'cancelled', sources = [];
+    let claimed = false, submitted = false, status = 'cancelled', failure, sources = [];
     const work = async () => {
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision: scope.revision,
-        turn: id, bot, question, started: now(), expires: now() + 86400000 });
+        turn: id, bot, question, trigger: automatic ? 'spoken_request' : 'provider', started: now(), expires: now() + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
@@ -52,14 +76,18 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
       if (!claimed || signal.aborted || !current() || !canLookup()) return;
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
-      const result = await answer({ question, history, scopeNow, signal, spoken: true });
+      const resolved = resolveSpokenClient(question, scope, history.at(-1));
+      const result = resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
+        : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
+        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true });
       if (signal.aborted || !current() || !canLookup()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
       status = 'submitted';
       sources = result.sources.map(s => [s.resource, s.documentId]);
-      history = [...history.slice(-3), { question, sources }];
+      history = [...history.slice(-3), { question: resolved.question, sources,
+        ...(resolved.confirmClient && { confirmClient: resolved.confirmClient, confirmedQuestion: resolved.confirmedQuestion }) }];
       if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());
     };
     let onAbort;
@@ -71,6 +99,8 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     } catch {
       if (!submitted && current()) {
         status = 'unavailable';
+        failure = signal.aborted ? 'deadline' : 'reader';
+        history = [...history.slice(-3), { question, sources: [] }];
         say('I could not verify a current update from the shared meeting sources. Please try asking again.');
       }
     } finally {
@@ -78,7 +108,7 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
       if (pending === controller) pending = null;
       controller.abort();
       logger.info?.('Meeting lookup', { bot, turn: id, status });
-      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources } : null);
+      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure } : null);
     }
   }
   return { hear, delegate, cancel };

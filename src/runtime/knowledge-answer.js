@@ -61,6 +61,7 @@ async function answerKnowledge({ question, history = [], allowOperationalHandoff
   const wikiIds = resources.filter(id => (wantsWiki || wantsMeeting) && scope.catalog[id].type === 'wiki');
   const correction = /\b(?:look|check|search)\s+(?:in\s+)?(?:the |their )?(?:client )?wiki\b[^?]*\b(?:not|instead of|rather than)\b/i.test(question);
   const broadUpdate = /\b(?:client status|what.s (?:up|going on)|(?:latest|status|update) (?:on|with|from)|live priorities)\b/i.test(question)
+    || (wantsWiki && /\b(?:look (?:in|at)|check|read|search|use)\s+(?:(?:their|the|our|client)\s+)*wiki[?.!\s]*$/i.test(question))
     || (correction && /\b(?:status|latest|going on|meetings?|priorities)\b/i.test(previous?.question || ''));
   const briefs = wikiIds.length === 1 && broadUpdate ? (scope.catalog[wikiIds[0]].briefingPages || []).slice(0, 3)
     .map(path => [wikiIds[0], path]) : [];
@@ -89,7 +90,8 @@ async function answerKnowledge({ question, history = [], allowOperationalHandoff
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
       model: 'claude-sonnet-4-6', max_tokens: 650, system, messages, output_config: { format },
-      ...(step < 3 && catalog.length && !summarizeBriefs ? { tools: [READ, SEARCH] } : {}),
+      ...(step < 3 && catalog.length && !summarizeBriefs && !(broadUpdate && projectIds.length && projectIds.every(
+        ([id]) => recentPages.some(page => page.resource === id))) ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
     const calls = data.content.filter(b => b.type === 'tool_use');
