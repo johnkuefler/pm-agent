@@ -312,6 +312,7 @@ test('a short follow-up re-reads only previous citations still granted to this a
     post: async (_u, body) => {
       const input = JSON.parse(body.messages[0].content);
       assert.equal(input.recentPages[0].citation, 1);
+      assert.deepEqual(input.priorConversation, []);
       return { data: { content: [{ type: 'text', text: '{"answer":"Confirm the brief.","kind":"fact","citations":[1]}' }] } };
     } });
   assert.deepEqual(lookupCalls, [{ resource: 'wiki', documentId: 'page.md' }]);
