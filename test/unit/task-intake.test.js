@@ -219,3 +219,30 @@ test('task confirmation requires an audited successful matching write and verifi
   assert.equal(verifiedTaskReply([e,e],rows), null);
   assert.equal(verifiedTaskReply([{...e,audit:{}}],rows), null);
 });
+
+test('every nonempty combination of task fields is checked against an independent readback', async () => {
+  const { updateTeamworkTask } = require('../../src/integrations/teamwork-task-update');
+  const fields = [
+    ['name', 'Renamed', 'name'], ['start_date', '2026-12-08', 'startDate'],
+    ['due_date', '2026-12-11', 'dueDate'], ['priority', 'high', 'priority'],
+    ['progress', 50, 'progress'], ['assignee_ids', ['9'], 'assignees'],
+  ];
+  const before = { id: 4, name: 'Initial', startDate: '2026-12-07', dueDate: '2026-12-09', priority: 'low',
+    progress: 0, assignees: [{ type: 'users', id: 1 }] };
+  for (let mask = 1; mask < 2 ** fields.length; mask++) {
+    const selected = fields.filter((_, i) => mask & (1 << i));
+    const args = Object.fromEntries(selected.map(([key, value]) => [key, value]));
+    const after = { ...before };
+    for (const [key, value, property] of selected) after[property] = key === 'assignee_ids' ? [{ type: 'users', id: 9 }] : value;
+    for (const mismatch of [false, true]) {
+      let read = 0, writes = 0;
+      const result = await updateTeamworkTask({ get: async () => ({ task: read++ === 0 ? before : (mismatch ? before : after) }),
+        send: async (_method, _path, { 'todo-item': patch }) => {
+          assert.equal(Object.keys(patch).length, selected.length);
+          writes++;
+        } })({ task_id: '4', ...args });
+      assert.equal(writes, 1);
+      assert.equal(result.verified === true, !mismatch, 'field mask ' + mask);
+    }
+  }
+});

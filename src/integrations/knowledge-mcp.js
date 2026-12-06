@@ -46,12 +46,24 @@ function knowledgeMcp(call) {
       // The user supplies search terms. The server fixes the tenant, type and CQL syntax.
       const terms = String(query).match(/[\p{L}\p{N}]+/gu)?.slice(0, 14).join(' ');
       if (!terms) return [];
-      const result = await run('confluence', 'searchConfluenceUsingCql', { cloudId: resource.cloudId,
-        cql: 'type = page AND text ~ "' + terms + '"', limit: 6 }, signal);
-      const hits = Array.isArray(result) ? result : result.results;
-      if (!Array.isArray(hits)) throw new Error('Confluence search format unavailable');
-      return hits.map(hit => hit.content || hit).filter(page => page.type === 'page' && /^\d+$/.test(String(page.id)))
-        .map(page => ({ documentId: String(page.id), title: String(page.title || '').slice(0, 240) }));
+      const common = new Set(['the','our','and','how','when','what','who','should','work','job','client','process','policy','guide','project']);
+      const words = terms.toLowerCase().split(' ').filter(word => word.length > 2 && !common.has(word)).slice(0, 5);
+      const constraints = ['text ~ "' + terms + '"'];
+      if (words.length) constraints.unshift(words.map(word => 'title ~ "' + word + '"').join(' OR '));
+      const seen = new Map();
+      for (const predicate of constraints) {
+        const result = await run('confluence', 'searchConfluenceUsingCql', { cloudId: resource.cloudId,
+          cql: 'type = page AND (' + predicate + ')', limit: 10 }, signal);
+        const hits = Array.isArray(result) ? result : result.results;
+        if (!Array.isArray(hits)) throw new Error('Confluence search format unavailable');
+        // Reserve space for body matches even when many page titles share one broad term.
+        const pages = hits.map(hit => hit.content || hit).filter(p => p.type === 'page' && /^\d+$/.test(String(p.id)));
+        for (const page of pages.slice(0, predicate === constraints[0] && constraints.length > 1 ? 4 : 6)) {
+          const id = String(page.id);
+          if (!seen.has(id)) seen.set(id, { documentId: id, title: String(page.title || '').slice(0, 240) });
+        }
+      }
+      return [...seen.values()].slice(0, 6);
     },
     async page(resource, signal) {
       const page = await run('confluence', 'getConfluencePage', { cloudId: resource.cloudId,

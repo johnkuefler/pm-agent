@@ -26,7 +26,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
         const vault = current.catalog[id]?.vault;
         return vault && text.toLowerCase().includes(vault.replace(/-/g, ' '));
       })) return true;
-      if (/\b(?:how (?:do|should) (?:we|i)|how does|who (?:usually|normally)|what(?:’s|'s| is) (?:our|the) (?:process|policy)|kick[ -]?off|handoff process)\b/i.test(text)) return true;
+      if (/\b(?:how (?:do|should) (?:we|i)|how does|should (?:i|we)|are we (?:allowed|supposed)|who (?:usually|normally|owns|leads|handles)|what(?:’s|'s| is) (?:our|the) (?:process|policy)|kick[ -]?off|handoff process)\b/i.test(text)) return true;
       if (!/\b(?:tasks?|teamwork|calendar|due date|deadline|priority|assignee)\b/i.test(text)
         && row?.revision === current.revision && row.last > (row.lastOperational || 0) && now() - row.last <= 3600000
         && (/\?|^(?:why|who|what|how|when|where|which|and|the (?:first|second|last) one|tell me more|explain|compare|summarize|cite|show me)\b/i.test(text)
