@@ -17,25 +17,30 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
     if (!origin.direct || event.type !== 'message' || event.subtype || !text) return false;
     const current = scope(origin);
     if (!current) return false;
-    const key = keyFor('conversation', [origin.team, origin.channel, origin.user]);
+    const key = keyFor('workflow', [origin.team, origin.channel, origin.user]);
     const row = await store.read(key);
-    const operational = /\b(?:put|add|drop|stick)\b.{0,60}\b(?:my|the|our|same) list\b|\b(?:create|rename|reopen|reschedule|assign|reassign)\b|\b(?:add|move|push|bump|update|finish|close|cancel|schedule|complete|mark|leave)\b.{0,35}\b(?:it|one|that|task|back|day|note|done)\b|\b(?:inbox|email draft)\b/i;
+    // Record which workflow owns a follow-up before the first reply is ready.
+    // Omit private text from this marker. Older deliveries cannot overwrite a newer selection.
+    const eventTime = Number(event.ts) || now() / 1000;
+    async function select(knowledge) {
+      await store.update(key, prev => prev && prev.eventTime >= eventTime ? null : {
+        knowledge, eventTime, revision: current.revision, expires: now() + 3600000 });
+      return knowledge;
+    }
+    const operational = /\b(?:put|add|drop|stick)\b.{0,60}\b(?:my|the|our|same) list\b|\b(?:create|rename|reopen|reschedule|assign|reassign)\b|\b(?:add|move|push|bump|update|finish|close|cancel|schedule|complete|mark|leave)\b.{0,35}\b(?:it|one|that|task|back|day|note|done)\b|\b(?:subtasks?|task lists?|inbox|email draft)\b/i;
     if (!operational.test(text)) {
-      if (/\b(?:confluence|wikis?|handbook|documentation|documented|agency process)\b/i.test(text)) return true;
+      if (/\b(?:confluence|wikis?|handbook|documentation|documented|agency process)\b/i.test(text)) return select(true);
       if (current.resources.some(id => {
         const vault = current.catalog[id]?.vault;
         return vault && text.toLowerCase().includes(vault.replace(/-/g, ' '));
-      })) return true;
-      if (/\b(?:how (?:do|should) (?:we|i)|how does|should (?:i|we)|are we (?:allowed|supposed)|who (?:usually|normally|owns|leads|handles)|what(?:’s|'s| is) (?:our|the) (?:process|policy)|kick[ -]?off|handoff process)\b/i.test(text)) return true;
+      })) return select(true);
+      if (/\b(?:how (?:do|should) (?:we|i)|how does|should (?:i|we)|are we (?:allowed|supposed)|who (?:usually|normally|owns|leads|handles)|what(?:’s|'s| is) (?:our|the) (?:process|policy)|kick[ -]?off|handoff process)\b/i.test(text)) return select(true);
       if (!/\b(?:tasks?|teamwork|calendar|due date|deadline|priority|assignee)\b/i.test(text)
-        && row?.revision === current.revision && row.last > (row.lastOperational || 0) && now() - row.last <= 3600000
+        && row?.revision === current.revision && row.knowledge && row.expires > now()
         && (/\?|^(?:why|who|what|how|when|where|which|and|the (?:first|second|last) one|tell me more|explain|compare|summarize|cite|show me)\b/i.test(text)
-          || /^(?:yes|yep|no|please do)[.! ]*$/i.test(text))) return true;
+          || /^(?:yes|yep|no|please do)[.! ]*$/i.test(text))) return select(true);
     }
-    // A short follow-up belongs to the last active workflow, not an older source question.
-    if (row && row.last > (row.lastOperational || 0)) await store.update(key, prev =>
-      prev?.revision === current.revision ? { ...prev, lastOperational: now() } : null);
-    return false;
+    return select(false);
   }
   async function inbound(body, attestation) {
     const cfg = policy();
@@ -94,7 +99,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       let result;
       try {
         result = await answer({ question: text, history: history ? [history.summary, ...history.turns] : [], scopeNow,
-          signal: AbortSignal.timeout(25000) });
+          signal: AbortSignal.timeout(40000) });
       } catch { result = { text: 'I couldn’t verify an answer from the sources available to this conversation.', sources: [] }; }
       if (scopeNow()?.revision !== current.revision || process.env.NORA_KNOWLEDGE_ENABLED !== '1') return;
       const refs = result.sources.map(s => '<' + s.url + '|' + String(s.title).replace(/[<>|&]/g, ' ').slice(0, 180) + '>');
