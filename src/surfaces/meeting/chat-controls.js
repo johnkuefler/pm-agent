@@ -9,7 +9,7 @@ function parseNoraMuteCommand(text) {
 }
 
 function registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
-  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, persistMute }) {
+  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, collaboration, persistMute }) {
 function setMeetingMuted(botId, muted) {
   if (!botId) return null;
   const session = sessions[botId] || (sessions[botId] = newSession());
@@ -29,7 +29,13 @@ function setMeetingMuted(botId, muted) {
 app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
   res.sendStatus(200);
   const eventType = req.body?.event;
-  if (eventType !== 'participant_events.chat_message') return;
+  if (eventType !== 'participant_events.chat_message') {
+    const bot = req.body?.data?.bot?.id;
+    if (bot && sessions[bot] && process.env.NORA_COLLAB_POLICY) {
+      require('./participant-audio').applyParticipantEvent(sessions[bot], req.body, require('../../runtime/access-context').policy());
+    }
+    return;
+  }
   const eventData = req.body?.data?.data;
   const text = eventData?.data?.text || req.body?.data?.chat_message?.text || '';
   const command = parseNoraMuteCommand(text);
@@ -38,13 +44,23 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
   if (!botId) return;
 
   const muted = command === 'mute';
-  setMeetingMuted(botId, muted);
-  await persistMute?.(botId, muted);
+  const mapping = collaboration && (process.env.NORA_COLLAB_POLICY || process.env.NORA_MEETING_DM_ACTORS)
+    ? await collaboration.store.read(require('../../runtime/collaboration-store').keyFor('bot', botId)) : null;
+  if (mapping) {
+    const account = eventData?.participant?.extra_data?.zoom?.conf_user_id;
+    const humans = require('../../runtime/access-context').policy()?.humanZoomAccounts;
+    if (command === 'unmute' && (!account || !humans?.includes(account))) {
+      const meeting = await collaboration.store.read(mapping.key);
+      if (!meeting?.origin.meetingOnly) return;
+    }
+    await collaboration.meetings.control(mapping.key, command);
+  }
+  else { setMeetingMuted(botId, muted); await persistMute?.(botId, muted); }
   const speaker = eventData?.participant?.name || 'participant';
   console.log(`Meeting voice ${muted ? 'muted' : 'unmuted'} by ${speaker} for bot ${botId}`);
   const message = muted
     ? 'Muted. Type “Nora unmute” when you want me to speak again.'
-    : 'Voice on. I can hear you.';
+    : 'Voice on. You can talk with me.';
   try {
     await axios.post(`${RECALL_BASE}/bot/${botId}/send_chat_message/`, { message }, {
       headers: { Authorization: `Token ${process.env.RECALL_API_KEY}` },

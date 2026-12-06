@@ -1,5 +1,17 @@
 # Meeting preparation and draft notes
 
+## Zoom app invitations in Slack DMs
+
+An administrator can enable auto-join for an individual DM by setting
+`NORA_ZOOM_APP_DM_BINDINGS` to a comma-separated list of
+`workspace_id:zoom_app_id:zoom_bot_id:dm_channel_id` entries. Verify the app installation and
+the authorized human's DM with Nora in Slack before adding its entry. Remove the entry to
+revoke future auto-joins. An empty setting disables app-triggered joins.
+Nora verifies the Slack signature and accepts participant links under `https://*.zoom.us/j/`
+or `https://zoom.us/j/`. Only the participant passcode is forwarded to the meeting service.
+
+## Preparation and notes
+
 The server checks invited calendar meetings every 30 seconds. When a meeting is within 15 minutes,
 one bounded background job gathers context and asks Claude to prepare a brief. This is separate
 from the hourly task routine. A busy Slack interaction can defer or interrupt preparation.
@@ -16,10 +28,11 @@ Internal Slack context is omitted for external or unknown attendee audiences. Fi
 are filtered before preparation and the resulting brief is checked again before voice injection.
 No general web research or cross-account inbox search runs.
 
-GPT-Live receives a completed brief as startup history. If preparation finishes during the call,
-the server sends quiet `session.thinking.append` events. It does not change the mute flag. Nora
-still joins muted and speaks only after `Nora unmute` and a direct spoken question. This integration
-uses the [official GPT-Live session context API](https://developers.openai.com/api/docs/guides/live-conversations).
+Legacy meetings receive the completed brief as startup history or a quiet `session.thinking.append`
+during the call. Routine calendar invitations start muted. Unmuted follow-ups can continue naturally.
+For the scoped pilot, Slack conversation calls start with voice on and the server retrieves current
+evidence within the shared audience's grants. [Pilot setup and qualification](live-collaboration.md)
+and [GPT-Live session context](https://developers.openai.com/api/docs/guides/live-conversations).
 
 A manual join starts without waiting for preparation. If its meeting URL matches an invited
 calendar event near that time, the server can recover the title and attendees. Otherwise only

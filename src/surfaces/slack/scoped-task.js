@@ -1,0 +1,70 @@
+'use strict';
+
+const axios = require('axios');
+const { keyFor } = require('../../runtime/collaboration-store');
+const { validateTaskSchedule } = require('../../integrations/teamwork-task-request');
+const { buildTaskIntake } = require('./task-intake');
+
+function scopedTasks({ store, get, send, loadMarkers, mutateMarkers, identity, financial, post = axios.post }) {
+  return async function handle({ origin, scopeNow, text, publish }) {
+    const scope = scopeNow();
+    const key = keyFor('taskdraft', [origin.team, origin.channel, origin.thread || '', origin.user]);
+    const saved = await store.read(key);
+    const draft = saved?.expires > Date.now() && saved.revision === scope?.revision ? saved : null;
+    const explicit = /\b(?:create|add|make|assign|open)\b.{0,50}\btask\b/i.test(text);
+    if (!scope?.actions.includes('task') || (!explicit && !draft)) return false;
+    const current = () => scopeNow()?.revision === scope.revision;
+    const reply = async msg => { if (current() && !financial(msg)) await publish(msg); };
+    const stop = () => store.update(key, () => ({ expires: 1 }));
+    if (/^(?:no|cancel|never mind)[.! ]*$/i.test(text)) { await stop(); await reply('Cancelled the task draft.'); return true; }
+    if (draft?.pending && /^yes[.! ]*$/i.test(text)) {
+      if (!draft.presented) { await reply('Please request the task preview again.'); return true; }
+      const requester = await identity(origin.user);
+      if (!requester || requester.id !== origin.user || requester.deleted || requester.isBot || requester.isAppUser) {
+        await reply('I could not verify the requester.'); return true;
+      }
+      const ensure = () => { if (!current()) throw new Error('Revoked'); };
+      const tools = buildTaskIntake({ channel: origin.channel, thread: origin.thread, user: origin.user, identity: requester,
+        loadMarkers, mutateMarkers, get: (...args) => { ensure(); return get(...args); },
+        send: (...args) => { ensure(); return send(...args); } });
+      const result = await tools.tools.find(t => t.definition.name === 'teamwork_create_task').execute(draft.pending, { signal: AbortSignal.timeout(18000) });
+      if (result.ok && result.verified) { await stop(); await reply('Created and verified ' + result.name + '. ' + result.url); }
+      else await reply(result.error || 'I could not verify task creation.');
+      return true;
+    }
+    if (draft?.pending && !explicit) {
+      await stop();
+      return false;
+    }
+    if (draft && !explicit && text.includes('?')) { await stop(); return false; }
+    const projects = scope.resources.map(r => scope.catalog[r]).filter(r => r.type === 'teamwork');
+    if (!projects.length) { await reply('This conversation has no authorized Teamwork project.'); return true; }
+    const requests = [...(!explicit && draft ? draft.requests : []), text].slice(-5);
+    // The model can draft fields. Only a later signed turn from the same actor can run the native write.
+    const response = await post('https://api.anthropic.com/v1/messages', { model: 'claude-sonnet-4-6', max_tokens: 500,
+      system: 'Parse an explicitly requested task. Use only supplied facts. Return JSON {project_id,tasklist_id,name,assignee_ids,start_date,due_date,estimate_minutes,question}. Use null for missing fields. Select a project/list only from the supplied bindings. An empty assignee list means the requester. If a named assignee has no supplied ID ask for it. Do not invent dates or estimates.',
+      messages: [{ role: 'user', content: JSON.stringify({ requests, projects: projects.map(r => ({ name: r.title, project_id: r.projectId, lists: r.tasklists || {} })) }) }],
+    }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 10000 });
+    const replyText = response.data.content.filter(block => block.type === 'text').map(block => block.text).join('');
+    const fenced = replyText.match(/\x60{3}(?:json)?\s*(\{[\s\S]*?\})\s*\x60{3}/i);
+    const raw = JSON.parse(fenced ? fenced[1] : replyText.trim());
+    const project = projects.find(p => String(p.projectId) === String(raw.project_id));
+    const list = project?.tasklists?.[String(raw.tasklist_id)];
+    let pending = null;
+    if (project && typeof list === 'string' && raw.name?.trim() && Array.isArray(raw.assignee_ids) &&
+      raw.assignee_ids.every(id => /^\d+$/.test(String(id))) && !raw.question) {
+      try { pending = { ...validateTaskSchedule(raw), name: raw.name.trim().slice(0, 250), project_id: String(project.projectId),
+        tasklist_id: String(raw.tasklist_id), assignee_ids: raw.assignee_ids.map(String) }; } catch {}
+    }
+    const preview = pending ? [pending.name, project.title + ' / ' + list,
+      'Assignee: ' + (pending.assignee_ids.join(', ') || 'you'), pending.start_date + ' to ' + pending.due_date,
+      pending.estimate_minutes + ' minutes', 'Create this task?'].join('\n') :
+      String(raw.question || 'Which project, task list, title, assignee, start date, due date and estimate should I use?').slice(0, 500);
+    if (!current() || financial(preview)) return true;
+    const row = await store.update(key, () => ({ requests, pending, presented: false, revision: scope.revision, expires: Date.now() + 3600000 }));
+    const receipt = await publish(preview);
+    if (receipt?.ok && pending) await store.update(key, r => r.version === row.value.version ? { ...r, presented: true } : null);
+    return true;
+  };
+}
+module.exports = { scopedTasks };

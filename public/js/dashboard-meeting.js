@@ -17,7 +17,9 @@ async function joinMeeting() {
     const result = await response.json();
     if (result.bot_id) {
       status.className = 'toast ok';
-      status.textContent = `Nora is joining muted to transcribe. Type “Nora unmute” in the meeting chat when you want her voice. Bot ID: ${result.bot_id}`;
+      status.textContent = result.voice_enabled
+        ? `Nora is joining muted to transcribe. Type “Nora unmute” in meeting chat to talk, then ask follow-ups naturally. Bot ID: ${result.bot_id}`
+        : `Nora is joining for transcription. Voice is off for this session. Bot ID: ${result.bot_id}`;
       loadActiveBots();
       return;
     }

@@ -13,6 +13,10 @@ GET /routine/history
 POST /routine/rollback
 GET /voice-agent
 POST /join
+POST /slack/nora/commands
+POST /slack/nora/actions
+POST /admin/collaboration/desktop
+POST /admin/collaboration/desktop/control
 GET /calendar/connect
 GET /calendar/oauth/callback
 GET /calendar/status

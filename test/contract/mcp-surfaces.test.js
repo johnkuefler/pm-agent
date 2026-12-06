@@ -11,7 +11,8 @@ const server = readServerSource();
 test('credential-aware MCP bindings are attached to Slack', () => {
   assert.match(server, /const fleetAuthority = createFleetRequestAuthority\(\{[^\n]+sourceAttestation, expiresAt: slackTerminalAt \}\);/);
   assert.match(server, /const mcpBindings = attachLiveTools\s+\? mcpManager\.bindings\(\{ financialApproved: isDirect \? financialApproved : false, allowWrites: isDirect, fleetAuthority \}\)\s+: \{ claudeTools: \[\], executors: \{\}, inventory: \[\], meta: \{\} \}/);
-  assert.doesNotMatch(server, /zoomMcp|handleRealtimeVoiceTool|voice: true/);
+  assert.match(server, /access\?\.bridge\(\{ available: current/);
+  assert.match(server, /session\.delegation\.created/);
 });
 
 test('deprecated hosted connector payload is no longer used for managed MCPs', () => {

@@ -1,0 +1,129 @@
+'use strict';
+
+const axios = require('axios');
+
+function httpsLink(value) {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid source URL');
+  return url;
+}
+function wikiPath(value) {
+  if (!/^[a-z\d_-]+(?:\/[a-z\d_-]+)*\.md$/i.test(value) || value.length > 255) throw new Error('Invalid wiki page');
+  return value;
+}
+const compact = (s, n = 8000) => String(s ?? '').slice(0, n);
+const plain = s => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+
+function knowledgeService({ twGet, transcript, financial, get = axios.get, now = Date.now }) {
+  async function docsGet(origin, route, authorization, params, signal) {
+    if (!origin || !authorization) throw new Error('Source connection unavailable');
+    const { data } = await get(new URL(route, httpsLink(origin)).href, {
+      params, headers: { Authorization: authorization, Accept: 'application/json' }, timeout: 4500,
+      maxRedirects: 0, maxContentLength: 3 * 1024 * 1024, signal,
+    });
+    return data;
+  }
+  function wiki(r, method, args, signal) {
+    if (!/^[a-z0-9][a-z0-9_-]*$/i.test(r.vault)) throw new Error('Invalid vault binding');
+    const token = process.env.NORA_WIKI_TOKEN;
+    return docsGet(process.env.NORA_WIKI_ORIGIN, '/api/wiki/' + r.vault + '/' + method,
+      token && 'Bearer ' + token, args, signal);
+  }
+  async function read(r, documentId, signal) {
+    let title = r.title, url = r.link, updated = null, content, partial = false;
+    if (r.type === 'wiki') {
+      const path = wikiPath(documentId);
+      const page = await wiki(r, 'page', { path }, signal);
+      if (page.vault !== r.vault || page.path !== path) throw new Error('Source identity changed');
+      content = page.content;
+      title = page.title;
+      updated = page.edited_at || page.updated_at;
+      url = r.link.replace('{path}', path.split('/').map(encodeURIComponent).join('/'));
+      partial = Boolean(page.edit_is_stale);
+    } else if (r.type === 'confluence' && !r.pageId) {
+      if (!/^\d+$/.test(documentId) || !/^\d+$/.test(r.spaceId)) throw new Error('Invalid Confluence page');
+      const listed = await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/spaces/' + r.spaceId + '/pages',
+        process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
+      if (!listed.results?.some(page => String(page.spaceId) === String(r.spaceId) && String(page.id) === documentId && page.status === 'current')) {
+        throw new Error('Page outside bound catalog');
+      }
+      const page = await read({ ...r, pageId: documentId, link: r.link.replace('{pageId}', documentId) }, 'record', signal);
+      return { ...page, documentId };
+    } else if (documentId !== 'record') throw new Error('Unknown document');
+    else if (r.type === 'confluence') {
+      if (!/^\d+$/.test(r.pageId) || !r.spaceId) throw new Error('Invalid Confluence binding');
+      const auth = process.env.NORA_CONFLUENCE_AUTH;
+      const page = await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/pages/' + r.pageId,
+        auth, { 'body-format': 'storage' }, signal);
+      if (String(page.id) !== String(r.pageId) || String(page.spaceId) !== String(r.spaceId) || page.status !== 'current') throw new Error('Page outside binding');
+      content = plain(page.body?.storage?.value);
+      title = page.title;
+      updated = page.version?.createdAt;
+    } else if (r.type === 'teamwork') {
+      if (!/^\d+$/.test(r.projectId)) throw new Error('Invalid project');
+      const id = String(r.projectId);
+      const args = { signal, timeoutMs: 4500 };
+      const [project, tasks, milestones] = await Promise.all([
+        twGet('/projects/api/v3/projects/' + id + '.json', args),
+        twGet('/projects/api/v3/tasks.json?projectIds=' + id + '&pageSize=75&include=tasklists,users', args),
+        twGet('/projects/api/v3/milestones.json?projectIds=' + id + '&pageSize=75', args),
+      ]);
+      if (String(project.project?.id) !== id) throw new Error('Project outside binding');
+      const taskrows = (tasks.tasks || []).filter(t => String(t.projectId || t.project?.id ||
+        tasks.included?.tasklists?.[t.tasklistId || t.tasklist?.id]?.project?.id ||
+        tasks.included?.tasklists?.[t.tasklistId || t.tasklist?.id]?.projectId) === id).map(t => ({
+        title: t.name, due: t.dueDate, status: t.status, assignees: (t.assignees || []).map(a => {
+          const u = tasks.included?.users?.[a.id];
+          return u ? [u.firstName, u.lastName].filter(Boolean).join(' ') : String(a.id);
+        }) }));
+      title = project.project.name;
+      updated = project.project.updatedAt;
+      content = JSON.stringify({ project: title, status: project.project.status, end: project.project.endAt,
+        tasks: taskrows, milestones: (milestones.milestones || []).filter(m => String(m.projectId || m.project?.id) === id)
+          .map(m => ({ title: m.name, due: m.deadline, status: m.status })) });
+      partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore || taskrows.length !== tasks.tasks?.length);
+    } else if (r.type === 'meeting') {
+      if (!/^[a-zA-Z0-9_-]{1,100}$/.test(r.botId)) throw new Error('Invalid meeting');
+      const doc = await transcript(r.botId);
+      if (!doc || (doc.bot_id && doc.bot_id !== r.botId)) throw new Error('Meeting unavailable');
+      updated = doc.ended;
+      content = (doc.transcript || []).map(u => compact(u.speaker, 100) + ': ' + compact(u.text, 2000)).join('\n');
+    } else throw new Error('Unknown source type');
+    if (!content || !title) throw new Error('Source has no readable content');
+    return { source: r.type, documentId, title: compact(title, 240), url: httpsLink(url).href,
+      updated: updated || null, retrieved: new Date(now()).toISOString(), partial: partial || content.length > 8000,
+      content: compact(content) };
+  }
+  return async function lookup(scopeNow, args, signal) {
+    const scope = scopeNow();
+    if (!scope || !scope.resources.includes(args.resource)) throw new Error('This source is outside the shared scope.');
+    const r = scope.catalog[args.resource];
+    let result;
+    if (args.search && r.type === 'wiki') {
+      const data = await wiki(r, 'search', { q: compact(args.search, 200), limit: 6 }, signal);
+      if (data.vault !== r.vault) throw new Error('Wiki returned another vault');
+      result = (data.results || []).slice(0, 6).map(row => ({ resource: args.resource, documentId: wikiPath(row.path),
+        title: compact(row.title, 240), excerpt: compact(row.snippet, 260), updated: row.updated_at }));
+    } else if (args.search && r.type === 'confluence' && !r.pageId) {
+      if (!/^\d+$/.test(r.spaceId)) throw new Error('Invalid Confluence space');
+      const data = await docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/spaces/' + r.spaceId + '/pages',
+        process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
+      const terms = String(args.search).toLowerCase().split(/\s+/).filter(t => t.length >= 2);
+      result = (data.results || []).filter(row => String(row.spaceId) === String(r.spaceId) && row.status === 'current')
+        .map(row => ({ row, score: terms.filter(term => String(row.title).toLowerCase().includes(term)).length }))
+        .filter(hit => hit.score > 0).sort((a,b) => b.score - a.score).slice(0,6).map(({ row }) => ({
+          resource: args.resource, documentId: String(row.id), title: compact(row.title,240),
+          updated: row.version?.createdAt, partial: Boolean(data._links?.next) }));
+    } else result = { resource: args.resource, ...await read(r, args.documentId || 'record', signal) };
+    if (Array.isArray(result)) {
+      result = result.map(item => ({ ...item, source: r.type, updated: item.updated || null,
+        retrieved: new Date(now()).toISOString(), partial: true,
+        url: httpsLink(r.link.replace('{path}', item.documentId.split('/').map(encodeURIComponent).join('/'))
+          .replace('{pageId}', encodeURIComponent(item.documentId))).href }));
+    }
+    if (signal?.aborted || scopeNow()?.revision !== scope.revision) throw new Error('Access changed while reading.');
+    if (financial(JSON.stringify(result))) throw new Error('This record includes restricted financial information.');
+    return result;
+  };
+}
+module.exports = { knowledgeService, httpsLink, wikiPath };
