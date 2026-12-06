@@ -115,10 +115,21 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     const r = scope.catalog[args.resource];
     let result;
     if (args.search && r.type === 'wiki') {
-      const data = await wiki(r, 'search', { q: compact(args.search, 200), limit: 6 }, signal);
-      if (data.vault !== r.vault) throw new Error('Wiki returned another vault');
-      result = (data.results || []).slice(0, 6).map(row => ({ resource: args.resource, documentId: wikiPath(row.path),
-        title: compact(row.title, 240), excerpt: compact(row.snippet, 260), updated: row.updated_at }));
+      const phrase = compact(args.search, 200);
+      async function searchVault(q) {
+        const data = await wiki(r, 'search', { q, limit: 6 }, signal);
+        if (data.vault !== r.vault) throw new Error('Wiki returned another vault');
+        return (data.results || []).slice(0, 6).map(row => ({ resource: args.resource, documentId: wikiPath(row.path),
+          title: compact(row.title, 240), excerpt: compact(row.snippet, 260), updated: row.updated_at }));
+      }
+      result = await searchVault(phrase);
+      if (!result.length && phrase.trim().includes(' ')) {
+        // The wiki matches literal text. Repeating the bound client name obscures the actual subject.
+        const skip = new Set([...r.vault.toLowerCase().split('-'), 'the', 'for', 'and', 'best', 'known', 'wiki', 'what', 'does']);
+        const words = phrase.toLowerCase().match(/[a-z0-9]{3,}/g) || [];
+        const keyword = words.findLast(word => !skip.has(word));
+        if (keyword && scopeNow()?.revision === scope.revision) result = await searchVault(keyword);
+      }
     } else if (args.search && r.type === 'confluence' && r.entireSite === true && r.transport === 'mcp') {
       if (!r.cloudId) throw new Error('Invalid Confluence site binding');
       result = (await mcp.searchSite(r, compact(args.search, 200), signal)).map(item => ({ ...item, resource: args.resource }));
@@ -136,7 +147,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       result = result.map(item => ({ ...item, source: r.type, updated: item.updated || null,
         retrieved: new Date(now()).toISOString(), partial: true,
         url: httpsLink(r.link.replace('{path}', item.documentId.split('/').map(encodeURIComponent).join('/'))
-          .replace('{pageId}', encodeURIComponent(item.documentId))).href }));
+          .replace('{pageId}', encodeURIComponent(item.documentId))).href })).filter(item => !financial(JSON.stringify(item)));
     }
     if (signal?.aborted || scopeNow()?.revision !== scope.revision) throw new Error('Access changed while reading.');
     if (financial(JSON.stringify(result))) throw new Error('This record includes restricted financial information.');

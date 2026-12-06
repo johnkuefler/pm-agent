@@ -247,3 +247,35 @@ test('MCP knowledge reads bind the Slack audience, vault, tenant and returned pa
   await assert.rejects(lookup(access, { ...hit, documentId: '13' }), /outside binding/);
 });
 
+
+test('a restricted wiki hit cannot hide a permitted page or be cited in an answer', async () => {
+  const access = () => slackScope(cfg, origin);
+  const financial = text => text.includes('RESTRICTED');
+  const calls = [];
+  const lookup = knowledgeService({ financial, get: async (_url, { params }) => {
+    calls.push(params);
+    if (params.q) return { data: { vault: 'shared', results: params.q !== 'product' ? [] : [
+      { path: 'private.md', title: 'RESTRICTED' }, { path: 'taper.md', title: 'Products', snippet: 'Tapers' }] } };
+    assert.equal(params.path, 'taper.md');
+    return { data: { vault: 'shared', path: params.path, title: 'Products', content: 'The signature item is the taper.' } };
+  } });
+  const old = [process.env.NORA_WIKI_ORIGIN, process.env.NORA_WIKI_TOKEN];
+  process.env.NORA_WIKI_ORIGIN = 'https://agency.example';
+  process.env.NORA_WIKI_TOKEN = 'test';
+  try {
+    const result = await answerKnowledge({ question: 'What is the signature product?', scopeNow: access, lookup, financial,
+      post: async (_url, payload) => {
+        if (payload.messages.length === 1) return { data: { content: [{ type: 'tool_use', name: 'knowledge_search',
+          id: 's', input: { resource: 'wiki', search: 'shared signature product' } }] } };
+        const results = JSON.parse(payload.messages.at(-1).content[0].content);
+        assert.equal(results.pages[0].citation, 1);
+        assert.equal(results.pages[0].content, 'The signature item is the taper.');
+        assert.doesNotMatch(JSON.stringify(results), /RESTRICTED|private\.md/);
+        return { data: { content: [{ type: 'text', text: '{"answer":"The taper.","citations":[1],"kind":"fact"}' }] } };
+      } });
+    assert.equal(result.sources[0].documentId, 'taper.md');
+    assert.equal(calls.length, 3);
+  } finally {
+    ['NORA_WIKI_ORIGIN','NORA_WIKI_TOKEN'].forEach((k,i) => old[i] === undefined ? delete process.env[k] : process.env[k] = old[i]);
+  }
+});
