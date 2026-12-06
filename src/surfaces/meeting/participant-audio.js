@@ -15,13 +15,16 @@ function applyParticipantEvent(session, body, policy) {
   const previous = roster.get(id);
   if (previous && timestamp < previous.timestamp) return;
   const action = body.event.slice('participant_events.'.length);
-  const stableId = person.extra_data?.zoom?.conf_user_id || previous?.stableId;
+  const zoom = person.extra_data?.zoom;
+  const stableId = zoom && Object.hasOwn(zoom, 'conf_user_id') ? zoom.conf_user_id :
+    action === 'join' ? null : previous?.stableId;
   const human = typeof stableId === 'string' && policy?.humanZoomAccounts?.includes(stableId) === true;
   const present = action !== 'leave';
   const speaking = present && (action === 'speech_on' || (action !== 'speech_off' && previous?.speaking === true));
   roster.set(id, { present, speaking, human, timestamp, stableId });
   if (present && human && !previous?.human) session.greetHuman?.();
-  if (present && !human && !previous?.present) session.resetVoiceAudience?.();
+  if ((present && !human && !previous?.present) || (previous?.present && stableId !== previous.stableId)) session.resetVoiceAudience?.();
+  else session.revalidateVoiceAudience?.();
 }
 function humanSpeaking(session) {
   const active = [...(session.voiceRoster?.values() || [])].filter(p => p.present && p.speaking);

@@ -216,3 +216,34 @@ test('a changed voice question, mute or scope revocation suppresses late speech 
     assert.equal((await store.read(keyFor('lookup',[kind,'q']))).status,'cancelled');
   }
 });
+
+test('MCP knowledge reads bind the Slack audience, vault, tenant and returned page', async () => {
+  const bound = { ...cfg, actors: { U: { resources: ['wiki','conf'], dmChannel: 'D' } }, resources: {
+    wiki: { ...cfg.resources.wiki, transport: 'mcp' },
+    conf: { type: 'confluence', transport: 'mcp', cloudId: 'tenant', entireSite: true, link: 'https://agency.example/wiki/{pageId}' },
+  }, meetingDefault: { resources: ['wiki','conf'], allowedZoomAccounts: ['owner'] } };
+  const access = () => slackScope(bound, origin);
+  const roster = new Map([[1, { present: true, stableId: 'owner' }]]);
+  assert.deepEqual(meetingScope(bound, { ...origin, roomId: '1' }, roster).resources, ['conf','wiki']);
+  roster.set(2, { present: true });
+  assert.deepEqual(meetingScope(bound, { ...origin, roomId: '1' }, roster).resources, []);
+  assert.equal(slackScope(bound, { ...origin, channel: 'D2' }), null);
+  const calls = [];
+  const lookup = knowledgeService({ financial: () => false, callKnowledgeTool: async (source, tool, args) => {
+    calls.push(args);
+    if (source === 'wiki') return { structuredContent: { vault: 'shared', path: 'page.md', title: 'Wiki page', content: 'Wiki content' } };
+    if (tool === 'searchConfluenceUsingCql') return { content: [{ type: 'text', text: JSON.stringify({ results: [
+      { content: { id: '12', type: 'page', title: 'Onboarding' } }] }) }] };
+    return { structuredContent: { id: '12', title: 'Onboarding', status: 'current', body: { content: [{ text: 'Handbook content' }] } } };
+  } });
+  await assert.rejects(lookup(() => null, { resource: 'wiki', documentId: 'page.md' }));
+  assert.equal(calls.length, 0);
+  assert.equal((await lookup(access, { resource: 'wiki', documentId: 'page.md' })).content, 'Wiki content');
+  assert.deepEqual(calls[0], { vault: 'shared', path: 'page.md' });
+  const [hit] = await lookup(access, { resource: 'conf', search: 'onboarding' });
+  assert.equal(hit.documentId, '12');
+  assert.equal((await lookup(access, hit)).content, 'Handbook content');
+  assert.equal(calls[1].cloudId, 'tenant');
+  await assert.rejects(lookup(access, { ...hit, documentId: '13' }), /outside binding/);
+});
+

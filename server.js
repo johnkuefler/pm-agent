@@ -1168,7 +1168,7 @@ const meetingVoiceRelay = createGptLiveMeetingRelay({
   server,
   apiKey: process.env.OPENAI_API_KEY,
   resolveBotId: resolveMeetingVoiceBotId,
-  voiceAccess: (bot, token) => collaboration.voice(bot, sessionTokens[token]),
+  voiceAccess: (bot, token) => collaboration.voice(bot, sessionTokens[token], () => sessions[bot]?.voiceRoster),
   getSession: (botId, token) => {
     const session = sessions[botId] || (sessions[botId] = newSession());
     if (typeof sessionTokens[token]?.muted === 'boolean') session.muted = sessionTokens[token].muted;
@@ -1254,6 +1254,7 @@ app.post('/join', requireAuth, async (req, res) => {
 const recallCollaboration = recallAdapter({ http: axios, base: RECALL_BASE, start: startMeetingJoin, issueToken: issueMeetingVoiceToken,
   registerToken: registerMeetingVoiceToken, persistTokens: persistSessionTokens, store: () => collaboration.store, sessions: () => sessions });
 const collaboration = createCollaboration({ app, db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
+  callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
   post: (origin, message) => postSlackMessageReceipt(origin.channel, message, origin.thread), engage: shouldEngageInThread,
   taskIntake: { get: twApiGet, send: twApiSend, identity: getSlackUserIdentity, loadMarkers, mutateMarkers },

@@ -144,6 +144,14 @@ function toolIsAllowed(connection, tool, fleetAuthority = null) {
 }
 
 function createMcpManager({ loadConnections, saveConnections, encryptionSecret, clock = () => new Date(), connectFactory, resolveDns = true, authFn = auth, onToolSuccess = null }) {
+  const knowledgeCapability = Symbol('scoped knowledge read');
+  const knowledgeId = source => source === 'wiki' ? process.env.NORA_WIKI_MCP_ID : process.env.NORA_CONFLUENCE_MCP_ID;
+  const dedicated = id => Boolean(id && (id === knowledgeId('wiki') || id === knowledgeId('confluence')));
+  function callKnowledgeTool(source, name, args, signal) {
+    const operations = { wiki: ['wiki_search', 'wiki_read'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
+    if (!operations[source]?.includes(name) || !knowledgeId(source)) throw new Error('Knowledge operation unavailable');
+    return callTool(knowledgeId(source), name, args, { timeout: 6500, signal, capability: knowledgeCapability });
+  }
   const key = deriveKey(encryptionSecret);
   const clients = new Map();
   const oauthStates = new Map();
@@ -186,7 +194,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     const missingRequiredCredential = authType !== 'none' && !credentialSet;
     return {
       id: connection.id, name: connection.name, url_hint: urlHint(secrets.url || '', authType), auth_type: authType,
-      financial: !!connection.financial, enabled: connection.enabled !== false,
+      financial: !!connection.financial, enabled: connection.enabled !== false, knowledge_source: connection.knowledge_source || null,
       access_mode: isFleetConnection(connection) ? 'read_only' : (connection.access_mode || 'read_only'),
       deferred: connection.deferred === undefined ? null : connection.deferred, // null = name-heuristic default
       credential_set: credentialSet,
@@ -232,6 +240,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
       id: `mcp-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, name, auth_type: authType,
       secrets_encrypted: encryptObject(secrets, key), scopes: clampText(input.scopes, 1000),
       financial: !!input.financial, enabled: input.enabled !== false, access_mode: input.access_mode === 'full' ? 'full' : 'read_only',
+      ...(['wiki','confluence'].includes(input.knowledge_source) ? { knowledge_source: input.knowledge_source } : {}),
       deferred: input.deferred === undefined ? undefined : !!input.deferred,
       status: authType === 'oauth' ? 'needs_authorization' : 'untested', status_message: '', tools: [],
       created: clock().toISOString(), updated: clock().toISOString(),
@@ -243,6 +252,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     const connection = findRaw(id); if (!connection) return null;
     const secrets = secretsFor(connection);
     const changes = {};
+    if (['wiki','confluence'].includes(input.knowledge_source)) changes.knowledge_source = input.knowledge_source;
     if (input.name !== undefined) {
       changes.name = clampText(input.name, 60).trim();
       if (!changes.name) throw new Error('name cannot be blank');
@@ -441,8 +451,10 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
 
   // timeout is the OUTER cap. Live turns use the default (~16s, so a live reply never stalls);
   // the background job worker passes a generous timeout for deferred tools like ImageGen.
-  async function callTool(connectionId, toolName, args, { timeout = 16000, signal, fleetAuthority = null } = {}) {
+  async function callTool(connectionId, toolName, args, { timeout = 16000, signal, fleetAuthority = null, capability } = {}) {
     const connection = findRaw(connectionId); if (!connection || connection.enabled === false) throw new Error('MCP connection is unavailable');
+    if ((connection.knowledge_source || dedicated(connectionId)) && capability !== knowledgeCapability) throw new Error('Use the scoped knowledge service');
+    if (capability === knowledgeCapability && (!connection.knowledge_source || knowledgeId(connection.knowledge_source) !== connection.id)) throw new Error('Knowledge connection binding changed');
     const catalogTool = (connection.tools || []).find(tool => tool.name === toolName);
     if (!catalogTool || !toolIsAllowed(connection, catalogTool, fleetAuthority)) throw new Error('MCP tool is not allowed for this connection');
     if (isFleetConnection(connection) && toolIsWriteCapable(catalogTool)) {
@@ -471,7 +483,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
   function bindings({ financialApproved = false, allowWrites = false, fleetAuthority = null } = {}) {
     const claudeTools = [], executors = {}, inventory = [], meta = {};
     for (const connection of listRaw()) {
-      if (connection.enabled === false || connection.status !== 'connected' || (connection.financial && !financialApproved)) continue;
+      if (connection.knowledge_source || dedicated(connection.id) || connection.enabled === false || connection.status !== 'connected' || (connection.financial && !financialApproved)) continue;
       for (const tool of connection.tools || []) {
         if (!toolIsAllowed(connection, tool, fleetAuthority)) continue;
         const writeCapable = toolIsWriteCapable(tool);
@@ -496,7 +508,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
 
   return {
     list: () => listRaw().map(publicConnection), create, update, remove, migrate, startOAuth, finishOAuth,
-    testConnection, callTool, bindings, publicConnection,
+    testConnection, callTool, callKnowledgeTool, bindings, publicConnection,
     __test: { encryptObject: value => encryptObject(value, key), decryptObject: value => decryptObject(value, key), validateMcpUrl: value => validateMcpUrl(value, { resolveDns }), urlHint, sanitizeHeaders, toolIsAllowed, safeToolName,
       requestOptions: (id, callbackUrl) => { const connection = findRaw(id); return connection ? requestOptions(connection, callbackUrl) : null; } },
   };

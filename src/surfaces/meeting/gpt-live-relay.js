@@ -123,6 +123,7 @@ function createGptLiveMeetingRelay({
     if (access) {
       session.greetHuman = () => greetHuman().catch(() => {});
       session.resetVoiceAudience = () => { bridge?.cancel(); client.close(1000, 'Meeting audience changed'); };
+      session.revalidateVoiceAudience = () => { if (!permitted()) session.resetVoiceAudience(); };
     }
     transport.direct = session?.direct === true;
     transports.add(transport);
