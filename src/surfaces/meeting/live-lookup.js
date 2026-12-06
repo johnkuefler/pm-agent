@@ -6,6 +6,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true,
   now = Date.now, timeoutMs = 16000, logger = console }) {
   let pending, words = '', lastEnd = -1;
+  let history = [], historyRevision;
   const seen = new Set();
   function cancel() {
     pending?.abort();
@@ -49,13 +50,16 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
         return;
       }
       if (!claimed || signal.aborted || !current() || !canLookup()) return;
-      const result = await answer({ question, scopeNow, signal, spoken: true });
+      if (historyRevision !== scope.revision) history = [];
+      historyRevision = scope.revision;
+      const result = await answer({ question, history, scopeNow, signal, spoken: true });
       if (signal.aborted || !current() || !canLookup()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
       status = 'submitted';
       sources = result.sources.map(s => [s.resource, s.documentId]);
+      history = [...history.slice(-3), { question, sources }];
       if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());
     };
     let onAbort;

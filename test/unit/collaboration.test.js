@@ -369,3 +369,33 @@ test('a slow project reader gets a spoken timeout and a slow chat receipt cannot
     assert.equal((await store.read(keyFor('lookup', [slow, 'q']))).status, slow === 'answer' ? 'unavailable' : 'submitted');
   }
 });
+
+test('a spoken client wiki correction reads the wiki and excludes earlier Teamwork evidence', async () => {
+  const scope = { revision: 'v', resources: ['w','p'], catalog: {
+    w: { type: 'wiki', title: 'Client wiki', briefingPages: ['work.md'] },
+    p: { type: 'teamwork', title: 'Project', clientName: 'Code of Silence' },
+  } };
+  const reads = [];
+  const result = await answerKnowledge({
+    spoken: true, question: 'Well, I want you to look in the client wiki, not in Teamwork',
+    history: [{ question: 'What is the latest on Code of Silence?', sources: [['p','record']] }],
+    scopeNow: () => scope, financial: () => false,
+    lookup: async (_scope, args) => {
+      reads.push(args); return { ...args, title: 'Work', content: 'Review is scheduled.', url: 'https://example.org/wiki/work' };
+    },
+    post: async (_url, body) => {
+      const context = JSON.parse(body.messages[0].content);
+      assert.deepEqual(context.catalog.map(r => r.resource), ['w']);
+      assert.match(context.priorConversation[0].question, /Code of Silence/);
+      assert.equal(context.recentPages.length, 1);
+      if (body.messages.length === 1) return { data: { content: [{ type: 'tool_use', id: 'call1', name: 'knowledge_read', input: { resource: 'p', documentId: 'record' } }] } };
+      assert.match(body.messages.at(-1).content[0].content, /unavailable/);
+      return { data: { content: [{type:'text',text:'{"answer":"Review is scheduled.","kind":"fact","citations":[1]}'}] } };
+    },
+  });
+  assert.deepEqual(reads, [{resource:'w',documentId:'work.md'}]);
+  assert.equal(result.sources[0].resource, 'w');
+  const denied = await answerKnowledge({ spoken:true, question:'What does their client wiki say?', financial:()=>false,
+    scopeNow:()=>({...scope,resources:['p']}), lookup:assert.fail, post:assert.fail });
+  assert.match(denied.text, /no shared client wiki/);
+});
