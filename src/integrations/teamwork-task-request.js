@@ -99,7 +99,8 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
         if (!id) return { error: 'Task creation outcome is uncertain: no task ID returned. Do not create another task.' };
         if (receipt) await receipt.created(String(id), desired);
       }
-      const actual = (await get(`/projects/api/v3/tasks/${id}.json`, request)).task;
+      const readback = await get(`/projects/api/v3/tasks/${id}.json?include=users`, request);
+      const actual = readback.task;
       const actualIds = (actual?.assignees || []).filter(a => a.type === 'users' || !a.type).map(a => String(a.id)).sort();
       const verified = actual && String(actual.id) === String(id) && actual.name === desired.name
         && String(actual.tasklist?.id || actual.tasklistId) === String(tasklist_id)
@@ -110,9 +111,16 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
       if (!verified) return { error: 'Task was created but its readback differs from the request. Do not create another task.', task_id: String(id), url };
       await completed();
       return { ok: true, verified: true, task_id: String(id), url, ...desired,
-        project: project.name, tasklist: list.name, already_created: Boolean(prior?.task_id) };
+        assignee_names: taskAssigneeNames(actualIds, readback), project: project.name, tasklist: list.name, already_created: Boolean(prior?.task_id) };
     },
   };
 }
 
-module.exports = { validateTaskSchedule, resolveTaskRequester, createVerifiedTaskTool };
+function taskAssigneeNames(ids, readback) {
+  return ids.map(id => {
+    const person = readback.included?.users?.[id];
+    return [person?.firstName, person?.lastName].filter(Boolean).join(' ') || 'Teamwork user ' + id;
+  });
+}
+
+module.exports = { taskAssigneeNames, validateTaskSchedule, resolveTaskRequester, createVerifiedTaskTool };

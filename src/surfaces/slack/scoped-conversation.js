@@ -15,18 +15,27 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
   async function knowledgeTurn(origin, event) {
     const text = (event.text || '').trim();
     if (!origin.direct || event.type !== 'message' || event.subtype || !text) return false;
-    if (/\b(?:confluence|wikis?|handbook|documentation|documented|agency process)\b/i.test(text)) return true;
-    // Operational requests keep their existing task, calendar and email handlers.
-    if (/\b(?:task|calendar|inbox|email draft|send|schedule|create|approve|teamwork)\b/i.test(text)) return false;
     const current = scope(origin);
     if (!current) return false;
-    if (current.resources.some(id => {
-      const vault = current.catalog[id]?.vault;
-      return vault && text.toLowerCase().includes(vault.replace(/-/g, ' '));
-    })) return true;
-    const row = await store.read(keyFor('conversation', [origin.team, origin.channel, origin.user]));
-    if (row?.revision !== current.revision || now() - row.last > 3600000) return false;
-    return /\?|^(?:why|who|what|how|when|where|which|and|the (?:first|second|last) one|tell me more|explain|compare|summarize|cite|show me)\b/i.test(text);
+    const key = keyFor('conversation', [origin.team, origin.channel, origin.user]);
+    const row = await store.read(key);
+    const operational = /\b(?:put|add|drop|stick)\b.{0,60}\b(?:my|the|our|same) list\b|\b(?:create|rename|reopen|reschedule|assign|reassign)\b|\b(?:add|move|push|bump|update|finish|close|cancel|schedule|complete|mark|leave)\b.{0,35}\b(?:it|one|that|task|back|day|note|done)\b|\b(?:inbox|email draft)\b/i;
+    if (!operational.test(text)) {
+      if (/\b(?:confluence|wikis?|handbook|documentation|documented|agency process)\b/i.test(text)) return true;
+      if (current.resources.some(id => {
+        const vault = current.catalog[id]?.vault;
+        return vault && text.toLowerCase().includes(vault.replace(/-/g, ' '));
+      })) return true;
+      if (/\b(?:how (?:do|should) (?:we|i)|how does|who (?:usually|normally)|what(?:’s|'s| is) (?:our|the) (?:process|policy)|kick[ -]?off|handoff process)\b/i.test(text)) return true;
+      if (!/\b(?:tasks?|teamwork|calendar|due date|deadline|priority|assignee)\b/i.test(text)
+        && row?.revision === current.revision && row.last > (row.lastOperational || 0) && now() - row.last <= 3600000
+        && (/\?|^(?:why|who|what|how|when|where|which|and|the (?:first|second|last) one|tell me more|explain|compare|summarize|cite|show me)\b/i.test(text)
+          || /^(?:yes|yep|no|please do)[.! ]*$/i.test(text))) return true;
+    }
+    // A short follow-up belongs to the last active workflow, not an older source question.
+    if (row && row.last > (row.lastOperational || 0)) await store.update(key, prev =>
+      prev?.revision === current.revision ? { ...prev, lastOperational: now() } : null);
+    return false;
   }
   async function inbound(body, attestation) {
     const cfg = policy();
