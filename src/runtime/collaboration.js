@@ -85,14 +85,19 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
     const key = tokenRecord.meetingKey;
     const m = await store.read(key);
     if (!m || m.ending || m.expires <= Date.now() || (m.bot && m.bot !== bot) || ['ended','cancelled','failed'].includes(m.state)) throw new Error('Meeting has ended.');
-    const scopeNow = () => m.origin.meetingOnly ? meetingDmScope(m.origin) : meetingScope(policy(), { ...m.origin, roomId: m.room.id }, roster());
+    const meetingRequest = { ...m.origin, roomId: m.room.id };
+    const scopeNow = () => m.origin.meetingOnly
+      ? meetingDmScope(m.origin) && (meetingScope(policy('NORA_MEETING_DM_KNOWLEDGE_POLICY'), meetingRequest, roster()) || meetingDmScope(m.origin))
+      : meetingScope(policy(), meetingRequest, roster());
+    const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
+      && authorized(m.origin) && Boolean(scopeNow()?.resources.length);
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
     const shared = scopeNow();
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
-    return { mode: m.mode, muted: m.muted, key, scopeNow, context, allowAudio, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+    return { mode: m.mode, muted: m.muted, key, scopeNow, context, allowAudio, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
       async greet() {
         const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
           ? { ...cur, greeted: true } : null);
@@ -105,8 +110,7 @@ function createCollaboration({ app, db, directory, financial, twGet, transcript,
         const timer = setTimeout(() => resumeQuiet(key, until).catch(() => {}), 60000);
         timer.unref?.();
       },
-      bridge: opts => voiceLookup({ ...opts, bot, store, answer, scopeNow,
-        available: () => !m.origin.meetingOnly && process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1' && authorized(m.origin) && opts.available(),
+      bridge: opts => voiceLookup({ ...opts, bot, store, answer, scopeNow, canLookup,
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');

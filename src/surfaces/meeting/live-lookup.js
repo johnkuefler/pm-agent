@@ -3,8 +3,10 @@
 const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
 
-function voiceLookup({ bot, store, scopeNow, answer, send, references, available, now = Date.now }) {
+function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true,
+  now = Date.now, timeoutMs = 16000, logger = console }) {
   let pending, words = '', lastEnd = -1;
+  const seen = new Set();
   function cancel() {
     pending?.abort();
     pending = null;
@@ -18,38 +20,61 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
   }
   async function delegate(event) {
     const id = event.delegation?.id;
-    if (!id || event.delegation.target !== 'client' || !available()) return;
-    const key = keyFor('lookup', [bot, id]);
-    const question = words.trim();
-    const scope = scopeNow();
-    if (!scope || !question) return;
-    const claim = await store.update(key, r => r ? null : { status: 'started', revision: scope.revision,
-      turn: id, bot, question, started: now(), expires: now() + 86400000 });
-    if (!claim.changed) return;
-    if (words.trim() !== question || !available() || scopeNow()?.revision !== scope.revision) {
-      await store.update(key, r => ({ ...r, status: 'cancelled' })); return;
-    }
+    if (!id || event.delegation.target !== 'client' || !available() || seen.has(id)) return;
+    seen.add(id);
+    cancel();
     const controller = new AbortController();
-    pending?.abort();
     pending = controller;
-    const active = () => available() && pending === controller && !controller.signal.aborted && scopeNow()?.revision === scope.revision;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(16000)]);
-    function append(type, content) {
-      if (active()) send({ type, delegation_id: id, event_id: randomUUID(), content });
+    const scope = scopeNow();
+    const current = () => available() && pending === controller && scopeNow()?.revision === scope?.revision;
+    const append = (type, content) => send({ type, delegation_id: id, event_id: randomUUID(), content });
+    const say = text => { if (current()) append('session.commentary.append', text); };
+    const question = words.trim();
+    const key = keyFor('lookup', [bot, id]);
+    if (!scope || !canLookup() || !question) {
+      say(!scope || !canLookup() ? 'This call has no shared project records. Ask me in your Slack DM for a private lookup.'
+        : 'I missed the project question. Could you repeat it?');
+      return;
     }
+    // Silence the provider's automatic promise before any database or network round trip.
+    append('session.thinking.append', '');
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+    let claimed = false, submitted = false, status = 'cancelled', sources = [];
+    const work = async () => {
+      const receipt = await store.update(key, r => r ? null : { status: 'started', revision: scope.revision,
+        turn: id, bot, question, started: now(), expires: now() + 86400000 });
+      claimed = receipt.changed;
+      if (claimed && signal.aborted) {
+        await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
+        return;
+      }
+      if (!claimed || signal.aborted || !current() || !canLookup()) return;
+      const result = await answer({ question, scopeNow, signal, spoken: true });
+      if (signal.aborted || !current() || !canLookup()) return;
+      // A delayed chat receipt must never hold the spoken answer hostage.
+      say([...result.text].slice(0, 850).join(''));
+      submitted = true;
+      status = 'submitted';
+      sources = result.sources.map(s => [s.resource, s.documentId]);
+      if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());
+    };
+    let onAbort;
     try {
-      append('session.thinking.append', '');
-      const result = await answer({ question, scopeNow, signal });
-      if (!active()) return;
-      const location = result.sources.length ? await references(result.sources, active) : '';
-      if (!active()) return;
-      append('session.commentary.append', [...result.text].slice(0, 250).join('') + (location ? ' ' + location : ''));
-      await store.update(key, r => ({ ...r, status: 'submitted', sources: result.sources.map(s => [s.resource,s.documentId]) }));
+      await Promise.race([work(), new Promise((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      })]);
     } catch {
-      append('session.commentary.append', 'I could not verify that from the shared meeting sources.');
+      if (!submitted && current()) {
+        status = 'unavailable';
+        say('I could not verify a current update from the shared meeting sources. Please try asking again.');
+      }
     } finally {
-      await store.update(key, r => r.status === 'started' ? { ...r, status: active() ? 'unavailable' : 'cancelled' } : null);
+      signal.removeEventListener('abort', onAbort);
       if (pending === controller) pending = null;
+      controller.abort();
+      logger.info?.('Meeting lookup', { bot, turn: id, status });
+      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources } : null);
     }
   }
   return { hear, delegate, cancel };
