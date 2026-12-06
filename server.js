@@ -2241,26 +2241,18 @@ const TEAMWORK_TOOLS = [
   createVerifiedTaskTool({ get: twApiGet, send: twApiSend }),
   { definition: {
       name: 'teamwork_update_task',
-      description: 'Update an existing task: rename, change due date, reassign, set priority or progress. Use ONLY when explicitly asked to change a task. Resolve the task id first (teamwork_list_tasks / teamwork_find_projects). Report what you changed.',
+      description: 'Update an existing task: rename, change start or due date, reassign, set priority or progress. Use ONLY when explicitly asked to change a task. Resolve the task id first (teamwork_list_tasks / teamwork_find_projects). Report what you changed.',
       input_schema: { type: 'object', properties: {
         task_id: { type: 'string' },
         name: { type: 'string', description: 'optional new title' },
+        start_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
         due_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
         assignee_ids: { type: 'array', items: { type: 'string' }, description: 'optional — replaces assignees' },
         priority: { type: 'string', enum: ['low', 'medium', 'high'] },
         progress: { type: 'integer', description: 'optional 0-100' }
       }, required: ['task_id'] }
     },
-    execute: async ({ task_id, name, due_date, assignee_ids, priority, progress }) => {
-      const item = {};
-      if (name) item.content = name;
-      if (due_date) item['due-date'] = twYmd(due_date);
-      if (assignee_ids) item['responsible-party-id'] = assignee_ids.join(',');
-      if (priority) item.priority = priority;
-      if (progress != null) item.progress = progress;
-      await twApiSend('put', `/tasks/${encodeURIComponent(task_id)}.json`, { 'todo-item': item });
-      return { ok: true, updated: Object.keys(item) };
-    } },
+    execute: require('./src/integrations/teamwork-task-update').updateTeamworkTask({ get: twApiGet, send: twApiSend }) },
   { definition: {
       name: 'teamwork_complete_task',
       description: 'Mark a task complete (done). Use when asked to close/finish/complete a task.',
@@ -2865,6 +2857,7 @@ async function runClaudeToolLoop(reqBody, headers, executors, maxIters = 6, opts
             writeReceiptTimeoutMs, () => persistActionReceipt());
         }
         if (succeeded) firedTools.push(tu.name);
+        if (succeeded && execution && result?.verified) opts.onVerifiedResult?.(execution.id, tu.name, result);
         // A memory-only handoff already contains the finished result. Do not spend another
         // provider round trip (or a final-answer reserve) before the scheduler can deliver it.
         if (succeeded && terminal) return { response, firedTools, actionExecutionIds };
@@ -4058,6 +4051,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     let response;
     let firedTools = [];
     let actionExecutionIds = [];
+    const verifiedTasks = new Map();
     // Enrichment shares the end-to-end budget with the answer, so a slow identity lookup, thread
     // read, or prompt build could leave the model a single millisecond. The tool loop turns that
     // into an empty response with no error, which reads downstream as "the model said nothing."
@@ -4078,6 +4072,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       // Six rounds. Booking a meeting costs a calendar read per attendee, the create,
       // and the confirm; running out mid-sequence looks exactly like the work being impossible.
       ({ response, firedTools, actionExecutionIds } = await runClaudeToolLoop(reqBody, anthropicHeaders, toolExecutors, 6, {
+        onVerifiedResult: (id, name, result) => verifiedTasks.set(id, { name, result }),
         deferredMeta: mcpBindings.meta,
         writeToolNames: [...LIVE_WRITE, 'slack_send_message', 'nora_queue_recurring_task', 'nora_join_meeting'],
         toolCallLimits: { teamwork_find_projects: 2, teamwork_list_tasklists: 2,
@@ -4205,7 +4200,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       { boundedConversation: conversationPolicy.boundedConversation });
     const candidateForGuard = candidateSegments.join('\n');
     const actionExecutionRecords = operationStore.actionExecutionsById(actionExecutionIds);
-    reply = candidateForGuard;
+    reply = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, verifiedTasks) || candidateForGuard;
     if (!financialApproved && containsFinancialContent(reply)) {
       console.warn(`Post-monitor financial scrubber blocked a leak to unapproved user ${user}`);
       reply = "I can't share financial details over Slack, reach out to John or Mallory and they can help.";

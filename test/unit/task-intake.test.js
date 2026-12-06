@@ -187,3 +187,35 @@ test('alternate Teamwork creates are removed without changing other connector to
   assert.deepEqual(Object.keys(result.meta), ['mcp3', 'mcp4']);
   assert.equal(bindings.inventory.length, 4);
 });
+
+test('task schedule updates validate dates and report only values read back from Teamwork', async () => {
+  const { updateTeamworkTask } = require('../../src/integrations/teamwork-task-update');
+  const before = { id: 40, name: 'Review', startDate: '2026-12-07', dueDate: '2026-12-09', priority: 'low' };
+  let after = before, writes = 0, reads = 0;
+  const update = updateTeamworkTask({ get: async () => ({ task: ++reads % 2 ? before : after }),
+    send: async (_method, _path, data) => { writes++; assert.equal(data['todo-item']['start-date'], '20261208'); } });
+  for (const input of [{ start_date: '2026-12-15' }, { due_date: '2026-12-01' }, { start_date: '2026-02-31' }, { progress: 101 }]) {
+    reads = 0;
+    assert.ok((await update({ task_id: '40', ...input })).error);
+  }
+  assert.equal(writes, 0);
+  const input = { task_id: '40', start_date: '2026-12-08', due_date: '2026-12-10', priority: 'high' };
+  reads = 0;
+  assert.match((await update(input)).error, /not all be verified/);
+  after = { ...before, startDate: input.start_date, dueDate: input.due_date, priority: 'high' };
+  const result = await update(input);
+  assert.equal(result.verified, true);
+  assert.equal(result.start_date, '2026-12-08');
+  assert.equal(result.due_date, '2026-12-10');
+});
+
+test('task confirmation requires an audited successful matching write and verified fields', () => {
+  const { verifiedTaskReply } = require('../../src/surfaces/slack/verified-task-reply');
+  const e = { id: 'a', tool_name: 'teamwork_create_task', access_mode: 'write', status: 'succeeded', audit: { complete_chain_verified: true } };
+  const rows = new Map([['a', {name:e.tool_name, result: {verified:true, task_id:'4', name:'Review', start_date:'2026-12-07',
+    due_date:'2026-12-09', assignee_names:['Jane'], url:'https://example.test/app/tasks/4'} }]]);
+  assert.match(verifiedTaskReply([e],rows), /Review[\s\S]*Assigned to: Jane/);
+  assert.equal(verifiedTaskReply([{...e,status:'failed'}],rows), null);
+  assert.equal(verifiedTaskReply([e,e],rows), null);
+  assert.equal(verifiedTaskReply([{...e,audit:{}}],rows), null);
+});
