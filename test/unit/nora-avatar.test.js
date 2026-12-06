@@ -22,6 +22,11 @@ test('the shipped Nora GLB contains the portrait, a volumetric head and usable s
   const head = model.nodes.find(n => n.name === 'Head');
   const parts = head.children.map(i => model.meshes[model.nodes[i].mesh]);
   const face = parts.find(p => p.name === 'Wolf3D_Head');
+  assert.equal(parts.filter(p => p.name === 'Wolf3D_Head').length, 1, 'speech and blink must share the original face');
+  assert.equal(face.primitives.length, 1);
+  assert.deepEqual(face.extras.targetNames, ['jawOpen', 'blink']);
+  const faceVertexCount = model.accessors[face.primitives[0].attributes.POSITION].count;
+  for (const target of face.primitives[0].targets) assert.equal(model.accessors[target.POSITION].count, faceVertexCount);
   const volumes = face.primitives.map(p => model.accessors[p.attributes.POSITION]);
   const depth = Math.max(...volumes.map(a => a.max[2])) - Math.min(...volumes.map(a => a.min[2]));
   assert.ok(depth > .15, 'the head needs a front and a back');

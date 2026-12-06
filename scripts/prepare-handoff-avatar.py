@@ -92,19 +92,17 @@ for source_mesh in mesh_list:
             return read(target["POSITION"]) if "POSITION" in target else np.zeros_like(pos)
         jaw = morph("viseme_aa") * scale
         blink = (morph("eyeBlinkLeft")+morph("eyeBlinkRight")) * scale
-        # Mouth and eyelid shapes affect disjoint regions of the face.
-        eyelids = np.any(np.abs(blink[tris]) > 1e-6, axis=(1,2))
-        for region, triangles, delta in (("jawOpen", tris[~eyelids], jaw), ("blink", tris[eyelids], blink)):
-            if not len(triangles):
-                continue
-            prim = {"attributes":geometry, "indices":store(triangles.flatten(), indices=True), "material":0}
-            mesh = {"name":name, "primitives":[prim]}
-            if np.any(delta):
-                prim["targets"] = [{"POSITION":store(delta, bounds=True)}]
-                mesh.update(extras={"targetNames":[region]}, weights=[0])
-            (nodes[0]["children"] if is_head else roots).append(len(nodes))
-            nodes.append({"name":name + " " + region, "mesh":len(meshes)})
-            meshes.append(mesh)
+        # The cheek vertices participate in both expressions. Keep their original
+        # triangle indices so adjoining triangles always receive the same deformation.
+        prim = {"attributes":geometry, "indices":store(tris.flatten(), indices=True), "material":0}
+        mesh = {"name":name, "primitives":[prim]}
+        expressions = [(label, delta) for label, delta in (("jawOpen", jaw), ("blink", blink)) if np.any(delta)]
+        if expressions:
+            prim["targets"] = [{"POSITION":store(delta, bounds=True)} for _, delta in expressions]
+            mesh.update(extras={"targetNames":[label for label, _ in expressions]}, weights=[0]*len(expressions))
+        (nodes[0]["children"] if is_head else roots).append(len(nodes))
+        nodes.append({"name":name, "mesh":len(meshes)})
+        meshes.append(mesh)
 model = {"asset":dict(original["asset"], generator="Nora camera handoff adapter"),
          "scene":0, "scenes":[{"nodes":roots}], "nodes":nodes, "meshes":meshes,
          "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1],"baseColorTexture":{"index":0},"metallicFactor":0}}],
