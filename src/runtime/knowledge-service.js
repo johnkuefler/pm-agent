@@ -84,19 +84,21 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         twGet('/projects/api/v3/milestones.json?projectIds=' + id + '&pageSize=75', args),
       ]);
       if (String(project.project?.id) !== id) throw new Error('Project outside binding');
-      const taskrows = (tasks.tasks || []).filter(t => String(t.projectId || t.project?.id ||
+      const taskrows = (tasks.tasks || []).filter(t => String(t.projectId || t.project?.id || t.tasklist?.meta?.projectId ||
         tasks.included?.tasklists?.[t.tasklistId || t.tasklist?.id]?.project?.id ||
         tasks.included?.tasklists?.[t.tasklistId || t.tasklist?.id]?.projectId) === id).map(t => ({
         title: t.name, due: t.dueDate, status: t.status, assignees: (t.assignees || []).map(a => {
           const u = tasks.included?.users?.[a.id];
           return u ? [u.firstName, u.lastName].filter(Boolean).join(' ') : String(a.id);
-        }) }));
-      title = project.project.name;
+        }) })).filter(row => !financial(JSON.stringify(row)));
+      title = financial(project.project.name) ? r.title : project.project.name;
       updated = project.project.updatedAt;
+      const visibleMilestones = (milestones.milestones || []).filter(m => String(m.projectId || m.project?.id) === id)
+        .map(m => ({ title: m.name, due: m.deadline, status: m.status })).filter(row => !financial(JSON.stringify(row)));
       content = JSON.stringify({ project: title, status: project.project.status, end: project.project.endAt,
-        tasks: taskrows, milestones: (milestones.milestones || []).filter(m => String(m.projectId || m.project?.id) === id)
-          .map(m => ({ title: m.name, due: m.deadline, status: m.status })) });
-      partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore || taskrows.length !== tasks.tasks?.length);
+        tasks: taskrows, milestones: visibleMilestones });
+      partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore || taskrows.length !== tasks.tasks?.length
+        || visibleMilestones.length !== (milestones.milestones || []).length);
     } else if (r.type === 'meeting') {
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(r.botId)) throw new Error('Invalid meeting');
       const doc = await transcript(r.botId);

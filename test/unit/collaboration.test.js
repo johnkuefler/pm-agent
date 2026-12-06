@@ -339,3 +339,33 @@ test('only an explicitly enabled operations handoff can send a knowledge turn ba
   assert.equal((await answerKnowledge({ ...input, allowOperationalHandoff:true })).handoff, 'teamwork');
   await assert.rejects(answerKnowledge(input));
 });
+
+test('a meeting without project grants resolves the delegation once without reading any records', async () => {
+  const sent = [];
+  const live = voiceLookup({ bot: 'restricted', available: () => true, canLookup: () => false,
+    scopeNow: () => ({ revision: 'public', resources: [] }), send: event => sent.push(event),
+    answer: assert.fail, store: { update: assert.fail } });
+  const event = { delegation: { id: 'one', target: 'client' } };
+  await live.delegate(event);
+  await live.delegate(event);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].delegation_id, 'one');
+  assert.match(sent[0].content, /no shared project records/);
+});
+
+test('a slow project reader gets a spoken timeout and a slow chat receipt cannot delay the answer', async t => {
+  const fresh = await fixture(t);
+  for (const slow of ['answer', 'chat']) {
+    const store = fresh(), sent = [];
+    const stall = () => new Promise(() => {});
+    const live = voiceLookup({ bot: slow, store, available: () => true, scopeNow: () => ({ revision: 'v' }),
+      timeoutMs: 120, send: e => sent.push(e), references: stall, logger: {},
+      answer: slow === 'answer' ? stall : async () => ({ text: 'The review is scheduled.', sources: [{ resource: 'r', documentId: 'record' }] }) });
+    live.hear({ type: 'session.input_transcript.delta', delta: 'What is going on with Code of Silence?', start_ms: 0, end_ms: 900 });
+    const keepAlive = setTimeout(() => {}, 1000);
+    try { await live.delegate({ delegation: { id: 'q', target: 'client' } }); } finally { clearTimeout(keepAlive); }
+    assert.deepEqual(sent.map(e => e.type), ['session.thinking.append', 'session.commentary.append']);
+    assert.match(sent[1].content, slow === 'answer' ? /could not verify/ : /review is scheduled/);
+    assert.equal((await store.read(keyFor('lookup', [slow, 'q']))).status, slow === 'answer' ? 'unavailable' : 'submitted');
+  }
+});
