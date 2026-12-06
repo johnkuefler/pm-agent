@@ -15,7 +15,7 @@ function verifiedTaskReply(executions, verified) {
     r.estimate_minutes ? 'Estimate: ' + r.estimate_minutes + ' min' : '', r.priority ? 'Priority: ' + r.priority : '',
     Number.isInteger(r.progress) ? 'Progress: ' + r.progress + '%' : '',
     r.assignee_names?.length ? 'Assigned to: ' + r.assignee_names.join(', ') : ''];
-  return [r.name, fields.filter(Boolean).join(' · '), r.url].join('\\n');
+  return [r.name, fields.filter(Boolean).join(' · '), r.url].join('\n');
 }
 
 module.exports = { verifiedTaskReply };
