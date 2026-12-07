@@ -68,8 +68,8 @@ for slot, mat in enumerate(materials):
     if material["name"] == "Wolf3D_Hair":
         # The bob UVs follow the sweep of the cut from crown to hem.
         angle = np.arange(cell) * (2 * np.pi / cell)
-        strands = 3*np.cos(18*angle) + 2*np.cos(35*angle + .3) + np.cos(72*angle)
-        pigment_row = np.array([49, 38, 40]) + strands[:, None]
+        strands = 4*np.cos(23*angle + 1.2*np.sin(3*angle)) + 2*np.cos(55*angle + .3) + np.cos(93*angle)
+        pigment_row = np.array([53, 40, 41]) + strands[:, None]
         texture = Image.fromarray(np.tile(pigment_row, (cell, 1, 1)).astype("uint8"))
     atlas.paste(texture, (slot % 4 * cell, slot // 4 * cell))
 png = io.BytesIO()
@@ -77,48 +77,71 @@ atlas.save(png, format="PNG", optimize=True)
 pigment = add_view(png.getvalue())
 
 def bob_geometry():
-    # Coordinates are in the source head's space. Shape the hairline above the
-    # eyes, then drop it to jaw level ahead of each ear and lift it at the nape.
-    rings, sections = 28, 120
-    u, v = np.meshgrid(np.linspace(0, 1, sections+1), np.linspace(0, 1, rings+1))
-    angle = (u-.5) * 2*np.pi
-    hem = np.interp(angle,
-        [-np.pi, -1.7, -1.03, -.77, -.50, -.18, .26, .49, .72, .94, 1.6, np.pi],
-        [1.553, 1.528, 1.507, 1.568, 1.647, 1.666, 1.693, 1.682, 1.650, 1.515, 1.526, 1.553])
-    hem += .0018*np.cos(18*angle) + .0008*np.sin(35*angle)
-    # Arc length stays well sampled at the crown. The inward turn at the ends
-    # gives the cut a rounded silhouette without enclosing the face.
-    drop = 1-np.cos(v*np.pi/2)
-    y = 1.771 - (1.771-hem)*drop
-    dome = np.clip((y-1.643)/.128, 0, 1)
-    width = np.sqrt(np.maximum(0, 1-dome**2))
-    tip = np.clip((1.56-y)/.055, 0, 1)
-    sweep = angle - .44*(1-v) + .09*np.sin(np.pi*v)
-    ridges = .0016*np.cos(18*angle) + .0007*np.cos(35*angle + .3)
-    x = (.119 + .005*np.exp(-((y-1.594)/.042)**2) + ridges - .012*tip**2)*width*np.sin(sweep) + .020*dome**2
-    z = .042 + (.123 + ridges - .009*tip**2)*width*np.cos(sweep)
-    points = np.stack([x, y, z], axis=-1)
-    # Turn the hem under. Its inner surface gives each side visible thickness
-    # when the head turns or the viewer sees past the cheek.
-    edge = points[-1]
-    radial = np.stack([np.sin(sweep[-1]), np.zeros_like(angle[-1]), np.cos(sweep[-1])], axis=-1)
-    roll = np.linspace(0, np.pi*.86, 7)[1:, None, None]
-    depth = .003 + .010*np.sin(angle[-1])**2
-    under = edge - radial*depth[:, None]*(1-np.cos(roll))
-    under[:, :, 1] -= .004*np.sin(roll[:, :, 0])
-    points = np.concatenate([points, under])
-    uv = np.stack([u, v], axis=-1)
-    uv = np.concatenate([uv, np.repeat(uv[-1:], len(under), axis=0)])
-    # One shared normal across the UV seam avoids a stripe down the back.
-    tangent = np.roll(points[:, :-1], -1, axis=1) - np.roll(points[:, :-1], 1, axis=1)
-    tangent = np.concatenate([tangent, tangent[:, :1]], axis=1)
-    normals = np.cross(np.gradient(points, axis=0), tangent)
-    normals /= np.maximum(np.linalg.norm(normals, axis=2, keepdims=True), 1e-9)
-    normals[0] = [0, 1, 0]
-    a = (np.arange(len(points)-1)[:, None]*(sections+1) + np.arange(sections)).ravel()
-    b = a + sections+1
-    triangles = np.stack([a, b, b+1, a, b+1, a+1], axis=1).reshape(-1, 3)
-    return points.reshape(-1, 3), normals.reshape(-1, 3), uv.reshape(-1, 2), triangles
+    # Shape each lock around the handoff head in source coordinates. A shorter
+    # underlayer covers the scalp in the gaps between the face-framing pieces.
+    vertices, normals, coords, faces = [], [], [], []
+    offset = 0
+
+    def append_patch(points, uv, closed=False):
+        nonlocal offset
+        rows, cols = points.shape[:2]
+        across = np.gradient(points, axis=1)
+        if closed:
+            across[:, -1] = across[:, 0] = points[:, 1] - points[:, -2]
+        normal = np.cross(np.gradient(points, axis=0), across)
+        normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
+        normal[0] = [0, 1, 0]
+        vertices.append(points.reshape(-1, 3))
+        normals.append(normal.reshape(-1, 3))
+        coords.append(uv.reshape(-1, 2))
+        a = offset + (np.arange(rows-1)[:, None]*cols + np.arange(cols-1)).ravel()
+        b = a+cols
+        faces.append(np.stack([a, b, b+1, a, b+1, a+1], axis=1).reshape(-1, 3))
+        offset += rows*cols
+
+    def surface(angle, t, extension=0, lift=0):
+        hem = np.interp(angle, [-np.pi,-1.8,-1.05,-.76,-.5,-.16,.30,.55,.80,1.03,1.7,np.pi],
+                        [1.557,1.543,1.526,1.572,1.650,1.684,1.709,1.688,1.646,1.526,1.540,1.557])
+        drop = 1-np.cos(t*np.pi/2)
+        y = 1.759 - (1.759-hem+extension)*drop
+        dome = np.clip((y-1.651)/.108, 0, 1)
+        width = np.sqrt(np.maximum(0, 1-dome**2))
+        # Locks leave an off-centre part, sweep out at the temples, and bend
+        # back in near the jaw. Keeping the bend in 3D preserves it on head turns.
+        part = .41
+        sweep = angle + .76*np.sin(part-angle)*(1-t) - .14*np.cos(angle)*np.sin(t*np.pi)
+        sweep += .105*np.sin(2*angle+.4)*np.sin(1.7*np.pi*t)
+        bend = np.sin(t*np.pi*1.8 + .8*np.sin(3*angle))
+        radial = width*(.009*bend + lift)
+        tip = np.clip((1.56-y)/.05, 0, 1)
+        wave = .008*np.sin((y-1.52)*42 + .7*np.sin(angle))*np.sin(angle)**2
+        x = wave + (width*(.109-.009*tip) + radial)*np.sin(sweep) + .030*dome**2
+        z = .042 + (width*(.119-.009*tip) + radial)*np.cos(sweep)
+        return np.stack([x, y + lift*dome, z], axis=-1)
+
+    angle, t = np.meshgrid(np.linspace(-np.pi, np.pi, 97), np.linspace(0, 1, 31))
+    append_patch(surface(angle, t), np.stack([(angle/np.pi+1)/2, t], axis=-1), closed=True)
+    # Locks overlap at the roots, show a rounded ridge through the mid-length,
+    # and separate at staggered tips. Front pieces are swept away from the eyes.
+    edges = np.array([-3.14,-2.68,-2.28,-1.87,-1.54,-1.28,-1.02,-.75,-.43,-.08,
+                      .20,.41,.67,.90,1.17,1.47,1.80,2.18,2.64,3.14])
+    across, t = np.meshgrid(np.linspace(-1, 1, 11), np.linspace(.045, 1, 31))
+    for i, (left, right) in enumerate(zip(edges, edges[1:])):
+        center = (left+right)/2
+        taper = np.clip((t-.72)/.28, 0, 1)
+        angle = center + (right-left)*.67*across*(1-.80*taper**2)
+        side = np.tanh(3*(center-.41))
+        angle += side*.105*np.sin(np.pi*t) + .043*np.sin(i*2.1)*taper
+        ridge = np.maximum(0, 1-across**2)
+        extension = .003 + (.002+.023*abs(np.sin(center)))*(.65+.35*np.sin(2.7*i))
+        extension = extension*(.22+.78*ridge)
+        lift = (.001 + .007*ridge)*np.sin(np.pi*t*.77)**.8
+        lift += .003*np.sin(4*center+2*t)*ridge*t
+        curl = .12*np.sin(2.2*np.pi*t + i*.77)*np.sin(center)**2*t
+        points = surface(angle + curl, t, extension, lift)
+        uv = np.stack([((angle/np.pi+1)/2)%1, t], axis=-1)
+        append_patch(points, uv)
+    return tuple(np.concatenate(group) for group in (vertices, normals, coords, faces))
 
 scale = 1.80
 for source_mesh in mesh_list:
