@@ -14,6 +14,7 @@ function verifiedTaskReply(executions, verified) {
     r.start_date ? 'Start: ' + r.start_date.slice(0,10) : '', r.due_date ? 'Due: ' + r.due_date.slice(0,10) : '',
     r.estimate_minutes ? 'Estimate: ' + r.estimate_minutes + ' min' : '', r.priority ? 'Priority: ' + r.priority : '',
     Number.isInteger(r.progress) ? 'Progress: ' + r.progress + '%' : '', r.repeating === false ? 'Repeats: Off' : '',
+    r.repeat_schedule ? 'Repeats: ' + require('../../integrations/teamwork-repeat-schedule').label(r.repeat_schedule) : '',
     r.assignee_names?.length ? 'Assigned to: ' + r.assignee_names.join(', ') : ''];
   return [r.name, fields.filter(Boolean).join(' · '), r.url].join('\n');
 }

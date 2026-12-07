@@ -1945,6 +1945,7 @@ async function twApiSend(method, pathAndQuery, body, { signal, timeoutMs = 15000
   return r.data;
 }
 const twYmd = (s) => s ? String(s).replace(/[^0-9]/g, '').slice(0, 8) : undefined; // YYYY-MM-DD → YYYYMMDD
+const repeatSchedules = require('./src/integrations/teamwork-repeat-schedule');
 const { createVerifiedTaskTool } = require('./src/integrations/teamwork-task-request');
 const { createProjectSearchTool } = require('./src/integrations/teamwork-project-search');
 const { createStageSweepTool } = require('./src/integrations/teamwork-stage-sweep');
@@ -1968,6 +1969,7 @@ function slimTwTask(t, inc = {}) {
   return {
     id: t.id, name: t.name, status: t.status,
     repeating: require('./src/integrations/teamwork-task-update').taskRepeats(t),
+    repeat_schedule: repeatSchedules.saved(t, inc),
     parent_task_id: t.parentTask?.id || t.parentTaskId || null,
     tags: taskTags(t, inc),
     assignees: assignees.length ? assignees : undefined,
@@ -2124,7 +2126,7 @@ const TEAMWORK_TOOLS = [
       input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] }
     },
     execute: async ({ task_id }, request = {}) => {
-      const d = await twApiGet(`/projects/api/v3/tasks/${encodeURIComponent(task_id)}.json?include=users,tasklists,projects,tags`, request);
+      const d = await twApiGet(`/projects/api/v3/tasks/${encodeURIComponent(task_id)}.json?include=users,tasklists,projects,tags,taskSequences`, request);
       const t = d?.task || {};
       return { ...slimTwTask(t, d?.included || {}), description: (t.description || '').slice(0, 1500) || undefined };
     } },
@@ -2243,10 +2245,11 @@ const TEAMWORK_TOOLS = [
   createVerifiedTaskTool({ get: twApiGet, send: twApiSend }),
   { definition: {
       name: 'teamwork_update_task',
-      description: 'Update an existing Teamwork task: rename, change dates, reassign, set priority or progress, or stop it from repeating. For "not repeat", "stop recurring" or "make it a one-off", set repeating to false. Use only when asked to change an identified task. Report verified changes.',
+      description: 'Update an existing Teamwork task: rename, change dates, reassign, set priority or progress, or add or remove a repeat schedule. Use repeat_schedule for an explicit cadence. Ask how often if unspecified. Use the current due date unless the requester specifies a new first date. Ask for clarification if the requested cadence cannot be represented exactly. For "not repeat", "stop recurring" or "make it a one-off", set repeating to false. Use only when asked to change an identified task. Report verified changes.',
       input_schema: { type: 'object', properties: {
         task_id: { type: 'string' },
         name: { type: 'string', description: 'optional new title' },
+        repeat_schedule: repeatSchedules.schema,
         repeating: { type: 'boolean', enum: [false], description: 'Set to false to stop repeats. Omit to preserve the current setting.' },
         start_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
         due_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
