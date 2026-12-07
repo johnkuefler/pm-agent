@@ -30,7 +30,8 @@ test('the shipped Nora GLB contains the portrait, a volumetric head and usable s
   const volumes = face.primitives.map(p => model.accessors[p.attributes.POSITION]);
   const depth = Math.max(...volumes.map(a => a.max[2])) - Math.min(...volumes.map(a => a.min[2]));
   assert.ok(depth > .15, 'the head needs a front and a back');
-  assert.ok(parts.some(p => p.name === 'Wolf3D_Glasses'));
+  assert.ok(parts.some(p => p.name === 'Wolf3D_Hair'));
+  assert.ok(!model.meshes.some(p => p.name === 'Wolf3D_Glasses'));
   for (const [name, targetName] of [['Wolf3D_Head','jawOpen'], ['Wolf3D_Teeth','jawOpen'], ['Wolf3D_Head','blink']]) {
     const part = parts.find(p => p.name === name && p.extras?.targetNames?.includes(targetName));
     const index = part.extras.targetNames.indexOf(targetName);

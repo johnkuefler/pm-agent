@@ -1,6 +1,6 @@
 // Small WebGL renderer for Nora's packaged glTF 2.0 mesh. All attributes, textures and
 // expression targets live inside the GLB, which can also be opened in a standard 3D editor.
-const MODEL = new URL('./nora.glb?v=5', import.meta.url);
+const MODEL = new URL('./nora.glb?v=6', import.meta.url);
 const vertex = `
 attribute vec3 position;
 attribute vec3 normal;
@@ -80,7 +80,7 @@ function link(gl, resources) {
 // Hosted meeting cameras may have no GPU. These six poses come from this exact model.
 async function createPoseRenderer(layer, signal) {
   const image = new Image();
-  image.src = new URL('./poses.webp?v=5', import.meta.url).href;
+  image.src = new URL('./poses.webp?v=6', import.meta.url).href;
   await image.decode();
   signal?.throwIfAborted();
   const face = document.createElement('div');
@@ -107,7 +107,7 @@ async function createSoftwareRenderer(layer, signal, onFailure) {
   const canvas = document.createElement('canvas');
   canvas.className = 'nora-model';
   const surface = canvas.transferControlToOffscreen();
-  const worker = new Worker(new URL('./software-renderer.js?v=5', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./software-renderer.js?v=6', import.meta.url), { type: 'module' });
   let settled = false, disposed = false, timer, rejectInit;
   function dispose() {
     if (disposed) return;
