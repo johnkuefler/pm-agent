@@ -31,6 +31,7 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
   const eventType = req.body?.event;
   if (eventType !== 'participant_events.chat_message') {
     const bot = req.body?.data?.bot?.id;
+    if (bot && Object.hasOwn(sessions, bot)) require('./speaker-labels').trackSpeaker(sessions[bot], req.body);
     if (bot && sessions[bot] && process.env.NORA_COLLAB_POLICY) {
       require('./participant-audio').applyParticipantEvent(sessions[bot], req.body, require('../../runtime/access-context').policy());
     }

@@ -2,7 +2,7 @@
 
 // Signed Recall events identify the speaker independently of the mixed microphone. A participant
 // name or claimed email cannot enable the microphone path for a pilot Zoom account.
-const EVENTS = ['join', 'leave', 'update', 'speech_on', 'speech_off'].map(s => 'participant_events.' + s);
+const { EVENTS } = require('./speaker-labels');
 function applyParticipantEvent(session, body, policy) {
   if (!EVENTS.includes(body.event)) return;
   const event = body.data?.data;
