@@ -32,9 +32,17 @@ async function run() {
         ctx.drawImage(source, i * 448, 0, 448, 448);
       }
       renderer.dispose();
-      return sheet.toDataURL('image/webp', .92).split(',')[1];
+      const portrait = document.createElement('canvas');
+      portrait.width = portrait.height = 448;
+      const portraitCtx = portrait.getContext('2d');
+      portraitCtx.fillStyle = '#5465a8';
+      portraitCtx.fillRect(0, 0, 448, 448);
+      portraitCtx.drawImage(sheet, 0, 0, 448, 448, 0, 0, 448, 448);
+      return { poses: sheet.toDataURL('image/webp', .92), portrait: portrait.toDataURL('image/webp', .92) };
     });
-    fs.writeFileSync(path.resolve('public/approved-avatar/poses.webp'), Buffer.from(result, 'base64'));
+    for (const [name, data] of Object.entries(result)) {
+      fs.writeFileSync(path.resolve('public/approved-avatar', name + '.webp'), Buffer.from(data.split(',')[1], 'base64'));
+    }
   } finally { await browser?.close(); server.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

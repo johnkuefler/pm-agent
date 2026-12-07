@@ -53,7 +53,7 @@ def store(values, indices=False, bounds=False):
 
 # Preserve the original UVs in an atlas compatible with both production renderers.
 # The original eyes share a material. Bottom and footwear are outside the camera.
-mesh_list = [m for m in original["meshes"] if m["name"] not in ("Wolf3D_Outfit_Bottom","Wolf3D_Outfit_Footwear")]
+mesh_list = [m for m in original["meshes"] if m["name"] not in ("Wolf3D_Outfit_Bottom","Wolf3D_Outfit_Footwear","Wolf3D_Glasses")]
 materials = sorted({p["material"] for m in mesh_list for p in m["primitives"]})
 cell = 512
 atlas = Image.new("RGB", (cell * 4, cell * 2))
@@ -65,6 +65,9 @@ for slot, mat in enumerate(materials):
     if material["name"] == "Wolf3D_Outfit_Top":
         # The source demo multiplies the outfit's base color by #9570c7.
         texture = Image.fromarray((np.asarray(texture)*np.array([149,112,199])/255).clip(0,255).astype("uint8"))
+    if material["name"] == "Wolf3D_Hair":
+        # The handoff hair has a single flat pigment. The camera lights shade its shape.
+        texture = Image.new("RGB", texture.size, "#b55232")
     atlas.paste(texture, (slot % 4 * cell, slot // 4 * cell))
 png = io.BytesIO()
 atlas.save(png, format="PNG", optimize=True)
@@ -73,7 +76,7 @@ pigment = add_view(png.getvalue())
 scale = 1.80
 for source_mesh in mesh_list:
     name = source_mesh["name"]
-    is_head = name.startswith("Eye") or name in ("Wolf3D_Head","Wolf3D_Teeth","Wolf3D_Glasses","Wolf3D_Hair")
+    is_head = name.startswith("Eye") or name in ("Wolf3D_Head","Wolf3D_Teeth","Wolf3D_Hair")
     names = source_mesh.get("extras", {}).get("targetNames", [])
     for part in source_mesh["primitives"]:
         attrib = part["attributes"]
@@ -82,7 +85,7 @@ for source_mesh in mesh_list:
         slot = materials.index(part["material"])
         uv[:,0] = (slot % 4 + (.5 + uv[:,0].clip(0,1)*(cell-1))/cell)/4
         uv[:,1] = (slot // 4 + (.5 + uv[:,1].clip(0,1)*(cell-1))/cell)/2
-        # Preserve the face, hair, glasses, and upper-body silhouette in the camera crop.
+        # Preserve the face, hair, and upper-body silhouette in the camera crop.
         geometry = {"POSITION":store((pos-[0,1.33,.075])*scale, bounds=True), "NORMAL":store(read(attrib["NORMAL"])), "TEXCOORD_0":store(uv)}
         tris = read(part["indices"]).reshape(-1,3)
         def morph(label):
