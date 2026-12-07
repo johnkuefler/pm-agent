@@ -2,15 +2,22 @@
 
 const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
-const { resolveSpokenClient, requestsDocumentRead, confirmsClient } = require('./spoken-clients');
+const { resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500 }) {
   let pending, words = '', lastEnd = -1;
   let timer, fallback;
+  let transcriptRevision;
   let history = [], historyRevision;
   const seen = new Set();
   function cancel() {
+    stopPending();
+    words = '';
+    lastEnd = -1;
+    transcriptRevision = undefined;
+  }
+  function stopPending() {
     clearTimeout(timer);
     fallback = null;
     pending?.abort();
@@ -18,8 +25,14 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
   }
   function hear(event) {
     if (event.type !== 'session.input_transcript.delta' || !event.delta?.trim()) return;
-    cancel();
-    if (event.start_ms - lastEnd > 1300) words = '';
+    stopPending();
+    const revision = scopeNow()?.revision;
+    const gap = event.start_ms - lastEnd;
+    // Speech recognition may close a segment after "Look it up in Confluence."
+    // Keep that source attached to the immediately following question.
+    if (transcriptRevision !== revision || gap > 12000 || (gap > 1300 && !documentPreface(words))) words = '';
+    else if (gap > 1300) words += ' ';
+    transcriptRevision = revision;
     words = (words + event.delta).slice(-2000);
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
@@ -46,7 +59,7 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     return run(id, { id });
   }
   async function run(id, delivery, automatic = false) {
-    cancel();
+    stopPending();
     if (automatic) fallback = delivery;
     const controller = new AbortController();
     pending = controller;
