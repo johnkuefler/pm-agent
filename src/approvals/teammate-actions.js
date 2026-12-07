@@ -6,8 +6,8 @@ const STATE_KEY = 'teammate_action_approvals_v1';
 const OPEN_STATES = new Set(['proposed', 'approved', 'executing']);
 const TERMINAL_STATES = new Set(['verified_closed', 'rejected', 'deferred', 'invalidated',
   'execution_uncertain', 'delivery_failed']);
-const BEFORE_FIELDS = new Set(['name', 'due_date', 'priority', 'progress', 'status']);
-const CHANGE_FIELDS = new Set(['name', 'due_date', 'priority', 'progress']);
+const BEFORE_FIELDS = new Set(['name', 'due_date', 'priority', 'progress', 'status', 'repeating']);
+const CHANGE_FIELDS = new Set(['name', 'due_date', 'priority', 'progress', 'repeating']);
 const DECISION_WORDS = /\b(approve|approved|go ahead|looks good|do it|reject|decline|defer|hold off)\b/i;
 const PROPOSAL_ID = /\b(ta-[a-f0-9]{10}-v\d+)\b/i;
 
@@ -45,6 +45,10 @@ function dateValue(value, field) {
 }
 
 function fieldValue(field, value, before = false) {
+  if (field === 'repeating') {
+    if (value === false || (before && value === true)) return value;
+    throw new Error('The repeat change must turn off a verified repeat setting');
+  }
   if (value === null && before) return null;
   if (field === 'due_date') return dateValue(value, field);
   if (field === 'progress') {

@@ -8,6 +8,7 @@ function compact(value, max = 1000) {
 }
 
 function liveValue(task, field) {
+  if (field === 'repeating') return typeof task?.repeating === 'boolean' ? task.repeating : null;
   if (field === 'due_date') {
     const digits = task?.due ? String(task.due).replace(/[^0-9]/g, '').slice(0, 8) : '';
     return digits.length === 8 ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}` : null;
