@@ -66,12 +66,59 @@ for slot, mat in enumerate(materials):
         # The source demo multiplies the outfit's base color by #9570c7.
         texture = Image.fromarray((np.asarray(texture)*np.array([149,112,199])/255).clip(0,255).astype("uint8"))
     if material["name"] == "Wolf3D_Hair":
-        # The handoff hair has a single flat pigment. The camera lights shade its shape.
-        texture = Image.new("RGB", texture.size, "#b55232")
+        # The bob UVs follow the sweep of the cut from crown to hem.
+        angle = np.arange(cell) * (2 * np.pi / cell)
+        strands = 3*np.cos(18*angle) + 2*np.cos(35*angle + .3) + np.cos(72*angle)
+        pigment_row = np.array([49, 38, 40]) + strands[:, None]
+        texture = Image.fromarray(np.tile(pigment_row, (cell, 1, 1)).astype("uint8"))
     atlas.paste(texture, (slot % 4 * cell, slot // 4 * cell))
 png = io.BytesIO()
 atlas.save(png, format="PNG", optimize=True)
 pigment = add_view(png.getvalue())
+
+def bob_geometry():
+    # Coordinates are in the source head's space. Shape the hairline above the
+    # eyes, then drop it to jaw level ahead of each ear and lift it at the nape.
+    rings, sections = 28, 120
+    u, v = np.meshgrid(np.linspace(0, 1, sections+1), np.linspace(0, 1, rings+1))
+    angle = (u-.5) * 2*np.pi
+    hem = np.interp(angle,
+        [-np.pi, -1.7, -1.03, -.77, -.50, -.18, .26, .49, .72, .94, 1.6, np.pi],
+        [1.553, 1.528, 1.507, 1.568, 1.647, 1.666, 1.693, 1.682, 1.650, 1.515, 1.526, 1.553])
+    hem += .0018*np.cos(18*angle) + .0008*np.sin(35*angle)
+    # Arc length stays well sampled at the crown. The inward turn at the ends
+    # gives the cut a rounded silhouette without enclosing the face.
+    drop = 1-np.cos(v*np.pi/2)
+    y = 1.771 - (1.771-hem)*drop
+    dome = np.clip((y-1.643)/.128, 0, 1)
+    width = np.sqrt(np.maximum(0, 1-dome**2))
+    tip = np.clip((1.56-y)/.055, 0, 1)
+    sweep = angle - .44*(1-v) + .09*np.sin(np.pi*v)
+    ridges = .0016*np.cos(18*angle) + .0007*np.cos(35*angle + .3)
+    x = (.119 + .005*np.exp(-((y-1.594)/.042)**2) + ridges - .012*tip**2)*width*np.sin(sweep) + .020*dome**2
+    z = .042 + (.123 + ridges - .009*tip**2)*width*np.cos(sweep)
+    points = np.stack([x, y, z], axis=-1)
+    # Turn the hem under. Its inner surface gives each side visible thickness
+    # when the head turns or the viewer sees past the cheek.
+    edge = points[-1]
+    radial = np.stack([np.sin(sweep[-1]), np.zeros_like(angle[-1]), np.cos(sweep[-1])], axis=-1)
+    roll = np.linspace(0, np.pi*.86, 7)[1:, None, None]
+    depth = .003 + .010*np.sin(angle[-1])**2
+    under = edge - radial*depth[:, None]*(1-np.cos(roll))
+    under[:, :, 1] -= .004*np.sin(roll[:, :, 0])
+    points = np.concatenate([points, under])
+    uv = np.stack([u, v], axis=-1)
+    uv = np.concatenate([uv, np.repeat(uv[-1:], len(under), axis=0)])
+    # One shared normal across the UV seam avoids a stripe down the back.
+    tangent = np.roll(points[:, :-1], -1, axis=1) - np.roll(points[:, :-1], 1, axis=1)
+    tangent = np.concatenate([tangent, tangent[:, :1]], axis=1)
+    normals = np.cross(np.gradient(points, axis=0), tangent)
+    normals /= np.maximum(np.linalg.norm(normals, axis=2, keepdims=True), 1e-9)
+    normals[0] = [0, 1, 0]
+    a = (np.arange(len(points)-1)[:, None]*(sections+1) + np.arange(sections)).ravel()
+    b = a + sections+1
+    triangles = np.stack([a, b, b+1, a, b+1, a+1], axis=1).reshape(-1, 3)
+    return points.reshape(-1, 3), normals.reshape(-1, 3), uv.reshape(-1, 2), triangles
 
 scale = 1.80
 for source_mesh in mesh_list:
@@ -80,14 +127,18 @@ for source_mesh in mesh_list:
     names = source_mesh.get("extras", {}).get("targetNames", [])
     for part in source_mesh["primitives"]:
         attrib = part["attributes"]
-        pos = read(attrib["POSITION"])
-        uv = read(attrib["TEXCOORD_0"]).copy()
+        if name == "Wolf3D_Hair":
+            pos, normals, uv, tris = bob_geometry()
+        else:
+            pos = read(attrib["POSITION"])
+            normals = read(attrib["NORMAL"])
+            uv = read(attrib["TEXCOORD_0"]).copy()
+            tris = read(part["indices"]).reshape(-1,3)
         slot = materials.index(part["material"])
         uv[:,0] = (slot % 4 + (.5 + uv[:,0].clip(0,1)*(cell-1))/cell)/4
         uv[:,1] = (slot // 4 + (.5 + uv[:,1].clip(0,1)*(cell-1))/cell)/2
         # Preserve the face, hair, and upper-body silhouette in the camera crop.
-        geometry = {"POSITION":store((pos-[0,1.33,.075])*scale, bounds=True), "NORMAL":store(read(attrib["NORMAL"])), "TEXCOORD_0":store(uv)}
-        tris = read(part["indices"]).reshape(-1,3)
+        geometry = {"POSITION":store((pos-[0,1.33,.075])*scale, bounds=True), "NORMAL":store(normals), "TEXCOORD_0":store(uv)}
         def morph(label):
             if label not in names:
                 return np.zeros_like(pos)

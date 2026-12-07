@@ -23,7 +23,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
     }
     tile.dataset.portrait = 'true';
     report('');
-    tile.style.backgroundImage = 'url("/assets/approved-avatar/portrait.webp?v=6")';
+    tile.style.backgroundImage = 'url("/assets/approved-avatar/portrait.webp?v=7")';
     tile.style.backgroundSize = 'cover';
     tile.textContent = '';
     if (!animation) return;
@@ -42,7 +42,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
     tile.replaceChildren(layer);
     try {
       const loaded = await Promise.race([
-        import('/assets/approved-avatar/renderer.js?v=6').then(async m => {
+        import('/assets/approved-avatar/renderer.js?v=7').then(async m => {
           controller.signal.throwIfAborted();
           const instance = await m.createRenderer(layer, { signal: controller.signal, onFailure: fallback });
           if (version !== generation) { instance.dispose?.(); throw new Error('Replaced'); }
