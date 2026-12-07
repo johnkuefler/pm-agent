@@ -42,12 +42,14 @@ function resolveSpokenClient(question, scope, previous) {
   return { question: normalized, ambiguous };
 }
 
-function requestsWikiRead(text) {
-  return /^\s*(?:(?:hey\s+)?nora\b[\s,!.]*)?(?:(?:well|okay|ok|then|and|please|sure|yeah|yes)\b[\s,!.]*)*(?:(?:can|could|would|will|why don't)\s+you\s+|i\s+(?:want|need)\s+you\s+to\s+)?(?:please\s+)?(?:go\s+|take a\s+)?(?:look\s+(?:in|at|through|up)|check(?:\s+in)?|read|search|pull\s+up|use)\s+(?:(?:their|the|our|that|its|client)\s+){0,3}wiki\b/i.test(text);
+function requestsDocumentRead(text) {
+  const request = text.trim().replace(/^(?:(?:hey|nora|well|okay|ok|then|and|please|sure|yeah|yes|great|so)\b[\s,!.]*)+/i, '')
+    .replace(/^(?:(?:can|could|would|will|why don't)\s+you|i\s+(?:want|need)\s+you\s+to|i was talking about asking you to)\s+/i, '');
+  return /^(?:please\s+)?(?:go\s+|take a\s+)?(?:look\s+(?:(?:it\s+)?up\s+in|in|at|through|up)|check(?:\s+in)?|read|search|pull\s+up|use)\s+(?:(?:their|the|our|that|its|client|agency)\s+){0,3}(?:wiki|confluence)\b/i.test(request);
 }
 
 function confirmsClient(question) {
   return /^(?:yes|yeah|yep|correct|right|that's right)[.!\s]*$/i.test(question.trim());
 }
 
-module.exports = { sharedClientNames, resolveSpokenClient, requestsWikiRead, confirmsClient };
+module.exports = { sharedClientNames, resolveSpokenClient, requestsDocumentRead, confirmsClient };

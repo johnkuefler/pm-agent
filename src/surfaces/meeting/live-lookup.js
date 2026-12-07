@@ -2,10 +2,10 @@
 
 const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
-const { resolveSpokenClient, requestsWikiRead, confirmsClient } = require('./spoken-clients');
+const { resolveSpokenClient, requestsDocumentRead, confirmsClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true,
-  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500 }) {
+  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500 }) {
   let pending, words = '', lastEnd = -1;
   let timer, fallback;
   let history = [], historyRevision;
@@ -23,13 +23,13 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     words = (words + event.delta).slice(-2000);
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
-    if (direct && (requestsWikiRead(words) || confirmation) && available() && canLookup()) {
+    if (direct && (requestsDocumentRead(words) || confirmation) && available() && canLookup()) {
       const revision = scopeNow()?.revision;
       timer = setTimeout(() => {
         if (!available() || !canLookup() || scopeNow()?.revision !== revision) return;
         // A provider may acknowledge an explicit request without emitting a delegation.
         // Unsolicited commentary uses a null delegation ID on the same active media session.
-        run(randomUUID(), { id: null }, true).catch(() => logger.warn?.('Meeting wiki read unavailable'));
+        run(randomUUID(), { id: null }, true).catch(() => logger.warn?.('Meeting document read unavailable'));
       }, settleMs);
       timer.unref?.();
     }
@@ -61,10 +61,10 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
         : 'I missed the project question. Could you repeat it?');
       return;
     }
-    // Silence the provider's automatic promise before any database or network round trip.
+    // The server owns the acknowledgment so quick reads can go straight to the answer.
     append('session.thinking.append', '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
-    let claimed = false, submitted = false, status = 'cancelled', failure, sources = [];
+    let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer;
     const work = async () => {
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision: scope.revision,
         turn: id, bot, question, trigger: automatic ? 'spoken_request' : 'provider', started: now(), expires: now() + 86400000 });
@@ -77,6 +77,13 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
       const resolved = resolveSpokenClient(question, scope, history.at(-1));
+      progressTimer = setTimeout(() => {
+        if (signal.aborted || submitted || !current() || !canLookup()) return;
+        const source = /\bconfluence\b/i.test(question) ? 'Confluence' : /\bwiki\b/i.test(question) ? 'the client wiki'
+          : /\bteamwork\b/i.test(question) ? 'Teamwork' : '';
+        say(source ? "I'm checking " + source + '.' : "Let me check that for you.");
+      }, progressMs);
+      progressTimer.unref?.();
       const result = resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
         : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true });
@@ -104,6 +111,7 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
         say('I could not verify a current update from the shared meeting sources. Please try asking again.');
       }
     } finally {
+      clearTimeout(progressTimer);
       signal.removeEventListener('abort', onAbort);
       if (pending === controller) pending = null;
       controller.abort();
