@@ -442,3 +442,41 @@ test('a direct wiki follow-up gets one read with missing, early or late provider
     live.cancel();
   }
 });
+
+test('Confluence process questions about client meetings only read the granted Confluence page', async () => {
+  const catalog = { doc:{type:'confluence',title:'Kickoff',pageId:'123'}, wiki:{type:'wiki'}, task:{type:'teamwork'} };
+  const scope = {revision:'v',resources:Object.keys(catalog),catalog};
+  for (const question of ['Look it up in our Confluence. Tell me how we kick off a client meeting.',
+    'Well, I was talking about asking you to look in our Confluence at how we kick off client meetings.']) {
+    const reads = [];
+    const result = await answerKnowledge({spoken:true,question,scopeNow:()=>scope,financial:()=>false,
+      lookup:async (_scope,args)=>{reads.push(args);return {...args,title:'Kickoff',url:'https://agency.example/wiki/123',content:'The PM and AM prepare the deck.'};},
+      post:async(_url,body)=>{
+        assert.deepEqual(JSON.parse(body.messages[0].content).catalog.map(item=>item.resource),['doc']);
+        assert.equal(body.tools,undefined);
+        return {data:{content:[{type:'text',text:'{"answer":"The PM and AM prepare the deck.","kind":"fact","citations":[1]}'}]}};
+      }});
+    assert.deepEqual(reads,[{resource:'doc',documentId:'record'}]);assert.equal(result.sources[0].resource,'doc');
+    const denied=await answerKnowledge({spoken:true,question,scopeNow:()=>({...scope,resources:['wiki','task']}),financial:()=>false,lookup:assert.fail,post:assert.fail});
+    assert.match(denied.text,/no Confluence pages/);
+  }
+});
+
+test('a slow read gets one spoken progress update, and interruption suppresses pending speech', async t => {
+  const fresh=await fixture(t);
+  for(const mode of ['slow','quick','interrupted']) {
+    const sent=[];let entered,finish;
+    const started=new Promise(r=>{entered=r;});
+    const reading=new Promise(r=>{finish=r;});
+    const live=voiceLookup({bot:mode,store:fresh(),available:()=>true,scopeNow:()=>({revision:'v'}),
+      progressMs:25,send:e=>{if(e.type==='session.commentary.append')sent.push(e.content);},references:async()=>{},logger:{},
+      answer:async()=>{entered();await reading;return {text:'The verified answer.',sources:[]};}});
+    live.hear({type:'session.input_transcript.delta',delta:'Check our Confluence',start_ms:0,end_ms:500});
+    const turn=live.delegate({delegation:{id:'q',target:'client'}});
+    await started;
+    if(mode==='interrupted')live.cancel();
+    if(mode!=='quick')await new Promise(r=>setTimeout(r,65));
+    finish();await turn;
+    assert.deepEqual(sent,mode==='slow'?["I'm checking Confluence.",'The verified answer.']:mode==='quick'?['The verified answer.']:[]);
+  }
+});
