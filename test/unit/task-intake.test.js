@@ -290,3 +290,32 @@ test('turning off repeats verifies a cleared Teamwork sequence and never edits a
   assert.equal(combined.calls.length,1);
   assert.deepEqual(combined.calls[0][2].task, {priority:'high',repeatOptions:{frequency:null}});
 });
+
+test('adds a specified repeat rule, verifies its exact cadence and retries without another write', async () => {
+  const rules = require('../../src/integrations/teamwork-repeat-schedule');
+  const { updateTeamworkTask } = require('../../src/integrations/teamwork-task-update');
+  const task = {id:4, name:'Review', dueDate:'2026-12-11', sequenceId:null, sequence:null};
+  const rule = { frequency:'selectedDays', selectedDays:['monday','friday'], endsAt:'2027-01-04' };
+  const saved = {task:{...task,sequenceId:9},included:{taskSequences:{9:{
+    id:9, frequency:'selecteddays', selectedWeekDays:['friday','monday'], endDate:'2027-01-04T00:00:00Z'
+  }}}};
+  const calls = []; let record = {task};
+  const update = updateTeamworkTask({get:async () => record, send:async (...args) => {calls.push(args);record=saved;}});
+  const input = {task_id:'4', repeat_schedule:rule};
+  assert.equal((await update(input)).verified,true);
+  assert.deepEqual((await update(input)).repeat_schedule,rule);
+  assert.equal(calls.length,1);
+  assert.deepEqual(calls[0][2],{task:{repeatOptions:rule}});
+  assert.ok((await update({...input, repeat_schedule:{frequency:'weekly'}})).error);
+  assert.equal(calls.length,1);
+  for (const invalid of [{frequency:'maybe'}, {frequency:'selectedDays'}, {frequency:'weekly',duration:3},
+    {frequency:'monthly',endsAt:'2026-02-31'}, {frequency:'everyXDays',duration:0}]) assert.throws(() => rules.normalize(invalid));
+  const monthly = rules.normalize({frequency:'monthly'});
+  assert.equal(monthly.monthlyRepeatType,'monthDay');
+  assert.equal(rules.saved(saved.task,{}),undefined);
+  assert.equal(rules.matches(rule,{...rule,endsAt:'2027-01-05'}),false);
+  for (const before of [{...task,dueDate:null},{...task,parentTaskId:40}]) {
+    record={task:before}; assert.ok((await update(input)).error);
+  }
+  assert.equal(calls.length,1);
+});

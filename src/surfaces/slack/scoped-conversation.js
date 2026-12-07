@@ -9,7 +9,7 @@ function isTeamworkRecordQuestion(text) {
   if (process.test(text)) return false;
   // A document topic can be part of a task title. Resolve the operation first.
   return /\b(?:teamwork tasks?|tasks? (?:in|on|called|named|under)|subtasks?|tasklists?|parent (?:task|id)|task (?:hierarchy|status|structure)|(?:this|that|the) (?:intake |handoff )?task)\b/i.test(text)
-    || (/\b(?:tasks?|it|this one|that one)\b/i.test(text) && /\b(?:not repeat|stop repeating|stop recurring|non[- ]recurring|one[- ]off|turn off repeats?)\b/i.test(text))
+    || (/\b(?:tasks?|it|this one|that one)\b/i.test(text) && /\b(?:repeat(?:s|ing)?|recurr(?:ing|ence)|daily|weekly|monthly|yearly|every (?:other |two )?(?:day|week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|not repeat|stop repeating|stop recurring|non[- ]recurring|one[- ]off|turn off repeats?)\b/i.test(text))
     || (/\b(?:in|on|from|under) (?:the |my |our )?[\w &'-]{0,65}project\b/i.test(text)
       && /\b(?:task|under|nested|parent|progress|open|closed|done|due|assigned|comments?)\b/i.test(text))
     || (/\bteamwork\b/i.test(text) && /\b(?:check|look up|find|show|pull up|create|add|can you (?:read|write|manage))\b/i.test(text));

@@ -8,6 +8,7 @@ function compact(value, max = 1000) {
 }
 
 function liveValue(task, field) {
+  if (field === 'repeat_schedule') return task?.repeat_schedule;
   if (field === 'repeating') return typeof task?.repeating === 'boolean' ? task.repeating : null;
   if (field === 'due_date') {
     const digits = task?.due ? String(task.due).replace(/[^0-9]/g, '').slice(0, 8) : '';
@@ -23,6 +24,10 @@ function same(left, right) { return JSON.stringify(left) === JSON.stringify(righ
 function actionLine(action) {
   const changes = Object.entries(action.changes).map(([field, value]) => {
     const before = action.expected_before[field];
+    if (field === 'repeat_schedule') {
+      const { label } = require('../integrations/teamwork-repeat-schedule');
+      return 'Repeat schedule: ' + (before === false ? 'off' : label(before)) + ' to ' + label(value);
+    }
     return `${field.replaceAll('_', ' ')}: ${before == null ? '(none)' : before} to ${value}`;
   });
   return `• ${action.task_name} (#${action.task_id}): ${changes.join('; ')}`;
