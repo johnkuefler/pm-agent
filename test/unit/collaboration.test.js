@@ -480,3 +480,21 @@ test('a slow read gets one spoken progress update, and interruption suppresses p
     assert.deepEqual(sent,mode==='slow'?["I'm checking Confluence.",'The verified answer.']:mode==='quick'?['The verified answer.']:[]);
   }
 });
+
+test('a spoken source preface survives a short pause only in the same active scope', async t => {
+  const fresh=await fixture(t);
+  for (const mode of ['pause','old','cancel','revoked']) {
+    const questions=[];let revision='one';
+    const live=voiceLookup({bot:mode,store:fresh(),scopeNow:()=>({revision}),available:()=>true,
+      send(){},logger:{},answer:async ({question})=>{questions.push(question);return {text:'ok',sources:[]};}});
+    live.hear({type:'session.input_transcript.delta',delta:'Look it up in our Confluence.',start_ms:0,end_ms:1100});
+    if(mode==='cancel')live.cancel();
+    if(mode==='revoked')revision='two';
+    const start=mode==='old'?18000:3400;
+    live.hear({type:'session.input_transcript.delta',delta:'Tell me how we kick off a client meeting.',start_ms:start,end_ms:start+1000});
+    await live.delegate({delegation:{id:'q',target:'client'}});
+    assert.equal(questions.length,1);
+    assert.equal(questions[0].includes('Confluence'),mode==='pause');
+    live.cancel();
+  }
+});

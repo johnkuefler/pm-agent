@@ -52,4 +52,9 @@ function confirmsClient(question) {
   return /^(?:yes|yeah|yep|correct|right|that's right)[.!\s]*$/i.test(question.trim());
 }
 
-module.exports = { sharedClientNames, resolveSpokenClient, requestsDocumentRead, confirmsClient };
+function documentPreface(text) {
+  return requestsDocumentRead(text) && /(?:^|\s)(?:confluence|wiki)[\s.!?]*$/i.test(text)
+    && !/\b(?:what|when|where|which|how|why|who)\b/i.test(text.replace(/\bwhy don't you\b/i, ''));
+}
+
+module.exports = { sharedClientNames, resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClient };
