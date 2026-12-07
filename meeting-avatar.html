@@ -48,7 +48,7 @@
     .avatar[data-portrait] > div, .nora-model { display: block; width: 100%; height: 100%; }
     .nora-poses {
       width: 100%; height: 100%;
-      background: url('/assets/approved-avatar/poses.webp?v=6') left center / 600% 100% no-repeat;
+      background: url('/assets/approved-avatar/poses.webp?v=8') left center / 600% 100% no-repeat;
       transform-origin: center bottom;
     }
     @media (prefers-reduced-motion: no-preference) {
@@ -76,7 +76,7 @@
     <button id="retry" type="button" hidden>Retry voice connection</button>
     <div id="status" class="status">Joining the conversation</div>
   </main>
-  <script src="/assets/js/meeting-portrait.js?v=6"></script>
+  <script src="/assets/js/meeting-portrait.js?v=8"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');

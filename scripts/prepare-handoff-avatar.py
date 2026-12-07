@@ -65,9 +65,6 @@ for slot, mat in enumerate(materials):
     if material["name"] == "Wolf3D_Outfit_Top":
         # The source demo multiplies the outfit's base color by #9570c7.
         texture = Image.fromarray((np.asarray(texture)*np.array([149,112,199])/255).clip(0,255).astype("uint8"))
-    if material["name"] == "Wolf3D_Hair":
-        # The handoff hair has a single flat pigment. The camera lights shade its shape.
-        texture = Image.new("RGB", texture.size, "#b55232")
     atlas.paste(texture, (slot % 4 * cell, slot // 4 * cell))
 png = io.BytesIO()
 atlas.save(png, format="PNG", optimize=True)

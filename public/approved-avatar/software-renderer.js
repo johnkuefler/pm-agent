@@ -1,5 +1,5 @@
 // Rasterize the packaged Nora mesh on a worker so camera rendering cannot stall meeting audio.
-import { unpack, expressionPosition } from './renderer.js?v=6';
+import { unpack, expressionPosition } from './renderer.js?v=8';
 
 const width = 400, height = 400;
 let frame, depth, paint, texture, ctx, parts, still, state = 'listening', level = 0;
@@ -14,7 +14,7 @@ function attribute(model, raw, index) {
 }
 
 async function prepare(canvas) {
-  const response = await fetch(new URL('./nora.glb?v=6', import.meta.url));
+  const response = await fetch(new URL('./nora.glb?v=8', import.meta.url));
   if (!response.ok) throw new Error('Avatar mesh unavailable');
   const { model, raw } = unpack(await response.arrayBuffer());
   const image = model.images[0];
