@@ -1967,6 +1967,7 @@ function slimTwTask(t, inc = {}) {
   const projId = tl && ((tl.project && tl.project.id) || tl.projectId);
   return {
     id: t.id, name: t.name, status: t.status,
+    repeating: require('./src/integrations/teamwork-task-update').taskRepeats(t),
     parent_task_id: t.parentTask?.id || t.parentTaskId || null,
     tags: taskTags(t, inc),
     assignees: assignees.length ? assignees : undefined,
@@ -2242,10 +2243,11 @@ const TEAMWORK_TOOLS = [
   createVerifiedTaskTool({ get: twApiGet, send: twApiSend }),
   { definition: {
       name: 'teamwork_update_task',
-      description: 'Update an existing task: rename, change start or due date, reassign, set priority or progress. Use ONLY when explicitly asked to change a task. Resolve the task id first (teamwork_list_tasks / teamwork_find_projects). Report what you changed.',
+      description: 'Update an existing Teamwork task: rename, change dates, reassign, set priority or progress, or stop it from repeating. For "not repeat", "stop recurring" or "make it a one-off", set repeating to false. Use only when asked to change an identified task. Report verified changes.',
       input_schema: { type: 'object', properties: {
         task_id: { type: 'string' },
         name: { type: 'string', description: 'optional new title' },
+        repeating: { type: 'boolean', enum: [false], description: 'Set to false to stop repeats. Omit to preserve the current setting.' },
         start_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
         due_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
         assignee_ids: { type: 'array', items: { type: 'string' }, description: 'optional — replaces assignees' },

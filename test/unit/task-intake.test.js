@@ -259,3 +259,34 @@ test('DM task-title lookup filters provider results by verified requester and ma
   const result = await tool.execute({ title: 'review notes' });
   assert.deepEqual(result.matches.map(t => [t.task_id,t.parent_task_id]), [[1,9]]);
 });
+
+test('turning off repeats verifies a cleared Teamwork sequence and never edits a parent implicitly', async () => {
+  const { updateTeamworkTask } = require('../../src/integrations/teamwork-task-update');
+  const { verifiedTaskReply } = require('../../src/surfaces/slack/verified-task-reply');
+  const recurring = { id: 4, name: 'Review', sequenceId: 90, sequence: { id: 90 } };
+  const cleared = { ...recurring, sequenceId: null, sequence: null };
+  async function run(before, after, args) {
+    const calls = []; let reads = 0;
+    const update = updateTeamworkTask({get: async () => ({ task: reads++ ? after : before }),
+      send: async (...call) => { calls.push(call); }});
+    const result = await update({ task_id:'4', repeating:false, ...args });
+    return { calls, result };
+  }
+  const success = await run(recurring, cleared);
+  assert.deepEqual(success.calls[0].slice(0,3), ['patch','/projects/api/v3/tasks/4.json',{ task:{repeatOptions:{frequency:null}} }]);
+  assert.equal(success.result.repeating, false);
+  const e = {id:'r',tool_name:'teamwork_update_task',access_mode:'write',status:'succeeded',audit:{complete_chain_verified:true}};
+  assert.match(verifiedTaskReply([e], new Map([['r',{name:e.tool_name,result:success.result}]])), /Repeats: Off/);
+  for (const after of [recurring, {id:4}, {...cleared,sequence:{id:90}}, {...cleared,id:5}]) {
+    assert.ok((await run(recurring,after)).result.error);
+  }
+  assert.equal((await run(cleared,cleared)).calls.length, 0);
+  for (const before of [{id:4}, {...cleared,parentTaskId:9}]) {
+    const attempt = await run(before,cleared);
+    assert.ok(attempt.result.error); assert.equal(attempt.calls.length,0);
+  }
+  assert.equal((await run(recurring,cleared,{repeating:true})).calls.length,0);
+  const combined = await run(recurring,{...cleared,priority:'high'},{priority:'high'});
+  assert.equal(combined.calls.length,1);
+  assert.deepEqual(combined.calls[0][2].task, {priority:'high',repeatOptions:{frequency:null}});
+});
