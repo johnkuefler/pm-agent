@@ -31,3 +31,26 @@ test('meeting relay accepts only bounded GPT-Live PCM append messages', () => {
     audio: 'A'.repeat(129 * 1024),
   }), false);
 });
+
+test('Zoom labels distinguish alternating speakers and clear on overlap, silence, loss and leave', () => {
+  const {trackSpeaker, activeSpeaker} = require('../../src/surfaces/meeting/speaker-labels');
+  const session = {};
+  let now = Date.now();
+  const event = (action,id,name,at=++now) => trackSpeaker(session, {event:'participant_events.'+action,
+    data:{data:{participant:{id,name},timestamp:{absolute:new Date(at).toISOString()}}}});
+  event('join',1,'Avery'); event('join',2,'Morgan');
+  event('speech_on',1);
+  assert.equal(activeSpeaker(session,now).displayName,'Avery');
+  event('speech_on',2);
+  assert.equal(activeSpeaker(session,now).state,'overlap');
+  event('speech_off',1);
+  assert.equal(activeSpeaker(session,now).displayName,'Morgan');
+  event('speech_off',2,undefined,now-50);
+  assert.equal(activeSpeaker(session,now).displayName,'Morgan');
+  assert.equal(activeSpeaker(session,now+61000).state,'unknown');
+  event('leave',2);
+  assert.equal(activeSpeaker(session,now).state,'no active label');
+  event('speech_on',3);
+  assert.equal(activeSpeaker(session,now).state,'unknown');
+  assert.equal(session.voiceRoster,undefined);
+});

@@ -103,7 +103,8 @@ test('Recall bot config enables the secured GPT-Live webpage for new joins', () 
   assert.deepEqual(config.recording_config.realtime_endpoints[1], {
     type: 'webhook',
     url: 'https://nora.example.com/webhook/chat-control',
-    events: ['participant_events.chat_message'],
+    events: ['participant_events.chat_message', 'participant_events.join', 'participant_events.leave',
+      'participant_events.update', 'participant_events.speech_on', 'participant_events.speech_off'],
   });
 });
 

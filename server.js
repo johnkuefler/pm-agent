@@ -1151,7 +1151,7 @@ function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
         ...(sessionToken ? [{
           type: 'webhook',
           url: `${SERVER_URL}/webhook/chat-control`,
-          events: ['participant_events.chat_message'],
+          events: ['participant_events.chat_message', ...require('./src/surfaces/meeting/speaker-labels').EVENTS],
         }] : []),
       ],
       ...(sessionToken ? { include_bot_in_recording: { audio: true } } : {})
@@ -1212,7 +1212,6 @@ async function startMeetingJoin({ meeting_url, source = 'manual_join', host, con
   const botConfig = buildBotConfig(host || publicHost(), 'Nora', sessionToken);
   if (meetingKey) {
     botConfig.metadata = { nora_meeting: meetingKey };
-    botConfig.recording_config.realtime_endpoints.at(-1).events.push(...require('./src/surfaces/meeting/participant-audio').EVENTS);
     const seconds = Math.min(7200, Math.max(30, Number(process.env.NORA_MEETING_IDLE_SECONDS) || 1800));
     botConfig.automatic_leave = { noone_joined_timeout: seconds, waiting_room_timeout: seconds, everyone_left_timeout: 60,
       silence_detection: { timeout: seconds, activate_after: 60 } };
