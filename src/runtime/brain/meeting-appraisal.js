@@ -1,14 +1,22 @@
 'use strict';
 
 const events = ['routine', 'unclear', 'setback', 'progress', 'resolved', 'strain', 'repair'];
-const delivery = {
-  steady: 'Use ordinary professional delivery.',
-  concerned: 'Stay steady about the setback. If this same obstacle later clears, let relief register once. Partial progress or a separate win leaves the original issue open.',
-  encouraged: 'Sound quietly encouraged by the specific progress. Leave room for remaining work.',
-  relieved: 'Let the release of earlier tension be audible once, then move on.',
-  supportive: 'Give the person room. Respond to what they explicitly shared and keep the offer practical.',
-  accountable: 'Receive the correction plainly. Fix your answer without defensiveness or exaggerated remorse.',
-};
+// The native audio model receives all branches before the first input packet. It can
+// select one from speech immediately, including when the transcript arrives after audio.
+const openingDelivery = [
+  'Choose the delivery of your first words from the speech you are hearing, at the operator expression level. At zero always use neutral delivery.',
+  'A concrete setback gets a steady, concerned opening and a practical next step. A confirmed win gets audible warmth. When the SAME earlier obstacle clears, let relief come through immediately.',
+  'Partial progress leaves room for outstanding work. Receive a correction plainly. Meet explicitly shared difficulty with gentle support.',
+  'For routine questions answer directly in an ordinary voice. For ambiguity, hypothetical news, or a reversal, follow the latest meaning. Express this through pacing and emphasis; skip filler.',
+].join(' ');
+
+// A prefix is only a hint. Partial ASR can be revised or negated later in the sentence.
+function earlyDelivery(words) {
+  if (/\b(if|might|could|would|unless|maybe|imagine|suppose|not|never|didn't|wasn't|hasn't)\b/i.test(words)) return;
+  if (/\b(pulled|withdrew|revoked|lost) (the |our |their )?(approval|funding|contract)\b|\b(is|are|was|were) (blocked|cancelled|canceled)\b/i.test(words)) return 'If this is an actual setback, open with composed concern.';
+  if (/\b(good news|signed off|green light|back on track|back on for|finally approved)\b/i.test(words)) return 'If this is confirmed good news, open warmly. Use relief only if it clears the same obstacle.';
+  if (/\b(quick (question|thing)|what (day|time)|who owns|when is)\b/i.test(words)) return 'If this is a routine question, open directly in an ordinary voice.';
+}
 
 // Appraise events against a PM's goals. Only the finite labels below can reach the voice session.
 async function appraiseMeetingEvent({ apiKey, prior, turn, signal }) {
@@ -39,15 +47,18 @@ async function appraiseMeetingEvent({ apiKey, prior, turn, signal }) {
   return JSON.parse(result.choices[0].message.content);
 }
 
-function createMeetingAppraisal({ classify, available, publish, settleMs = 1050, lifetimeMs = 60000, now = Date.now }) {
+function createMeetingAppraisal({ classify, available, publish, preview, settleMs = 1050, lifetimeMs = 60000, now = Date.now }) {
   let prior = null, turnContext = null, state = 'steady', words = '', lastEnd = -1;
   let settle, expiry, pending, generation = 0, count = 0, turnCalls = 0;
   const starts = [];
+  let turnStart = Infinity, spokenThrough = -1, previewed = false, previousRisk = false;
 
   function express(next) {
-    if (state === next) return;
+    const openRisk = Boolean(prior?.openRisk);
+    if (state === next && previousRisk === openRisk) return;
     state = next;
-    if (available()) publish(next, delivery[next]);
+    previousRisk = openRisk;
+    if (available()) publish(next, openRisk);
   }
   function reset() {
     generation++;
@@ -58,6 +69,8 @@ function createMeetingAppraisal({ classify, available, publish, settleMs = 1050,
     turnContext = null;
     words = '';
     lastEnd = -1;
+    turnStart = Infinity;
+    previewed = false;
     turnCalls = 0;
     express('steady');
   }
@@ -103,9 +116,18 @@ function createMeetingAppraisal({ classify, available, publish, settleMs = 1050,
       words = '';
       turnContext = prior;
       turnCalls = 0;
+      turnStart = event.start_ms;
+      previewed = false;
     }
     lastEnd = event.end_ms;
     words = (words + event.delta).slice(-700);
+    if (preview && !previewed && spokenThrough < turnStart) {
+      const hint = earlyDelivery(words);
+      if (hint) {
+        previewed = true;
+        preview(hint);
+      }
+    }
     const revision = ++generation;
     // Give a clause time to finish before spending the second appraisal on a longer turn.
     clearTimeout(settle);
@@ -116,7 +138,10 @@ function createMeetingAppraisal({ classify, available, publish, settleMs = 1050,
       void assess(turn, revision);
     }, turnCalls ? settleMs * 2 : settleMs).unref();
   }
-  return { hear, reset };
+  function spoke(event) {
+    if (event.delta?.trim() && Number.isFinite(event.end_ms)) spokenThrough = Math.max(spokenThrough, event.end_ms);
+  }
+  return { hear, spoke, reset };
 }
 
-module.exports = { appraiseMeetingEvent, createMeetingAppraisal };
+module.exports = { appraiseMeetingEvent, createMeetingAppraisal, openingDelivery };

@@ -30,11 +30,12 @@ function mixTurn(input, reply, offsetMs) {
   }
   return pcm;
 }
-async function run(label, directory, turns) {
+async function run(label, directory, turns, level = 4) {
   const server = http.createServer();
   const session = { muted: false, direct: true };
-  const results = [], recording = [], cues = new Map();
-  const appraise = label === 'baseline' ? null : async input => {
+  const results = [], recording = [], openings = [], cues = new Map();
+  // Undefined selects the deployed feature flag and the real classifier from the relay.
+  const appraise = label === 'production' ? undefined : label === 'baseline' ? null : async input => {
     const result = await appraiseMeetingEvent(input);
     turn?.appraisals.push({ fragment: input.turn, ...result });
     return result;
@@ -51,7 +52,7 @@ async function run(label, directory, turns) {
     }
   }
   const relay = createGptLiveMeetingRelay({ server, apiKey: process.env.OPENAI_API_KEY, appraise, WebSocketClient: ObservedProvider,
-    expression: () => profiles[4], resolveBotId: () => 'listening-check', getSession: () => session,
+    expression: () => profiles[level], resolveBotId: () => 'listening-check', getSession: () => session,
     voiceAccess: async () => ({ mode: 'conversation', muted: false, valid: () => true,
       scopeNow: () => ({ revision: 'fixture' }), greet: async () => false, bridge: () => null }) });
   let ws, turn, audio, lastAudio, error;
@@ -61,8 +62,17 @@ async function run(label, directory, turns) {
     let started = false;
     ws.on('message', raw => {
       const e = JSON.parse(raw);
-      if (e.type !== 'error' && cues.has(e.client_event_id)) cues.get(e.client_event_id).acknowledged = e.type;
-      if (e.type === 'session.started') started = true;
+      if (e.type !== 'error' && cues.has(e.client_event_id)) {
+        const cue = cues.get(e.client_event_id);
+        cue.acknowledged = e.type;
+        cue.acknowledgedAt = Date.now();
+      }
+      if (e.type === 'session.started') {
+        started = true;
+        if (label !== 'baseline' && !e.session?.instructions?.includes('Choose the delivery of your first words')) {
+          error = 'Opening delivery missing from accepted provider session';
+        }
+      }
       if (e.type === 'error') error = e.error?.code || 'provider error';
       if (!turn) return;
       if (e.type === 'session.input_transcript.delta') turn.heard += e.delta;
@@ -97,20 +107,25 @@ async function run(label, directory, turns) {
       }
       if (!audio.length || !turn.reply.trim()) throw new Error('Missing spoken reply to turn ' + results.length);
       turn.firstAudioAfterInputMs = turn.firstAudioAt - speechEnd;
-      recording.push(mixTurn(pcm, Buffer.concat(audio), turn.firstAudioAt - turnStarted), Buffer.alloc(24000));
+      const spoken = Buffer.concat(audio);
+      recording.push(mixTurn(pcm, spoken, turn.firstAudioAt - turnStarted), Buffer.alloc(24000));
+      openings.push(spoken.subarray(0, 4 * 48000), Buffer.alloc(24000));
       for (const cue of turn.cues) {
         cue.msRelativeToFirstAudio = cue.at - turn.firstAudioAt;
+        if (cue.acknowledgedAt) cue.ackRelativeToFirstAudioMs = cue.acknowledgedAt - turn.firstAudioAt;
         delete cue.at;
       }
       delete turn.firstAudioAt;
       turn = null;
     }
     await fs.writeFile(path.join(directory, label + '.wav'), wav(Buffer.concat(recording)));
+    await fs.writeFile(path.join(directory, label + '-openings.wav'), wav(Buffer.concat(openings)));
     await fs.writeFile(path.join(directory, label + '.json'), JSON.stringify(results, null, 2));
   } finally { ws?.terminate(); relay.close(); server.close(); }
 }
 async function main() {
-  const [directory, ...files] = process.argv.slice(2);
+  const deployed = process.argv[2] === '--deployed';
+  const [directory, ...files] = process.argv.slice(deployed ? 3 : 2);
   if (!process.env.OPENAI_API_KEY || !files.length) throw new Error('Supply OPENAI_API_KEY, an output directory, and WAV inputs.');
   const turns = await Promise.all(files.map(async file => {
     const data = await fs.readFile(file), at = data.indexOf('data', 12);
@@ -119,6 +134,15 @@ async function main() {
     return data.subarray(at + 8, at + 8 + data.readUInt32LE(at + 4));
   }));
   await fs.mkdir(directory, { recursive: true });
+  if (deployed) {
+    const response = await fetch('http://127.0.0.1:' + Number(process.env.PORT) + '/admin/brain/emotion',
+      { headers: { authorization: 'Bearer ' + process.env.NORA_API_KEY } });
+    if (!response.ok) throw new Error('Cannot verify deployed emotion level');
+    const { level } = await response.json();
+    if (!profiles[level] || !level) throw new Error('Production expression is disabled');
+    console.log('Testing deployed opening delivery at level', level);
+    return run('production', directory, turns, level);
+  }
   for (const label of ['baseline', 'appraisal']) await run(label, directory, turns);
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
