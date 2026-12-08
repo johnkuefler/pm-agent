@@ -65,3 +65,62 @@ test('voice receives startup context and late quiet context without changing mut
   await next;
   assert.equal(sent.filter(m => m.type === 'session.instructions.append').length,1);
 });
+
+test('calendar voice starts with the muted discussion and accepts delayed finals only for that audience', { timeout: 6000 }, async t => {
+  const { recallAdapter } = require('../../src/integrations/collaboration-recall');
+  const { observeAudience } = require('../../src/surfaces/meeting/live-discussion');
+  const messages = [];
+  class Provider extends EventEmitter {
+    constructor() {
+      super(); this.readyState = WebSocket.OPEN;
+      queueMicrotask(() => this.emit('open'));
+    }
+    send(raw) {
+      const msg = JSON.parse(raw);
+      messages.push(msg);
+      if (msg.type === 'session.start') queueMicrotask(() =>
+        this.emit('message', Buffer.from(JSON.stringify({ type: 'session.started' }))));
+    }
+    close() { this.readyState = WebSocket.CLOSED; this.emit('close', 1000); }
+    terminate() { this.close(); }
+  }
+  const bot = 'calendar-bot';
+  const session = { muted: true, transcript: [] };
+  const server = http.createServer();
+  const relay = createGptLiveMeetingRelay({ server, apiKey: 'test', resolveBotId: () => bot,
+    getSession: () => session, financial: text => /budget/i.test(text), WebSocketClient: Provider });
+  let client;
+  t.after(() => { client?.terminate(); relay.close(); server.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  async function connect() {
+    client = new WebSocket('ws://127.0.0.1:' + server.address().port + '/ws/gpt-live?token=test');
+    for await (const [raw] of require('node:events').on(client, 'message')) {
+      if (JSON.parse(raw).type === 'session.started') return;
+    }
+  }
+  const at = Date.now() - 60000;
+  const join = offset => observeAudience(session, { event: 'participant_events.join', data: {
+    recording: { id: bot }, data: { timestamp: { absolute: new Date(at + offset * 1000).toISOString(), relative: offset } } } });
+  const row = (text, seconds) => ({ source: 'recall', recording_id: bot, start_seconds: seconds, text, speaker: 'Pat' });
+  join(0);
+  await connect();
+  session.transcript.push(row('We agreed on Silver Orchard', 5), row('Budget detail', 8));
+  session.lateMeetingTranscript(session.transcript[0]);
+  assert.equal(messages.some(m => m.type === 'session.thinking.append'), false);
+  const closed = once(client, 'close');
+  recallAdapter({ sessions: () => ({ [bot]: session }) }).onMute(bot, false);
+  await closed;
+  await connect();
+  const seed = messages.filter(m => m.type === 'session.start').at(-1).session.input[0].content[0].text;
+  assert.match(seed, /Silver Orchard/);
+  assert.doesNotMatch(seed, /Budget/);
+  const late = row('Earlier delayed final', 7);
+  session.lateMeetingTranscript(late);
+  assert.match(messages.at(-1).content, /Earlier delayed final/);
+  const count = messages.length;
+  session.lateMeetingTranscript(row('Already in live audio', 65));
+  join(59);
+  session.lateMeetingTranscript?.(late);
+  assert.equal(messages.length, count);
+});

@@ -44,6 +44,9 @@ function parseRecallTranscriptEvent(event = {}, { now = new Date() } = {}) {
       speaker: clean(participant.name) || 'Participant',
       text,
       timestamp: new Date(now).toISOString(),
+      ...(event.data?.recording?.id && Number.isFinite(words[0]?.start_timestamp?.relative)
+        ? { recording_id: event.data.recording.id, start_seconds: words[0].start_timestamp.relative,
+          participant_id: participant.id ?? null, spoken_at: words[0].start_timestamp.absolute || null } : {}),
       source: 'recall',
       source_id: recallUtteranceSourceId({ transcriptId, participant, words }),
     },

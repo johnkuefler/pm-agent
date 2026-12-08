@@ -1,4 +1,6 @@
 'use strict';
+const { EVENTS, trackSpeaker } = require('./speaker-labels');
+const { observeAudience } = require('./live-discussion');
 
 // Meeting chat is not a conversational surface. It accepts only these two exact voice-control
 // commands so Nora can remain safely muted until a participant deliberately turns her on.
@@ -32,7 +34,11 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
   const eventType = req.body?.event;
   if (eventType !== 'participant_events.chat_message') {
     const bot = req.body?.data?.bot?.id;
-    if (bot && Object.hasOwn(sessions, bot)) require('./speaker-labels').trackSpeaker(sessions[bot], req.body);
+    if (bot && EVENTS.includes(eventType)) {
+      const session = sessions[bot] || (sessions[bot] = newSession());
+      observeAudience(session, req.body);
+      trackSpeaker(session, req.body);
+    }
     if (bot && sessions[bot] && process.env.NORA_COLLAB_POLICY) {
       require('./participant-audio').applyParticipantEvent(sessions[bot], req.body, require('../../runtime/access-context').policy());
     }

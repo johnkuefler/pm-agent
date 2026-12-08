@@ -585,6 +585,18 @@ async function setState(key, value) {
 async function appendTranscript(botId, ended, utterances, expectedCount) {
   const delta = Array.isArray(utterances) ? utterances : [];
   const expected = Math.max(0, Number(expectedCount) || 0);
+  // A filtered-out INSERT never enters ON CONFLICT. Use a guarded UPDATE for
+  // existing prefixes, including the empty suffix that finalizes a meeting.
+  if (expected > 0) {
+    const { rows } = await q(
+      `UPDATE ${DB_SCHEMA}.transcripts SET ended=COALESCE($2, ended),
+         transcript=transcript || $3::jsonb, utterance_count=utterance_count + $4,
+         updated_at=now() WHERE bot_id=$1 AND utterance_count=$5 RETURNING utterance_count`,
+      [botId, ended || null, JSON.stringify(delta), delta.length, expected]
+    );
+    return rows.length ? { applied: true, utterance_count: Number(rows[0].utterance_count) }
+      : { applied: false, utterance_count: null };
+  }
   const { rows } = await q(
     `INSERT INTO ${DB_SCHEMA}.transcripts AS current
        (bot_id, ended, transcript, utterance_count, updated_at)

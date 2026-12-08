@@ -31,9 +31,9 @@ test('Postgres transcript append is atomic, suffix-only, and expected-count guar
     const result = await db.appendTranscript('bot-one', null, delta, 2);
     assert.deepEqual(result, { applied: true, utterance_count: 3 });
     assert.equal(queries.length, 1);
-    assert.match(queries[0].text, /current\.transcript \|\| EXCLUDED\.transcript/);
-    assert.match(queries[0].text, /WHERE \$5=0/);
-    assert.match(queries[0].text, /WHERE current\.utterance_count=\$5/);
+    assert.match(queries[0].text, /UPDATE .*\.transcripts SET/);
+    assert.match(queries[0].text, /transcript=transcript \|\| \$3::jsonb/);
+    assert.match(queries[0].text, /WHERE bot_id=\$1 AND utterance_count=\$5/);
     assert.deepEqual(queries[0].params,
       ['bot-one', null, JSON.stringify(delta), 1, 2]);
   } finally {
