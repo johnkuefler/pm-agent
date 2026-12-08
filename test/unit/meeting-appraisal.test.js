@@ -87,3 +87,23 @@ test('silence separators leave in-flight classifications alone', async t => {
   assert.deepEqual(f.cues, ['concerned']);
   assert.equal(calls, 1);
 });
+
+test('clear streaming evidence can cue the opening while a classifier is unavailable', t => {
+  const hints = [];
+  const f = fixture(() => new Promise(() => {}), { preview: hint => hints.push(hint) });
+  t.after(f.reset);
+  f.fragment('The client pulled'); f.fragment(' approval', 0);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0], /setback/);
+  f.fragment(' for the launch.', 0);
+  f.fragment('If the launch is cancelled,');
+  f.fragment(' she might have good news.', 0);
+  assert.equal(hints.length, 1);
+  f.spoke({ delta: 'I see.', end_ms: 8000 });
+  f.fragment('Good news, they signed off.');
+  assert.equal(hints.length, 1);
+  f.fragment('What day is it?', 9000);
+  assert.match(hints.at(-1), /ordinary/);
+  f.revoke(); f.fragment('We lost the contract.');
+  assert.equal(hints.length, 2);
+});
