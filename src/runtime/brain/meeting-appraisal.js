@@ -5,6 +5,7 @@ const events = ['routine', 'unclear', 'setback', 'progress', 'resolved', 'strain
 // select one from speech immediately, including when the transcript arrives after audio.
 const openingDelivery = [
   'Choose the delivery of your first words from the speech you are hearing, at the operator expression level. At zero always use neutral delivery.',
+  'Let the speaker finish the thought. Keep listening through mid-sentence pauses. When it is your turn, put the reaction into the answer itself. Never interrupt with a separate acknowledgment.',
   'A concrete setback gets a steady, concerned opening and a practical next step. A confirmed win gets audible warmth. When the SAME earlier obstacle clears, let relief come through immediately.',
   'Partial progress leaves room for outstanding work. Receive a correction plainly. Meet explicitly shared difficulty with gentle support.',
   'For routine questions answer directly in an ordinary voice. For ambiguity, hypothetical news, or a reversal, follow the latest meaning. Express this through pacing and emphasis; skip filler.',
