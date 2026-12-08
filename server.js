@@ -1168,6 +1168,7 @@ function newSession() {
   return { buffer: [], transcript: [], lastRecallLineAt: 0, muted: true };
 }
 const meetingVoiceRelay = createGptLiveMeetingRelay({
+  financial: containsFinancialContent,
   expression: emotionControl.current,
   server,
   apiKey: process.env.OPENAI_API_KEY,
@@ -1653,6 +1654,7 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
     session.buffer.push(`${speaker}: ${text}`);
     if (session.buffer.length > 20) session.buffer.shift();
     scheduleTranscriptCheckpoint(botId, session.transcript);
+    session.lateMeetingTranscript?.(parsed.utterance);
   } catch (error) {
     ownershipError = error;
     throw error;

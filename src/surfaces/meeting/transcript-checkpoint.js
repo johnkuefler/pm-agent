@@ -1,6 +1,7 @@
 'use strict';
 
 const { mergeKeyedTranscriptHistories } = require('./recall-events');
+const { isDeepStrictEqual } = require('node:util');
 
 // When a transcript checkpoint fails, how many more times is it worth trying?
 //
@@ -28,7 +29,7 @@ const DIVERGENCE_PATTERN = /diverged from its durable prefix|expected-count conf
 
 function transcriptStartsWith(transcript, prefix) {
   if (!Array.isArray(transcript) || !Array.isArray(prefix) || prefix.length > transcript.length) return false;
-  return prefix.every((item, index) => JSON.stringify(transcript[index]) === JSON.stringify(item));
+  return prefix.every((item, index) => isDeepStrictEqual(transcript[index], item));
 }
 
 function createMeetingTranscriptHydrator({ getTranscript, persistedCounts }) {
@@ -101,6 +102,8 @@ async function appendLiveTranscript({ botId, session, transcript, ended, db, per
   if (!result.applied) {
     const durable = await db.getTranscript(botId);
     const retained = Array.isArray(durable?.transcript) ? durable.transcript : [];
+    // Additional webhooks can arrive while the failed append and reload are in flight.
+    snapshot = [...(session?.transcript || snapshot)];
     if (transcriptStartsWith(snapshot, retained)) {
       expected = retained.length;
     } else if (transcriptStartsWith(retained, snapshot)) {

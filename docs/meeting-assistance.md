@@ -34,6 +34,13 @@ For the scoped pilot, Slack conversation calls start with voice on and the serve
 evidence within the shared audience's grants. [Pilot setup and qualification](live-collaboration.md)
 and [GPT-Live session context](https://developers.openai.com/api/docs/guides/live-conversations).
 
+In a transcribed meeting, unmuting starts voice with finalized remarks from the current
+recording. Nora can answer a first question about an earlier decision while the meeting
+is still running. Long discussions use bounded excerpts that favor decisions and recent
+remarks. A new participant starts a new audience window. Financial details and utterances
+outside the room's speaker permissions are excluded. Calls configured without transcription
+do not have this history.
+
 A manual join starts without waiting for preparation. If its meeting URL matches an invited
 calendar event near that time, the server can recover the title and attendees. Otherwise only
 the supplied join-request context is available, and private-source preloading is skipped.
