@@ -122,6 +122,7 @@ const runtimeActivity = createRuntimeActivityStream();
 const requestPerformance = createRequestPerformanceMonitor();
 const processResources = createProcessResourceMonitor();
 const LOCAL_DATA_DIR = process.env.NORA_DATA_DIR ? path.resolve(process.env.NORA_DATA_DIR) : __dirname;
+const emotionControl = require('./src/runtime/brain/emotion').createEmotionControl({db, directory:LOCAL_DATA_DIR});
 const PROCESS_EPOCH_ID = crypto.randomUUID();
 const DRIVE_ARTIFACT_UPLOADS_PATH = path.join(LOCAL_DATA_DIR, 'drive-artifact-uploads.json');
 const operationStore = createOperationStore({
@@ -879,6 +880,7 @@ Use short paragraphs. Put the answer or completed action first. State uncertaint
 mrkdwn with *single asterisks* for bold, never **double asterisks**. Use a short bold line instead of
 a Markdown heading, and use bullets for three or more parallel items.`;
 
+  volatile += '\n' + emotionControl.current().instruction;
   if (opts.cacheSplit) {
     return {
       stable,
@@ -908,6 +910,7 @@ function cachedSystem(stable, tail = '') {
   return blocks;
 }
 
+require('./src/routes/brain-emotion').registerEmotionRoutes(app, {control:emotionControl, requireAuth, requireOperatorAuth});
 app.get('/prompt', (req, res) => {
   if (req.query.json === '1') {
     const p = (_dbReady && _cache.persona) || { content: loadPrompt(), updated_at: null, updated_by: 'seed (file)' };
@@ -1165,6 +1168,7 @@ function newSession() {
   return { buffer: [], transcript: [], lastRecallLineAt: 0, muted: true };
 }
 const meetingVoiceRelay = createGptLiveMeetingRelay({
+  expression: emotionControl.current,
   server,
   apiKey: process.env.OPENAI_API_KEY,
   resolveBotId: resolveMeetingVoiceBotId,
@@ -1252,7 +1256,7 @@ app.post('/join', requireAuth, async (req, res) => {
 // Dedup window so a redelivered Slack event (or the app posting twice) can't double-join a meeting.
 const recallCollaboration = recallAdapter({ http: axios, base: RECALL_BASE, start: startMeetingJoin, issueToken: issueMeetingVoiceToken,
   registerToken: registerMeetingVoiceToken, persistTokens: persistSessionTokens, store: () => collaboration.store, sessions: () => sessions });
-const collaboration = createCollaboration({ app, db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
+const collaboration = createCollaboration({ app, db, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
   post: (origin, message) => postSlackMessageReceipt(origin.channel, message, origin.thread), engage: shouldEngageInThread,
@@ -3505,7 +3509,7 @@ async function drainSlackWebhookEvents({ timeoutMs = 20000 } = {}) {
   }
 }
 
-const ambientBanter = createAmbientBanter({ loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
+const ambientBanter = createAmbientBanter({ expression:emotionControl.current, loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
   enabled: () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false' && (!process.env.DATABASE_URL || _dbReady) });
 
 app.post('/webhook/slack', async (req, res) => {
@@ -6565,6 +6569,7 @@ async function start(options = {}) {
     // Bring Postgres up (migrate + hydrate) BEFORE accepting requests, so no handler ever
     // reads a half-hydrated cache. DB failure preserves the existing JSON fallback.
     await initPersistence();
+    await emotionControl.start();
     await new Promise((resolve, reject) => {
       const onError = (err) => { server.off('listening', onListening); reject(err); };
       const onListening = () => { server.off('error', onError); resolve(); };
@@ -6589,6 +6594,7 @@ async function start(options = {}) {
 }
 
 async function stop() {
+  emotionControl.stop();
   setServiceReadiness('draining');
   meetingVoiceRelay.close();
   // Optional inference is safe to preempt, but it must reach its finally/release boundary before
