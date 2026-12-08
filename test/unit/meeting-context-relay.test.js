@@ -9,14 +9,16 @@ const { createGptLiveMeetingRelay } = require('../../src/surfaces/meeting/gpt-li
 
 test('voice receives startup context and late quiet context without changing mute state', async t => {
   const sent = [];
-  let provider, context = 'Existing meeting facts';
+  const receipt = new EventEmitter();
+  let provider, context = 'Existing meeting facts', level = 0;
+  const {profiles} = require('../../src/runtime/brain/emotion');
   class FakeProvider extends EventEmitter {
     constructor() {
       super(); provider = this; this.readyState = WebSocket.CONNECTING;
       queueMicrotask(() => { this.readyState = WebSocket.OPEN; this.emit('open'); });
     }
     send(raw) {
-      const message = JSON.parse(raw); sent.push(message);
+      const message = JSON.parse(raw); sent.push(message); receipt.emit(message.type, message);
       if (message.type === 'session.start') queueMicrotask(() =>
         this.emit('message', Buffer.from(JSON.stringify({ type: 'session.started' }))));
     }
@@ -26,7 +28,7 @@ test('voice receives startup context and late quiet context without changing mut
   const server = http.createServer();
   const session = { muted: true };
   const relay = createGptLiveMeetingRelay({ server, apiKey: 'test', resolveBotId: () => 'bot',
-    getSession: () => session, getContext: () => context, WebSocketClient: FakeProvider,
+    expression: () => profiles[level], getSession: () => session, getContext: () => context, WebSocketClient: FakeProvider,
     logger: { log() {}, warn() {}, error() {} } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -51,4 +53,15 @@ test('voice receives startup context and late quiet context without changing mut
   assert.equal(sent.filter(m => m.type === 'session.thinking.append').length, updates.length);
   assert.equal(session.muted, true);
   assert.equal(provider.readyState, WebSocket.OPEN);
+  assert.match(sent[0].session.instructions, /expression 0\/10/);
+  session.muted = false;
+  level = 10;
+  const instruction = once(receipt, 'session.instructions.append');
+  const packet = JSON.stringify({type:'session.input_audio.append',audio:'AA=='});
+  client.send(packet);
+  assert.match((await instruction)[0].content, /expression 10\/10/);
+  const next = once(receipt,'session.input_audio.append');
+  client.send(packet);
+  await next;
+  assert.equal(sent.filter(m => m.type === 'session.instructions.append').length,1);
 });

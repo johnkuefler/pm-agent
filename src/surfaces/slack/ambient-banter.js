@@ -80,7 +80,7 @@ function safeReply(reply, financialContent) {
   return text;
 }
 
-function createAmbientBanter({ loadMarkers, mutateMarkers, financialContent,
+function createAmbientBanter({ expression, loadMarkers, mutateMarkers, financialContent,
   readChannel = fetchSlackChannelHistory, readThread = fetchSlackThread,
   draft = draftBanter, send = postSlackMessageReceipt, clock = Date.now, random = Math.random,
   enabled = () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false',
@@ -89,7 +89,7 @@ function createAmbientBanter({ loadMarkers, mutateMarkers, financialContent,
   let busy = false;
   return {
     async handle(event, botId) {
-      if (!enabled() || !botId || !eligibleEvent(event, botId, clock())) return { status: 'ineligible' };
+      if (expression?.().allowBanter === false || !enabled() || !botId || !eligibleEvent(event, botId, clock())) return { status: 'ineligible' };
       // Drop overlapping chatter instead of building a queue of stale jokes behind work.
       if (busy) return { status: 'busy' };
       busy = true;
@@ -135,8 +135,8 @@ function createAmbientBanter({ loadMarkers, mutateMarkers, financialContent,
         if (financialContent(event.text)) return finish({ status: 'sensitive_input' });
         // Randomness changes the format of an otherwise eligible reply, never the decision to
         // interrupt. The model still has to find a fitting reaction and may choose silence.
-        const offeredGifs = random() < 0.3 ? availableBanterGifs(state, now) : [];
-        const decision = await draft({ recent_conversation: messages,
+        const offeredGifs = random() < (expression?.().gifProbability ?? 0.3) ? availableBanterGifs(state, now) : [];
+        const decision = await draft({ expression:expression?.().instruction, recent_conversation: messages,
           current_message: { speaker: event.user, text: event.text },
           available_gifs: offeredGifs.map(gif => ({ id: gif.id, description: gif.alt, use: gif.use })) });
         const reply = ['invited', 'unprompted'].includes(decision?.participation)
@@ -154,7 +154,7 @@ function createAmbientBanter({ loadMarkers, mutateMarkers, financialContent,
         let gif = null;
         const { result: reserved } = await mutateMarkers(markers => {
           const latest = currentState(markers[STATE_KEY], sendAt);
-          if (latest.disabled || !enabled() || !replyAllowed(latest, { now: sendAt, addressed, named, conversation })) return false;
+          if (latest.disabled || expression?.().allowBanter === false || !enabled() || !replyAllowed(latest, { now: sendAt, addressed, named, conversation })) return false;
           gif = offeredGifs.some(item => item.id === decision.gif)
             ? availableBanterGifs(latest, sendAt).find(item => item.id === decision.gif) || null : null;
           markers[STATE_KEY] = { ...latest, status: 'sending', last_send_at: sendAt,

@@ -13,12 +13,12 @@ const { scopedConversations } = require('../surfaces/slack/scoped-conversation')
 const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
-function createCollaboration({ app, db, directory, financial, twGet, transcript, serialize, track, botId,
+function createCollaboration({ app, db, directory, expression, financial, twGet, transcript, serialize, track, botId,
   join, recoverBot, observe, leave, onMute, chat, post, engage, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
-  const answer = options => answerKnowledge({ ...options, financial, lookup: knowledge });
+  const answer = options => answerKnowledge({ ...options, expression, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
     process.env.NORA_ZOOM_CLIENT_ID && process.env.NORA_ZOOM_CLIENT_SECRET);

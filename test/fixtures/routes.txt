@@ -2,6 +2,8 @@ GET /health
 GET /runtime/performance
 GET /
 GET /cowork-instructions
+GET /admin/brain/emotion
+PUT /admin/brain/emotion
 GET /prompt
 PUT /prompt
 GET /prompt/history

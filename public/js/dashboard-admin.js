@@ -1,8 +1,31 @@
 // ===== Settings and meeting operations =====
 
     async function loadAdmin() {
-      await Promise.all([loadMcpConnections(), loadFinancialApproved()]);
+      await Promise.all([loadMcpConnections(), loadFinancialApproved(), loadEmotion()]);
     }
+
+    async function emotionSetting(save) {
+      const input = document.getElementById('emotion-level');
+      const button = document.getElementById('emotion-save');
+      const status = document.getElementById('emotion-status');
+      input.disabled = button.disabled = true;
+      status.textContent = '';
+      try {
+        const response = await operatorApi('/admin/brain/emotion', save ? {method:'PUT',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({level:Number(input.value)})} : {});
+        if (!response.ok) throw new Error();
+        const {level} = await response.json();
+        input.value = level;
+        document.getElementById('emotion-value').value = level;
+        status.textContent = save ? 'Saved.' : '';
+        input.disabled = button.disabled = false;
+      } catch {
+        status.textContent = save ? 'Could not save. Try again.' : 'Could not load. Reopen Settings to retry.';
+        if (save) input.disabled = button.disabled = false;
+      }
+    }
+    function loadEmotion() { return emotionSetting(false); }
+    function saveEmotion() { return emotionSetting(true); }
 
     // ===== Live MCP connections =====
     let _editingMcpId = null;
