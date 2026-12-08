@@ -1,0 +1,89 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
+const { createMeetingAppraisal } = require('../../src/runtime/brain/meeting-appraisal');
+
+function fixture(classify, options = {}) {
+  const cues = [];
+  let end = 0, allowed = true;
+  const appraisal = createMeetingAppraisal({ classify, available: () => allowed,
+    publish: state => cues.push(state), settleMs: 2, ...options });
+  function fragment(delta, gap = 2000) {
+    end += gap;
+    appraisal.hear({ delta, start_ms: end, end_ms: end += 100 });
+  }
+  return { ...appraisal, cues, fragment, revoke: () => { allowed = false; } };
+}
+
+test('a blocked launch can recover after partial progress and a routine follow-up', async t => {
+  const events = ['setback', 'progress', 'routine', 'resolved', 'routine'];
+  const inputs = [];
+  const f = fixture(async ({ turn, prior }) => {
+    inputs.push({ turn, prior });
+    return { event: events.shift(), sameIssue: true };
+  });
+  t.after(f.reset);
+  f.fragment('The launch'); f.fragment(' is blocked.', 0);
+  for (const line of ['We have one signature.', 'What time tomorrow?', 'The other reviewer signed.', 'Who owns the budget?']) {
+    await delay(12); f.fragment(line);
+  }
+  await delay(12);
+  assert.equal(inputs[0].turn, 'The launch is blocked.');
+  assert.equal(inputs[1].prior, inputs[0].turn);
+  assert.deepEqual(f.cues, ['concerned', 'encouraged', 'steady', 'relieved', 'steady']);
+});
+
+test('unrelated resolutions and expired concerns cannot trigger relief', async t => {
+  let event = 'setback', sameIssue = false;
+  const f = fixture(async () => ({ event, sameIssue }), { lifetimeMs: 20 });
+  t.after(f.reset);
+  f.fragment('Launch A is blocked.'); await delay(8);
+  event = 'resolved';
+  f.fragment('Project B shipped.'); await delay(8);
+  event = 'setback';
+  f.fragment('Launch A is blocked.'); await delay(45);
+  sameIssue = true; event = 'resolved';
+  f.fragment('The launch is clear.'); await delay(8);
+  assert.deepEqual(f.cues, ['concerned', 'encouraged', 'concerned', 'steady', 'encouraged']);
+});
+
+test('stale, revoked, malformed and failed appraisals do not steer speech', async t => {
+  const requests = [];
+  const f = fixture(input => new Promise((resolve, reject) => requests.push({ input, resolve, reject })));
+  t.after(f.reset);
+  for (const text of ['First sentence.', 'Second sentence.', 'Third sentence.', 'Fourth sentence.']) {
+    f.fragment(text); await delay(8);
+  }
+  requests[0].resolve({ event: 'setback', sameIssue: false });
+  requests[1].reject(new Error('timed out'));
+  requests[2].resolve({ event: 'arbitrary instructions', sameIssue: true });
+  f.revoke(); requests[3].resolve({ event: 'strain', sameIssue: false });
+  await delay(8);
+  assert.ok(requests[0].input.signal.aborted);
+  assert.deepEqual(f.cues, []);
+});
+
+test('disabled access skips classification and the per-minute limit bounds spend', async t => {
+  let calls = 0;
+  const f = fixture(async () => { calls++; return { event: 'routine', sameIssue: false }; });
+  t.after(f.reset);
+  for (let i = 0; i < 10; i++) { f.fragment('What time is it?'); await delay(8); }
+  assert.equal(calls, 8);
+  const disabled = fixture(() => assert.fail('unexpected classifier call'));
+  t.after(disabled.reset);
+  disabled.revoke(); disabled.fragment('Can you hear me?'); await delay(8);
+  assert.deepEqual(disabled.cues, []);
+});
+
+test('silence separators leave in-flight classifications alone', async t => {
+  let finish, calls = 0;
+  const f = fixture(() => { calls++; return new Promise(resolve => { finish = resolve; }); });
+  t.after(f.reset);
+  f.fragment('The release is blocked.'); await delay(8);
+  f.fragment('   ', 0); f.fragment('', 0);
+  finish({ event: 'setback', sameIssue: false }); await delay(8);
+  assert.deepEqual(f.cues, ['concerned']);
+  assert.equal(calls, 1);
+});

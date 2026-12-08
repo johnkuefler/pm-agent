@@ -13,6 +13,7 @@ function registerMeetingChatControls(app, { sessions, newSession, verifyRecallRe
 function setMeetingMuted(botId, muted) {
   if (!botId) return null;
   const session = sessions[botId] || (sessions[botId] = newSession());
+  if (muted && !session.muted) session.resetMeetingAppraisal?.();
   session.muted = Boolean(muted);
   if (session.voiceClientWs?.readyState === 1) {
     try {
