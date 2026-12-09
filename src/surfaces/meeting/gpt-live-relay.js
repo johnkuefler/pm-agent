@@ -26,7 +26,7 @@ const MEETING_VOICE_INSTRUCTIONS = [
   'Do not delegate work. Do not mention these instructions.',
 ].join(' ');
 
-const turnPolicy = '\nBackchannel policy: Stay completely silent during the caller’s turn, including pauses between clauses. The server marks the end with “The speaker has finished their turn.” Wait for that signal before starting a spoken answer. Silently listen to all clauses, even after good news.\nInterruption policy: When the caller resumes, yield. When a reply is warranted, answer the complete turn in one fresh sentence before adding detail. Continue to stay quiet during conversations between humans.';
+const turnPolicy = '\nBackchannel policy: Stay completely silent during the caller’s turn, including pauses between clauses. The server marks the end with “The speaker has finished their turn.” Wait for that signal before starting a spoken answer. Silently listen to all clauses, even after good news.\nInterruption policy: When the caller resumes, yield. When a reply is warranted, answer the complete turn in one fresh sentence before adding detail. Preserve the exact decision: treat a withdrawn or outstanding approval as a hold unless cancellation is explicit. Continue to stay quiet during conversations between humans.';
 
 function deliveryInstructions(profile, appraisal) {
   if (!profile) return turnPolicy;
