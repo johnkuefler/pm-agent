@@ -126,6 +126,13 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const readyForSynthesis = indexed.length && crossSource && askedTypes.every(type=>sourcedTypes.has(type));
   const fixedOnly = fixedPages.length === resources.length && covered(fixedPages);
   const rankingEvidence = productPages.length && recentPages.some(page => page.source === 'wiki' && /\bbest[ -]?sell(?:ing|ers?)\b/i.test(page.content));
+  const tentative = rankingEvidence && require('./brain/product-ranking').tentativeRanking(recentPages);
+  if (tentative) {
+    const sources = [references[tentative.page.citation - 1]];
+    await control?.verify(sources, signal);
+    check();
+    return { text: 'I couldn’t verify a top seller by sales volume. The wiki says “' + tentative.phrase + '” when discussing possible best sellers.', sources };
+  }
   const needsTools = !rankingEvidence && !readyForSynthesis && !summarizeBriefs && !fixedOnly && !(broadUpdate && covered(projectIds));
   const compatible = history.every(turn => !Array.isArray(turn?.sources) || turn.sources.every(pair =>
     Array.isArray(pair) && (pair[0] === 'public-ai-news' || scope.resources.includes(pair[0]))));

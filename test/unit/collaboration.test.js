@@ -417,6 +417,13 @@ test('a named Slack wiki question uses the requested vault under the current gra
   assert.equal(result.sources[0].documentId, 'products.md');
 });
 
+test('a proposed bestseller stays tentative unless another wiki passage actually identifies a seller', () => {
+  const { tentativeRanking } = require('../../src/runtime/brain/product-ranking');
+  const page = { source:'wiki', content:'Are those our best sellers?\nBegin with one or two candles, ideally best sellers (probably tapers), to gauge effort and impact.' };
+  assert.equal(tentativeRanking([page]).phrase,'probably tapers');
+  assert.equal(tentativeRanking([page, {source:'wiki', content:'Votives are the best sellers by units sold.'}]), null);
+});
+
 test('a spoken client wiki correction reads the wiki and excludes earlier Teamwork evidence', async () => {
   const scope = { revision: 'v', resources: ['w','p'], catalog: {
     w: { type: 'wiki', title: 'Client wiki', briefingPages: ['work.md'] },
