@@ -5,6 +5,12 @@
 // Pure functions only. No network, no database, no module state. Everything here is decided from
 // the message text and the mode, which is what makes this layer cheap to test exhaustively.
 
+function isCalendarEdit(text) {
+  const q=String(text || '').trim();
+  return /^(?:(?:hey\s+)?nora[, ]+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:move|reschedule|shift|push|schedule|book)\b[^.!?\n]{0,130}\b(?:meetings?|calls?|calendar events?|appointments?)\b/i.test(q)
+    && !/\b(?:tasks?|teamwork|todos?)\b/i.test(q);
+}
+
 function isLightweightSocialSlackMessage(text) {
   const normalized = String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!normalized || normalized.length > 120 || /https?:\/\//.test(normalized)) return false;
@@ -148,6 +154,7 @@ function slackThreadHasNoraReply(parent, replies, botUserId) {
 }
 
 module.exports = {
+  isCalendarEdit,
   isLightweightSocialSlackMessage,
   slackEmptyReplyFallback,
   slackConversationPolicy,

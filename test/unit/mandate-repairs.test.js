@@ -6,6 +6,13 @@ const {agencyBriefs} = require('../../src/runtime/brain/agency-brief');
 const {agencyCalendar, localDateAnswer} = require('../../src/lib/scheduling');
 const {asksDiscussion} = require('../../src/surfaces/meeting/discussion-answer');
 const {validateNotes} = require('../../src/surfaces/meeting/assistance-model');
+const {isCalendarEdit} = require('../../src/surfaces/slack/conversation-policy');
+
+test('a status meeting move selects the calendar even after a task turn',()=>{
+  assert.equal(isCalendarEdit('Can you move our Sample Client status meeting to Thursday?'),true);
+  assert.equal(isCalendarEdit('Move the task for the status meeting to Thursday.'),false);
+  assert.equal(isCalendarEdit('What changed in the status meeting?'),false);
+});
 
 test('shared Slack and Zoom source reads and an old client brief exclude restricted rows before synthesis',async()=>{
   const common={projectId:41,isPrivate:false};

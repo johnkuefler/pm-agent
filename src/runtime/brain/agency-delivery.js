@@ -6,7 +6,7 @@ const {fingerprint,selected,summarize}=require('./agency-summary');
 const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|(?:last|previous|yesterday.s) (?:[\w’'-]+ ){0,5}(?:meeting|call)|past meetings?|what did we (?:say|discuss|decide)|what was (?:discussed|decided)|discussed in)\b/i.test(q);
 function asksBrief(q) {
   if (/^(?:(?:hey\s+)?nora[,\s]+)?(?:(?:could|can|would|will)\s+you\s+)?(?:please\s+)?(?:change|create|stop|move|upload|file|schedule|reschedule|cancel|assign|reassign|set|add|remove|mark|complete|rename|send|post|update(?!\s+me\b))\b/i.test(q))return false;
-  return historyQuestion(q) || /\b(?:brief(?:ing)?|rundown|catch me up|update me|status|what.s (?:new|happening|going on|the latest)|what is going on|how (?:are things|is .{1,90} (?:doing|going))|where (?:are we|do things stand)|bring me up to speed)\b/i.test(q);
+  return historyQuestion(q) || require('./agency-brief').asksNextDue(q) || /\b(?:brief(?:ing)?|rundown|catch me up|update me|status|what.s (?:new|happening|going on|the latest)|what is going on|how (?:are things|is .{1,90} (?:doing|going))|where (?:are we|do things stand)|bring me up to speed)\b/i.test(q);
 }
 function readableSection(section,scope,client) {
   if(section.type==='confluence')return scope?.revision===section.revision && scope?.resources.includes(section.grant);

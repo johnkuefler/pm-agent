@@ -47,6 +47,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
     const fleetAction = /\b(?:pause|resume|run|restart|wake|dispatch|assign|reconfigure|cancel|disable|enable)\s+(?:the |our |that |an? )?(?:[\w-]+\s+){0,2}agent\b/i.test(text);
     const multipleSources = [/\bfleet\b/i,/\bteamwork\b/i,/\bwikis?\b/i,/\bconfluence\b/i].filter(re=>re.test(text)).length > 1;
     if(require('../../lib/scheduling').localDateAnswer(text)) return select(true);
+    if(require('./conversation-policy').isCalendarEdit(text)) return select(false);
     if (!operational.test(text) && !fleetAction && (!isTeamworkRecordQuestion(text) || multipleSources)) {
       if (row?.knowledge && row.revision === current.revision && row.expires > now()
         && /\b(?:that|the same|that same|this) (?:page|document|guide|article)\b/i.test(text)) return select(true);

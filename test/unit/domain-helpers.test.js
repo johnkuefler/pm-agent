@@ -83,7 +83,9 @@ test('Recall bot config keeps legacy joins transcription-only without a voice to
   });
   assert.equal(config.recording_config.video_separate_png, undefined);
   assert.equal(config.recording_config.include_bot_in_recording, undefined);
-  assert.deepEqual(config.recording_config.transcript.provider.recallai_streaming, {mode:'prioritize_low_latency',language_code:'en'});
+  const streaming = config.recording_config.transcript.provider.assembly_ai_v3_streaming;
+  assert.equal(streaming.speech_model,'universal-streaming-english');
+  assert.ok(streaming.keyterms_prompt.includes('layout'));
   assert.deepEqual(config.recording_config.realtime_endpoints, [{
     type: 'webhook',
     url: 'https://nora.example.com/webhook/transcript',
