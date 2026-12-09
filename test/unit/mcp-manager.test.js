@@ -3,6 +3,39 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createMcpManager } = require('../../src/mcp/manager');
+const { knowledgeService } = require('../../src/runtime/knowledge-service');
+
+test('scoped Confluence reads use the full expanded page with the granted read and search scopes', async t => {
+  const id = 'kickoff-reader';
+  const previous = process.env.NORA_CONFLUENCE_MCP_ID;
+  process.env.NORA_CONFLUENCE_MCP_ID = id;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NORA_CONFLUENCE_MCP_ID;
+    else process.env.NORA_CONFLUENCE_MCP_ID = previous;
+  });
+  const tokens = { access_token: 'fixture', scope: 'read:page:confluence search:confluence' };
+  const record = { id, knowledge_source: 'confluence', enabled: true, auth_type: 'oauth', access_mode: 'read_only',
+    secrets_encrypted: { url: 'https://mcp.example.com/mcp', oauth_tokens: tokens },
+    tools: [{ name: 'searchConfluenceUsingCql', annotations: { readOnlyHint: true } }] };
+  const content = { id: '12', type: 'page', status: 'current', title: 'Kickoff', space: { id: '7' },
+    body: { storage: { value: '<p>Prepare the deck together.</p>' } } };
+  const { manager, calls } = fixture({ records: [record], callResult: { structuredContent: {
+    results: [{ content, excerpt: 'Preview only' }] } } });
+  const lookup = knowledgeService({ callKnowledgeTool: manager.callKnowledgeTool, financial: () => false });
+  const scope = () => ({ revision: 'test', resources: ['process'], catalog: { process: {
+    type: 'confluence', transport: 'mcp', pageId: '12', spaceId: '7', cloudId: 'tenant', link: 'https://example.org/page/12' } } });
+  const read = () => lookup(scope, { resource: 'process', documentId: 'record' });
+  assert.equal((await read()).content, 'Prepare the deck together.');
+  assert.equal(calls[0].arguments.cql, 'type = page AND id = 12');
+  content.space.id = '9';
+  await assert.rejects(read(), /outside binding/);
+  content.space.id = '7';
+  delete content.body;
+  await assert.rejects(read(), /current page body/);
+  tokens.scope = 'search:confluence';
+  await assert.rejects(read(), /not allowed/);
+  assert.equal(calls.length, 3);
+});
 
 function fixture(overrides = {}) {
   let records = overrides.records || [];

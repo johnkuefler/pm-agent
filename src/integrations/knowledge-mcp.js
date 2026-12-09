@@ -85,8 +85,22 @@ function knowledgeMcp(call) {
       return [...seen.values()].slice(0, 6);
     },
     async page(resource, signal) {
-      const page = await run('confluence', 'getConfluencePage', { cloudId: resource.cloudId,
-        pageId: String(resource.pageId), contentFormat: 'adf' }, signal);
+      const pageId = String(resource.pageId);
+      if (!/^\d+$/.test(pageId)) throw new Error('Invalid Confluence page ID');
+      let page;
+      try {
+        page = await run('confluence', 'getConfluencePage', { cloudId: resource.cloudId, pageId, contentFormat: 'adf' }, signal);
+      } catch (error) {
+        if (error.code !== 'CONFLUENCE_EXPANDED_READ') throw error;
+        const result = await run('confluence', 'searchConfluenceUsingCql', { cloudId: resource.cloudId,
+          cql: 'type = page AND id = ' + pageId, limit: 1, expand: 'content.body.storage,content.space,content.version' }, signal);
+        const content = result.results?.[0]?.content;
+        if (result.results?.length !== 1 || content?.type !== 'page' || String(content.id) !== pageId
+          || content.status !== 'current' || !content.space?.id || !content.body?.storage?.value) {
+          throw new Error('Confluence did not return the requested current page body');
+        }
+        page = { ...content, spaceId: String(content.space.id), version: { createdAt: content.version?.when } };
+      }
       return { id: page.id, spaceId: page.spaceId, status: page.status, title: page.title, version: page.version,
         body: { storage: { value: documentText(page) } } };
     },
