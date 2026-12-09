@@ -162,6 +162,13 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     }
     const operations = { wiki: ['wiki_search', 'wiki_read','wiki_index'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
     if (!operations[source]?.includes(name) || !knowledgeId(source)) throw new Error('Knowledge operation unavailable');
+    if (source === 'confluence' && name === 'getConfluencePage' && bound?.enabled !== false && bound?.auth_type === 'oauth'
+      && !bound.tools?.some(tool => tool.name === name)) {
+      const grants = String(secretsFor(bound).oauth_tokens?.scope || '').split(/\s+/);
+      if (grants.includes('read:page:confluence') && grants.includes('search:confluence')) {
+        throw Object.assign(new Error('Use the authorized Confluence page expansion'), { code: 'CONFLUENCE_EXPANDED_READ' });
+      }
+    }
     return callTool(knowledgeId(source), name, args, { timeout: 6500, signal, capability: knowledgeCapability });
   }
   const key = deriveKey(encryptionSecret);
