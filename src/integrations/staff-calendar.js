@@ -55,10 +55,13 @@ function staffCalendar({ token, interactionRef, http = axios }) {
     return { action, interactionRef, summary, guests, eventId: current?.id, etag: current?.etag,
       start: input.start, end: input.end, addMeet: input.add_google_meet === true, description };
   }
+  async function requireFree(start, end, guests) {
+    const current = await availability({ time_min: start, time_max: end, attendee_emails: guests });
+    if (Object.values(current.calendars).some(c => c.busy.length)) throw new Error('The selected time is now busy.');
+  }
   async function commit(p) {
     if (p.action === 'book') {
-      const current = await availability({ time_min: p.start, time_max: p.end, attendee_emails: p.guests });
-      if (Object.values(current.calendars).some(c => c.busy.length)) throw new Error('The selected time is now busy.');
+      await requireFree(p.start, p.end, p.guests);
       const result = await native.calendar_create_event.execute({ summary: p.summary, attendee_emails: p.guests,
         start: p.start, end: p.end, add_google_meet: p.addMeet });
       if (!result.verified) throw new Error('Google did not verify the booking.');
@@ -68,6 +71,18 @@ function staffCalendar({ token, interactionRef, http = axios }) {
     if (!original.organizer?.self || original.recurrence || original.etag !== p.etag)
       throw new Error('The meeting changed. Ask again to use the current version.');
     const cancel = p.action === 'cancel';
+    if (!cancel) {
+      // Google free/busy includes the meeting being moved. Recheck newly occupied time
+      // immediately before writing, including any extension on either side of the original.
+      const start = Date.parse(p.start), end = Date.parse(p.end);
+      const oldStart = Date.parse(original.start?.dateTime), oldEnd = Date.parse(original.end?.dateTime);
+      if (!(oldStart < oldEnd) || start >= oldEnd || end <= oldStart || original.transparency === 'transparent') {
+        await requireFree(p.start, p.end, p.guests);
+      } else {
+        if (start < oldStart) await requireFree(p.start, original.start.dateTime, p.guests);
+        if (end > oldEnd) await requireFree(original.end.dateTime, p.end, p.guests);
+      }
+    }
     await http.request({ method: cancel ? 'delete' : 'patch', url: endpoint + encodeURIComponent(p.eventId),
       headers: { ...headers, 'If-Match': p.etag }, params: { sendUpdates: 'all' }, timeout: 8000, maxRedirects: 0,
       ...(!cancel && { data: { start: { dateTime: p.start }, end: { dateTime: p.end } } }) });

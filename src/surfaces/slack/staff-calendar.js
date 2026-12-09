@@ -141,6 +141,7 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
     try {
       return await serialize(key, () => run(e, actor, key, text, explicit));
     } catch (err) {
+      if (err.message === 'The selected time is now busy.') return 'Someone is busy at that time. Ask me for another opening.';
       if (err.response?.status === 412) return 'That meeting changed in Google. Ask me again so I can check the latest details.';
       return 'I could not verify the calendar result with Google. Please ask me to check it again.';
     }

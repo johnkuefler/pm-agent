@@ -82,6 +82,44 @@ test('personal Google operations use the primary calendar, check availability, v
   assert.equal(event.status,'cancelled');
 });
 
+test('second requester moves their event only into newly free time and cannot edit the first calendar', async () => {
+  const eventFor = owner => ({id:'sync', summary:owner+' sync', organizer:{self:true}, etag:'v1',
+    start:{dateTime:start}, end:{dateTime:end}, attendees:[{email:'guest@example.com'}]});
+  const events = {first:eventFor('first'), second:eventFor('second')};
+  const windows = [], edits = [];
+  let guestBusy = true;
+  const http = {request:async ({method,url,headers,data}) => {
+    const owner = headers.Authorization.split(' ')[1];
+    if (url.endsWith('/freeBusy')) {
+      windows.push([data.timeMin,data.timeMax]);
+      assert.deepEqual(data.items.map(row=>row.id),['primary','guest@example.com']);
+      return {data:{calendars:{primary:{busy:[]},'guest@example.com':{
+        busy:guestBusy ? [{start:data.timeMin,end:data.timeMax}] : []}}}};
+    }
+    assert.match(url,/\/primary\/events\/sync$/);
+    if (method === 'patch') {
+      assert.equal(headers['If-Match'],events[owner].etag);
+      edits.push(owner);
+      Object.assign(events[owner],data,{etag:'v2'});
+    }
+    return {data:structuredClone(events[owner])};
+  }};
+  const api = staffCalendar({token:'second',interactionRef:'separate-dm',http});
+  const move = await api.proposal('move',{event_id:'sync',start:'2026-12-10T13:15:00-06:00',end:'2026-12-10T13:45:00-06:00'});
+  await assert.rejects(api.commit(move),/busy/);
+  assert.deepEqual(edits,[]);
+  guestBusy = false;
+  await api.commit(move);
+  assert.deepEqual(edits,['second']);
+  assert.equal(events.first.start.dateTime,start);
+  assert.equal(events.second.start.dateTime,move.start);
+  assert.equal(windows.length,2);
+  for (const [from,to] of windows) {
+    assert.equal(Date.parse(from),Date.parse(end));
+    assert.equal(Date.parse(to),Date.parse(move.end));
+  }
+});
+
 test('duration-first requests route to calendar availability without calendar keywords', () => {
   for (const request of [
     'Find me 15 minutes free tomorrow morning',
