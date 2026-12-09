@@ -12,7 +12,11 @@ const clean = text => String(text || '').replace(/\s+/g,' ').trim();
 const wordMatch = (text, name) => (' '+norm(text)+' ').includes(' '+norm(name)+' ');
 
 function matchClient(text, clients, short=false) {
-  const matches=clients.flatMap(r=>r.aliases.filter(name=>name && (short || norm(name).length>=4) && wordMatch(text,name))
+  const tokens=String(text).match(/[\p{L}0-9]+/gu)||[], phrase=norm(text);
+  const identifiable=name=>norm(name).length>=4 || tokens.includes(name) ||
+    phrase===norm(name) || (norm(name).length>=2 && new RegExp('(?:^| )(?:for|on|about|with|from|at) '+norm(name)+'(?: |$)').test(phrase)) ||
+    (short && tokens.includes(name.toUpperCase()));
+  const matches=clients.flatMap(r=>r.aliases.filter(name=>name && identifiable(name) && wordMatch(text,name))
     .map(name=>({r,size:norm(name).length}))).sort((a,b)=>b.size-a.size);
   if (!matches.length || matches.some(m=>m.size===matches[0].size && m.r.id!==matches[0].r.id)) return null;
   return matches[0].r;
@@ -131,6 +135,13 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
-    async read(id){const b=await store.read(briefKey(id));return b?.updated && now()-b.updated<2*HOUR?{...b,meetings:meetings[id]||[]}:null;}};
+    async read(id){
+      const client=clients.find(c=>c.id===id);
+      if(!client)return null;
+      const b=await store.read(briefKey(id));
+      if(!b?.updated || now()-b.updated>=2*HOUR)return null;
+      const grants={wiki:new Set(client.vaults),teamwork:new Set(client.projects.map(p=>p.id)),fleet:new Set(client.agents.map(a=>a.slug))};
+      return {...b,sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};
+    }};
 }
 module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked};
