@@ -1,0 +1,109 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { calendarAuth, digest, scopes } = require('../../src/integrations/requester-calendar-auth');
+const { staffCalendar } = require('../../src/integrations/staff-calendar');
+const { createStaffScheduling, calendarIntent } = require('../../src/surfaces/slack/staff-calendar');
+
+function memory() {
+  const rows = new Map();
+  return { read: async k => rows.get(k), update: async (k, fn) => {
+    const value = fn(rows.get(k));
+    if (value) { value.version = (rows.get(k)?.version || 0) + 1; rows.set(k, value); }
+    return { value: rows.get(k), changed: Boolean(value) };
+  } };
+}
+
+test('Google consent binds the verified Google email to one verified Slack actor, consumes state and handles revocation', async () => {
+  let email = 'other@example.com', revoked = false;
+  const auth = calendarAuth({ store: memory(), redirect: () => 'https://example.com/callback',
+    env: { NORA_API_KEY: 'fixture', GOOGLE_OAUTH_CLIENT_ID: 'fixture' }, http: {
+      post: async (_, params) => {
+        if (revoked) throw Object.assign(new Error(), { response:{ data:{error:'invalid_grant'} } });
+        assert.ok(params.get('code_verifier') || params.get('refresh_token'));
+        return { data:{ access_token:'access', scope:scopes.join(' '), refresh_token:'refresh' } };
+      }, get: async () => ({data:{ verified_email:true, email }}),
+    } });
+  const hash = digest('user@example.com');
+  const start = async () => new URL(await auth.start('T/U',hash)).searchParams.get('state');
+  const callback = async state => {
+    const res = { code:200, set(){return this;}, type(){return this;}, status(n){this.code=n;return this;}, send(){return this.code;} };
+    return auth.callback({query:{ state, code:'test' }},res);
+  };
+  const wrong = await start();
+  assert.equal(await callback(wrong),403);
+  assert.equal(await auth.token('T/U',hash),null);
+  email = 'user@example.com';
+  assert.equal(await callback(wrong),400);
+  assert.equal(await callback(await start()),200);
+  assert.equal(await auth.token('T/U',hash),'access');
+  assert.equal(await auth.token('T/other',hash),null);
+  revoked = true;
+  assert.equal(await auth.token('T/U',hash),null);
+});
+
+const start = '2026-12-10T13:00:00-06:00', end = '2026-12-10T13:30:00-06:00';
+test('personal Google operations use the primary calendar, check availability, verify writes and refuse stale or guest-owned edits', async () => {
+  let event, blocked = false, conflict = false;
+  const http = { request: async ({method,url,params,data,headers}) => {
+    assert.equal(headers.Authorization,'Bearer personal');
+    if (url.endsWith('freeBusy')) return {data:{calendars:{primary:{busy:conflict ? [{start,end}] : []},
+      'guest@example.com':blocked ? {errors:[{reason:'notFound'}]} : {busy:[]}}}};
+    assert.match(url,/\/calendars\/primary\/events/);
+    if (method === 'post') event = {...data,status:'confirmed',organizer:{self:true},etag:'v1'};
+    if (method === 'get' && params) return {data:{items:[event]}};
+    if (['patch','delete'].includes(method)) {
+      assert.equal(headers['If-Match'],event.etag);
+      assert.equal(params.sendUpdates,'all');
+      event = {...event,...data,etag:'v2',status:method==='delete'?'cancelled':'confirmed'};
+    }
+    return {data:event};
+  } };
+  const api = staffCalendar({token:'personal',interactionRef:'one',http});
+  const booking = await api.proposal('book',{start,end,summary:'Calendar smoke check',attendee_emails:['guest@example.com']});
+  blocked = true;
+  await assert.rejects(api.commit(booking),/availability/);
+  blocked = false; conflict = true;
+  await assert.rejects(api.commit(booking),/busy/);
+  conflict = false;
+  const created = await api.commit(booking);
+  const list = await api.listTool.execute({calendar_id:'another@example.com',time_min:start,time_max:end});
+  assert.deepEqual(list.events.map(e=>e.id),[created.id]);
+  const move = await api.proposal('move',{event_id:created.id,start:'2026-12-11T13:00:00-06:00',end:'2026-12-11T13:30:00-06:00'});
+  event.etag = 'changed';
+  await assert.rejects(api.commit(move),/changed/);
+  event.etag = 'v1';
+  await api.commit(move);
+  event.organizer.self = false;
+  await assert.rejects(api.proposal('cancel',{event_id:event.id}),/organize/);
+  event.organizer.self = true;
+  await api.commit(await api.proposal('cancel',{event_id:event.id}));
+  assert.equal(event.status,'cancelled');
+});
+
+test('Slack examples route, a private proposal needs the same requester, and repeats cannot write twice', async () => {
+  for (const text of ["what's on my calendar tomorrow?",'when are we both free?', 'find me a time with Joan',
+    'can you book a meeting?', 'move our kickoff to Friday', 'please cancel our sync']) assert.ok(calendarIntent(text),text);
+  assert.equal(calendarIntent('Move the Teamwork task to Friday'),false);
+  let commits = 0;
+  const api = { listTool: { definition:{name:'calendar_list_events'},execute:async()=>({events:[{id:'event'}]}) },
+    busyTool:{definition:{name:'calendar_get_free_busy'}}, proposal:async()=>({action:'cancel',description:'Cancel “Fixture”',interactionRef:'one'}),
+    commit:async()=>{ commits++;return {}; } };
+  const feature = createStaffScheduling({store:memory(), access:{calendarAttendee:async u=>u==='guest'?null:u},
+    serialize:(_,fn)=>fn(), financial:()=>false, financialApproved:()=>false, model:()=>'', actorFor:e=>'T/'+e.user,
+    calendar:()=>api, auth:{token:async()=>'personal'}, loop:async(_,__,tools)=>{
+      await tools.calendar_list_events({});
+      await tools.calendar_propose({action:'cancel',event_id:'event'});
+      return {response:{data:{content:[]}}};
+    }});
+  let tick = 0;
+  const msg = (text,user='A',type='im') => feature.handle({text,user,channel:'D',channel_type:type,type:'message',ts:String(++tick)},{});
+  assert.equal(await msg('what’s on my calendar?','A','mpim'),null);
+  assert.match(await msg('what’s on my calendar?','guest'),/verify/);
+  assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
+  assert.equal(await msg('yes','B'),null);
+  assert.equal(commits,0);
+  assert.match(await msg('yes'),/Canceled/);
+  assert.equal(commits,1);
+});
