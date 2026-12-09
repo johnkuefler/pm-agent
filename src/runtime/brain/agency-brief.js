@@ -7,7 +7,7 @@ const { fingerprint, summarize, selected } = require('./agency-summary');
 const HOUR = 3600000;
 const registryKey = keyFor('agencyregistry','clients');
 const briefKey = id => keyFor('agencybrief',id);
-const locked = r => !(r?.isPrivate===false || r?.isPrivate===0) || Boolean(r.lockdown || r.lockdownId);
+const {locked,sharedTask}=require('../../integrations/teamwork-visibility');
 const clean = text => String(text || '').replace(/\s+/g,' ').trim();
 const wordMatch = (text, name) => (' '+norm(text)+' ').includes(' '+norm(name)+' ');
 
@@ -35,10 +35,8 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
   async function project(p,signal) {
     const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users',{signal});
-    const rows=(data.tasks||[]).filter(t=>{
-      const l=data.included?.tasklists?.[t.tasklistId];
-      return !locked(t) && !locked(l) && String(l.projectId)===p.id && !t.deletedAt && safe(t.name);
-    }).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+    const rows=(data.tasks||[]).filter(t=>sharedTask(t,data.included?.tasklists,p.id) && safe(t.name))
+      .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
     const lines=rows.slice(0,6).map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
@@ -133,6 +131,9 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     }
   }
   return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+    async currentSections(sections,client,signal) {
+      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal) : s));
+    },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
     async read(id){

@@ -38,6 +38,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
+      if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal);
       if(documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
       if(!first.channel && brief.meetings?.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(brief.meetings,first.users,signal));
