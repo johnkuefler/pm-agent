@@ -94,7 +94,7 @@
     let playbackEnd = 0;
     let reconnectAttempt = 0;
     let muted = true;
-    let captureStream, activeAttempt, reconnectTimer, holdPlaybackUntil = 0;
+    let captureStream, activeAttempt, reconnectTimer;
     const retry = document.getElementById('retry');
     function voiceStatus() {
       if (!activeAttempt?.ready || !(activeAttempt.standby || activeAttempt.captured)) return;
@@ -152,17 +152,9 @@
       if (attempt !== activeAttempt) return;
       const source = context.createMediaStreamSource(stream);
       const processor = context.createScriptProcessor(2048, 1, 1);
-      let loudFrames = 0;
       processor.onaudioprocess = event => {
         if (attempt !== activeAttempt || !attempt.ready || muted || relay.readyState !== WebSocket.OPEN) return;
         const samples = resample(event.inputBuffer.getChannelData(0), context.sampleRate);
-        let energy = 0;
-        for (const sample of samples) energy += sample * sample;
-        loudFrames = Math.sqrt(energy / samples.length) > 0.033 ? loudFrames + 1 : 0;
-        if (loudFrames >= 2) {
-          holdPlaybackUntil = performance.now() + 160;
-          if (playbackContext) { stopPlayback(); voiceStatus(); }
-        }
         relay.send(JSON.stringify({ type: 'session.input_audio.append', audio: base64Pcm16(samples) }));
       };
       source.connect(processor);
@@ -181,7 +173,7 @@
     }
 
     function playAudio(base64) {
-      if (!base64 || muted || performance.now() < holdPlaybackUntil) return;
+      if (!base64 || muted) return;
       if (!playbackContext || playbackContext.state === 'closed') {
         playbackContext = new AudioContext({ sampleRate: targetRate });
         analyser = playbackContext.createAnalyser();
@@ -199,7 +191,10 @@
       const source = playbackContext.createBufferSource();
       source.buffer = buffer;
       source.connect(analyser);
-      const startAt = Math.max(playbackContext.currentTime, playbackEnd);
+      // Leave a short cushion at the start of a phrase so uneven packet arrival
+      // does not turn into gaps between syllables. Yield and mute still clear it.
+      const clock = playbackContext.currentTime;
+      const startAt = playbackEnd > clock ? playbackEnd : clock + 0.1;
       source.start(startAt);
       playbackEnd = startAt + buffer.duration;
       setStatus('Speaking', 'speaking');

@@ -497,6 +497,21 @@ test('a direct wiki follow-up gets one read with missing, early or late provider
   }
 });
 
+test('a direct open-ended update and its follow-up ask for a topic without asserting any activity', async t => {
+  const store = (await fixture(t))();
+  const spoken = [];
+  const live = voiceLookup({ bot:'check-in', direct:true, settleMs:5, store, scopeNow:()=>({revision:'v'}),
+    available:()=>true, canLookup:()=>false, answer:assert.fail, logger:{},
+    send:event=>{ if (event.type === 'session.commentary.append') spoken.push(event.content); } });
+  t.after(() => live.cancel());
+  for (const [i,text] of ["Hey, what's up?", "Just wondering what's going on recently.", 'Well, what else?',
+    'What is going on with the new website?'].entries()) {
+    live.hear({type:'session.input_transcript.delta',delta:text,start_ms:i*5000,end_ms:i*5000+800});
+    await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  assert.deepEqual(spoken, Array(2).fill('Is there a client, project, or topic you want an update on?'));
+});
+
 test('Confluence process questions about client meetings only read the granted Confluence page', async () => {
   const catalog = { doc:{type:'confluence',title:'Kickoff',pageId:'123'}, wiki:{type:'wiki'}, task:{type:'teamwork'} };
   const scope = {revision:'v',resources:Object.keys(catalog),catalog};

@@ -11,11 +11,11 @@ function pcmLevel(pcm) {
 // not a pause. Keep a complete candidate opening until the speaker has finished.
 function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
-  let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput;
+  let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   function reset() {
     quietMs = outputQuiet = windowMin = Infinity;
     lastDelivery = lastVoicedOutput = -Infinity;
-    inputMs = noise = windowMs = 0;
+    inputMs = noise = windowMs = speechMs = 0;
     onset = null;
     warned = stale = false;
     pending = [];
@@ -49,7 +49,11 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
         windowMin = Infinity;
         windowMs = 0;
       }
-      if (rms > Math.max(160, noise * 2.3)) { quietMs = 0; voiced = true; }
+      // A single click or breath during playback used to cancel the rest of the sentence.
+      // Confirm sustained input on the audio clock, independent of packet boundaries.
+      const aboveNoise = rms > Math.max(160, noise * 2.3);
+      speechMs = aboveNoise ? speechMs + ms : 0;
+      if (aboveNoise && (now() - lastDelivery >= 500 || speechMs >= 100)) { quietMs = 0; voiced = true; }
       else quietMs += ms;
     }
     if (voiced && now() - lastDelivery < 500) {
