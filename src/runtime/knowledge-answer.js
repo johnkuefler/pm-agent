@@ -132,7 +132,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];
   const system = [
     /\b(?:known for|sell(?:s)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|sales ranking)\b/i.test(question)
-      ? 'Distinguish established products and results from proposed marketing work. A plan for a product page cannot establish customer reputation. A bestseller mention does not establish sales volume or a reporting period. Identify exactly what the source supports.' : '',
+      ? 'Answer in one or two sentences. Lead with whether the source establishes the requested reputation or ranking. A question, proposal, or guess in a planning document is not evidence of an actual ranking. Preserve that uncertainty in the first sentence. Include a candidate only as a possibility attributed to the source. Do not infer sales from search popularity or campaign priority.' : '',
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet runs for reported agent activity, Teamwork for task ownership and deadlines, and documents for process or history. Attribute each part. Only claim coverage of the records supplied and identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : expression?.().instruction || '',
@@ -151,7 +151,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   for (let step = 0; step < 4; step++) {
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
-      model: indexed.length && recentPages.length ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format },
+      model: indexed.length && recentPages.length && !productRanking ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format },
       ...(step < 3 && catalog.length && needsTools && !control?.cooldown() ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
@@ -163,6 +163,18 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
       if (allowOperationalHandoff && result.kind === 'teamwork') return { handoff: 'teamwork', text: '', sources: [] };
       if (typeof result.answer !== 'string' || !result.answer.trim() || financial(result.answer)) throw new Error('No shareable answer.');
       const ids = Array.isArray(result.citations) ? [...new Set(result.citations)] : [];
+      if (rankingEvidence && (!ids.length || /\b(?:I(?:['’]ll| will)|let me) (?:search|look|check|read)\b/i.test(result.answer))) {
+        if (step < 3) {
+          messages.push({ role: 'assistant', content: data.content }, { role: 'user',
+            content: 'The permitted pages have already been read. Finish the answer now, cite the relevant page, and say whether the ranking is documented or only suggested.' });
+          continue;
+        }
+        const sources = recentPages.filter(p => p.source === 'wiki' && /\bbest[ -]?sell(?:ing|ers?)\b/i.test(p.content))
+          .slice(0, 2).map(p => references[p.citation - 1]);
+        await control?.verify(sources, signal);
+        check();
+        return { text: 'I found a discussion of best sellers in the client wiki. I couldn’t verify a ranking by sales volume.', sources };
+      }
       if (wantsConfluence && references.length && !ids.length) {
         if (step === 3) throw new Error('Confluence answer lacks a verified page citation.');
         messages.push({ role: 'assistant', content: data.content }, { role: 'user',
