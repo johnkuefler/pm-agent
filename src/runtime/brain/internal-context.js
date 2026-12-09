@@ -11,7 +11,7 @@ const tokens = text => [...new Set(String(text || '').toLowerCase().match(/[\p{L
   .filter(w=>!stop.has(w)).map(w=>w.length>4 ? w.replace(/s$/,'') : w);
 const bindingKey = resource => keyFor('contextindex',resource);
 const sourceNames = {wiki:/\bwikis?\b/i,confluence:/\b(?:confluence|agency process|agency sop)\b/i,
-  fleet:/\b(?:fleet|agent runs?)\b/i,teamwork:/\b(?:teamwork|open tasks?|milestones?)\b/i,meeting:/\b(?:meeting records?|meeting transcript|last meeting)\b/i};
+  fleet:/\b(?:fleet|agent runs?)\b/i,teamwork:/\b(?:teamwork|(?:(?:current|open|next|assigned) )?tasks?|milestones?)\b/i,meeting:/\b(?:meeting records?|meeting transcript|last meeting)\b/i};
 function configured() {
   const bindings = new Map();
   for (const variable of variables) {
@@ -102,4 +102,4 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
   }
   return {tick,find};
 }
-module.exports={internalContext,bindingKey};
+module.exports={internalContext,bindingKey,sourceNames};

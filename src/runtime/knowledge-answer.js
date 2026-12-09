@@ -43,7 +43,7 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
     evidence[index] = normalize(page.title + " " + page.content);
     return { ...page, citation: index + 1 };
   }
-  const crossSource = [ /\bwikis?\b/i, /\bteamwork\b/i, /\bconfluence\b/i, /\bfleet\b/i ].filter(pattern=>pattern.test(question)).length > 1
+  const crossSource = Object.values(require('./brain/internal-context').sourceNames).filter(pattern=>pattern.test(question)).length > 1
     && !/\b(?:not|instead of|rather than)\b/i.test(question);
   const wantsWiki = !crossSource && spoken && /\bwikis?\b/i.test(question) && (!/\b(?:teamwork|confluence)\b/i.test(question)
     || /\b(?:not|instead of|rather than)\s+(?:in |from |using )?(?:teamwork|confluence)\b/i.test(question));
@@ -99,7 +99,10 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
   // the entire spoken deadline even after all the evidence for that answer had arrived.
   const summarizeBriefs = briefs.length > 0 && recentPages.some(page => briefs.some(([id, path]) => id === page.resource && path === page.documentId));
   const covered = ids => ids.length > 0 && ids.every(([id]) => recentPages.some(page => page.resource === id));
-  const needsTools = !summarizeBriefs && !covered(fixedPages) && !(broadUpdate && covered(projectIds));
+  const sourcedTypes = new Set(recentPages.map(page=>page.source));
+  const askedTypes = Object.entries(require('./brain/internal-context').sourceNames).filter(([,pattern])=>pattern.test(question)).map(([type])=>type);
+  const readyForSynthesis = indexed.length && crossSource && askedTypes.every(type=>sourcedTypes.has(type));
+  const needsTools = !readyForSynthesis && !summarizeBriefs && !covered(fixedPages) && !(broadUpdate && covered(projectIds));
   const compatible = history.every(turn => !Array.isArray(turn?.sources) || turn.sources.every(pair =>
     Array.isArray(pair) && (pair[0] === 'public-ai-news' || scope.resources.includes(pair[0]))));
   const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];
@@ -121,7 +124,7 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
   for (let step = 0; step < 4; step++) {
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
-      model: 'claude-sonnet-4-6', max_tokens: 650, system, messages, output_config: { format },
+      model: indexed.length && recentPages.length ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format },
       ...(step < 3 && catalog.length && needsTools ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
