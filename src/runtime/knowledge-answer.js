@@ -163,6 +163,18 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
       if (allowOperationalHandoff && result.kind === 'teamwork') return { handoff: 'teamwork', text: '', sources: [] };
       if (typeof result.answer !== 'string' || !result.answer.trim() || financial(result.answer)) throw new Error('No shareable answer.');
       const ids = Array.isArray(result.citations) ? [...new Set(result.citations)] : [];
+      if (rankingEvidence && (!ids.length || /\b(?:I(?:['’]ll| will)|let me) (?:search|look|check|read)\b/i.test(result.answer))) {
+        if (step < 3) {
+          messages.push({ role: 'assistant', content: data.content }, { role: 'user',
+            content: 'The permitted pages have already been read. Finish the answer now, cite the relevant page, and say whether the ranking is documented or only suggested.' });
+          continue;
+        }
+        const sources = recentPages.filter(p => p.source === 'wiki' && /\bbest[ -]?sell(?:ing|ers?)\b/i.test(p.content))
+          .slice(0, 2).map(p => references[p.citation - 1]);
+        await control?.verify(sources, signal);
+        check();
+        return { text: 'I found a discussion of best sellers in the client wiki. I couldn’t verify a ranking by sales volume.', sources };
+      }
       if (wantsConfluence && references.length && !ids.length) {
         if (step === 3) throw new Error('Confluence answer lacks a verified page citation.');
         messages.push({ role: 'assistant', content: data.content }, { role: 'user',

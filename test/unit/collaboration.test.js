@@ -395,7 +395,7 @@ test('a slow project reader gets a spoken timeout and a slow chat receipt cannot
 
 test('a named Slack wiki question uses the requested vault under the current grants', async () => {
   const catalog = { candles: { type: 'wiki', vault: 'creative-candles' }, other: { type: 'wiki', vault: 'another-client' }, work: { type: 'teamwork' } };
-  await answerKnowledge({ question: 'What does the Creative Candles wiki say sells best?', financial: () => false,
+  const result = await answerKnowledge({ question: 'What does the Creative Candles wiki say sells best?', financial: () => false,
     scopeNow: () => ({ revision: 'one', resources: Object.keys(catalog), catalog }),
     lookup: async (_, args) => {
       assert.equal(args.resource, 'candles');
@@ -408,8 +408,13 @@ test('a named Slack wiki question uses the requested vault under the current gra
       assert.deepEqual(context.catalog.map(r => r.resource), ['candles']);
       assert.equal(context.recentPages[0].content, 'Tapers are best sellers.');
       assert.equal(body.tools, undefined);
+      if (body.messages.length === 1) return { data: { content: [{ type: 'text', text: JSON.stringify({
+        kind: 'unavailable', answer: 'I will search the wiki now.', citations: [],
+      }) }] } };
       return { data: { content: [{ type: 'text', text: JSON.stringify({ kind: 'fact', answer: 'The wiki lists tapers as best sellers.', citations: [1] }) }] } };
     } });
+  assert.equal(result.text, 'The wiki lists tapers as best sellers.');
+  assert.equal(result.sources[0].documentId, 'products.md');
 });
 
 test('a spoken client wiki correction reads the wiki and excludes earlier Teamwork evidence', async () => {
