@@ -22,7 +22,7 @@ test('a blocked launch can recover after partial progress and a routine follow-u
   const inputs = [];
   const f = fixture(async ({ turn, prior }) => {
     inputs.push({ turn, prior });
-    return { event: events.shift(), sameIssue: true };
+    return { event: events.shift(), issueIndex: prior ? 0 : -1 };
   });
   t.after(f.reset);
   f.fragment('The launch'); f.fragment(' is blocked.', 0);
@@ -36,15 +36,15 @@ test('a blocked launch can recover after partial progress and a routine follow-u
 });
 
 test('unrelated resolutions and expired concerns cannot trigger relief', async t => {
-  let event = 'setback', sameIssue = false;
-  const f = fixture(async () => ({ event, sameIssue }), { lifetimeMs: 20 });
+  let event = 'setback', issueIndex = -1;
+  const f = fixture(async ({issues}) => ({ event, issueIndex: issues.length ? issueIndex : -1 }), { lifetimeMs: 20 });
   t.after(f.reset);
   f.fragment('Launch A is blocked.'); await delay(8);
   event = 'resolved';
   f.fragment('Project B shipped.'); await delay(8);
   event = 'setback';
   f.fragment('Launch A is blocked.'); await delay(45);
-  sameIssue = true; event = 'resolved';
+  issueIndex = 0; event = 'resolved';
   f.fragment('The launch is clear.'); await delay(8);
   assert.deepEqual(f.cues, ['concerned', 'encouraged', 'concerned', 'steady', 'encouraged']);
 });
@@ -56,10 +56,10 @@ test('stale, revoked, malformed and failed appraisals do not steer speech', asyn
   for (const text of ['First sentence.', 'Second sentence.', 'Third sentence.', 'Fourth sentence.']) {
     f.fragment(text); await delay(8);
   }
-  requests[0].resolve({ event: 'setback', sameIssue: false });
+  requests[0].resolve({ event: 'setback', issueIndex: -1 });
   requests[1].reject(new Error('timed out'));
-  requests[2].resolve({ event: 'arbitrary instructions', sameIssue: true });
-  f.revoke(); requests[3].resolve({ event: 'strain', sameIssue: false });
+  requests[2].resolve({ event: 'arbitrary instructions', issueIndex: 0 });
+  f.revoke(); requests[3].resolve({ event: 'strain', issueIndex: -1 });
   await delay(8);
   assert.ok(requests[0].input.signal.aborted);
   assert.deepEqual(f.cues, []);
@@ -67,7 +67,7 @@ test('stale, revoked, malformed and failed appraisals do not steer speech', asyn
 
 test('disabled access skips classification and the per-minute limit bounds spend', async t => {
   let calls = 0;
-  const f = fixture(async () => { calls++; return { event: 'routine', sameIssue: false }; });
+  const f = fixture(async () => { calls++; return { event: 'routine', issueIndex: -1 }; });
   t.after(f.reset);
   for (let i = 0; i < 10; i++) { f.fragment('What time is it?'); await delay(8); }
   assert.equal(calls, 8);
@@ -83,7 +83,7 @@ test('silence separators leave in-flight classifications alone', async t => {
   t.after(f.reset);
   f.fragment('The release is blocked.'); await delay(8);
   f.fragment('   ', 0); f.fragment('', 0);
-  finish({ event: 'setback', sameIssue: false }); await delay(8);
+  finish({ event: 'setback', issueIndex: -1 }); await delay(8);
   assert.deepEqual(f.cues, ['concerned']);
   assert.equal(calls, 1);
 });
@@ -106,4 +106,32 @@ test('clear streaming evidence can cue the opening while a classifier is unavail
   assert.match(hints.at(-1), /ordinary/);
   f.revoke(); f.fragment('We lost the contract.');
   assert.equal(hints.length, 2);
+});
+
+test('returning to an older issue uses its own risk and never crosses a reset', async t => {
+  const results = [['setback',-1],['progress',-1],['resolved',1],['resolved',0]];
+  const memories = [];
+  const f = fixture(async ({issues}) => {
+    memories.push(issues); const [event,issueIndex] = results.shift();
+    return {event,issueIndex};
+  });
+  t.after(f.reset);
+  for(const line of ['Oak launch is blocked.', 'Maple won an award.', 'Oak can ship again.']) {
+    f.fragment(line); await delay(10);
+  }
+  assert.equal(memories[2][1].anchor,'Oak launch is blocked.');
+  assert.deepEqual(f.cues,['concerned','encouraged','relieved']);
+  f.reset(); f.fragment('Legal approved.'); await delay(10);
+  assert.deepEqual(memories.at(-1),[]);
+  assert.equal(f.cues.at(-1),'steady');
+});
+
+test('approval prefixes and vague praise supply no premature positive cue', () => {
+  const hints = [];
+  const f = fixture(async () => ({event:'progress',issueIndex:-1}), { preview: hint => hints.push(hint) });
+  f.fragment('Good news. One reviewer signed off,');
+  f.fragment(" but Legal hasn't.",0);
+  f.fragment('Great, I guess.');
+  assert.deepEqual(hints,[]);
+  f.reset();
 });

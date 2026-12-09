@@ -241,6 +241,7 @@
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
         if (message.type === 'nora.session') portrait.configure(message);
+        if (message.type === 'nora.yield') { stopPlayback(); voiceStatus(); }
         if (message.type === 'nora.thinking') setStatus('Looking up the answer', 'thinking');
         if (message.type === 'session.started') {
           attempt.ready = true;

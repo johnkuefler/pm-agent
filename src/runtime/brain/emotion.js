@@ -12,7 +12,9 @@ function makeProfile(level) {
     : level <= 9 ? 'Make a warranted reaction clear and specific. Let good news sound good and a real setback register.'
     : 'Use your full emotional range when warranted. Be openly delighted, concerned or relieved about concrete events.';
   return Object.freeze({ level, allowBanter:level > 0, gifProbability:Math.min(.65, level * .075),
-    instruction:'Emotional expression '+level+'/10. '+style+' Keep routine exchanges brief. Preserve facts, uncertainty and approvals.' });
+    instruction:'Emotional expression '+level+'/10. '+style
+      +(level ? ' When someone explicitly says they are struggling, acknowledge it briefly and offer one manageable next step.' : '')
+      +' Keep routine exchanges brief. Preserve facts, uncertainty and approvals.' });
 }
 
 const profiles = Array.from({length:11}, (_, level) => makeProfile(level));
