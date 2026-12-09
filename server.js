@@ -1238,6 +1238,7 @@ async function startMeetingJoin({ meeting_url, source = 'manual_join', host, con
   if (!direct) await meetingAssistance.joined(botId, { meeting_url, context }).catch(error => console.warn('Meeting preparation registration:', error.message));
   if (!sessions[botId]) sessions[botId] = newSession();
   if (sessionToken) {
+    if (process.env.NORA_AGENCY_BRIEFS === '1') (sessions[botId].voiceRoster ||= new Map()).fromAdmission = true;
     registerMeetingVoiceToken(sessionToken, botId, meetingKey);
     if (direct) Object.assign(sessionTokens[sessionToken], { direct: true, muted: false });
     await persistSessionTokens();
@@ -6563,6 +6564,8 @@ async function completePostListenStartup(background) {
       args => collaboration.context.tick(args), {initialDelayMs:2500,timeoutMs:55000});
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-client-briefs', 60000,
       args => collaboration.agency.tick(args), {initialDelayMs:8000,timeoutMs:100000});
+    if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
+      args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });

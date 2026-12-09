@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClient } = require('./spoken-clients');
 
-function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true,
+function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true, knownBrief = () => false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500 }) {
   let pending, words = '', lastEnd = -1;
   let timer, fallback;
@@ -89,7 +89,7 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
       if (!claimed || signal.aborted || !current() || !canLookup()) return;
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
-      const resolved = resolveSpokenClient(question, scope, history.at(-1));
+      const resolved = knownBrief(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         const source = /\bconfluence\b/i.test(question) ? 'Confluence' : /\bwiki\b/i.test(question) ? 'the client wiki'

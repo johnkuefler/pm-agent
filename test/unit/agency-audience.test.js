@@ -1,0 +1,43 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {agencyDelivery,readableSection}=require('../../src/runtime/brain/agency-delivery');
+const {fingerprint}=require('../../src/runtime/brain/agency-summary');
+const {zoomAccount,agencyHistory}=require('../../src/runtime/brain/agency-history');
+const {agencyAccess}=require('../../src/runtime/brain/agency-access');
+const client={id:'a',name:'Client A'};
+const source={type:'teamwork',key:'12',title:'Work',url:'https://example.org/work',text:'Page ready.',at:10};
+function delivery(overrides={}) {
+  const value={sections:[source],summary:{text:'Page ready.',refs:[0]},hash:fingerprint([source]),meetings:[{id:'record'}]};
+  return agencyDelivery({briefs:{read:async()=>value},history:{linked:async()=>false},financial:()=>false,...overrides});
+}
+test('a verified staff DM can receive the brief and its source',async()=>{
+  const r=await delivery().respond('current brief',client,async()=>({staff:true,users:['staff']}));
+  assert.equal(r.text,'Page ready.');
+  assert.equal(r.sources[0].url,source.url);
+});
+test('a newly unauthorized audience cannot receive the cached synthesis or its source names',async()=>{
+  let count=0;
+  const r=await delivery().respond('current brief',client,async()=>({staff:++count===1,users:[]}));
+  assert.match(r.text,/this audience/);assert.deepEqual(r.sources,[]);
+});
+test('meeting source grants require the exact project, agent or vault',()=>{
+  const scope={resources:['p'],catalog:{p:{type:'teamwork',projectId:'17'}}};
+  assert.equal(readableSection(source,scope,client),false);
+  scope.catalog.p.projectId='12';assert.equal(readableSection(source,scope,client),true);
+});
+test('private meeting content is never retrieved for unverified or partly verified audiences',async()=>{
+  const data={read:async key=>key.includes('attendance')?{verified:true,refreshAfter:Infinity,accounts:['zoom-1']}:{user:'one'}};
+  const history=agencyHistory({store:data,db:{getTranscript:()=>assert.fail('private read')},financial:()=>false});
+  assert.equal(await history.allowed('record',['one']),true);
+  assert.equal(await history.allowed('record',['one','stranger']),false);
+  assert.deepEqual(await history.pages([{id:'record'}],['one','stranger']),[]);
+  assert.equal(zoomAccount({name:'One',email:'one@example.org'}),null);
+  assert.equal(zoomAccount({extra_data:{zoom:{guest:true,conf_user_id:'zoom-1'}}}),null);
+});
+test('public channels and Slack Connect channels cannot inherit staff DM grants',async()=>{
+  for(const extra of [{is_private:false},{is_private:true,is_ext_shared:true}]) {
+    const access=agencyAccess({slack:async()=>({channel:{id:'C',...extra}})});
+    assert.deepEqual(await access.slackAudience({channel:'C',team:'T',user:'U'},'B'),[]);
+  }
+});

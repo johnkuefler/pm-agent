@@ -39,13 +39,17 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
       observeAudience(session, req.body);
       trackSpeaker(session, req.body);
     }
-    if (bot && sessions[bot] && process.env.NORA_COLLAB_POLICY) {
+    if (bot && sessions[bot] && (process.env.NORA_COLLAB_POLICY || process.env.NORA_AGENCY_BRIEFS === '1')) {
       require('./participant-audio').applyParticipantEvent(sessions[bot], req.body, require('../../runtime/access-context').policy());
     }
     return;
   }
   const eventData = req.body?.data?.data;
   const text = eventData?.data?.text || req.body?.data?.chat_message?.text || '';
+  if (process.env.NORA_AGENCY_BRIEFS === '1' && /^nora[, ]+link my slack[.!]?$/i.test(text.trim())) {
+    await collaboration.access.issueZoom(req.body?.data?.bot?.id,eventData.participant).catch(()=>{});
+    return;
+  }
   const command = parseNoraMuteCommand(text);
   if (!command) return;
   const botId = req.body?.data?.bot?.id;

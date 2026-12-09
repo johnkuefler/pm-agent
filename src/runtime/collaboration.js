@@ -66,10 +66,22 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
   const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
   const conversationScope = origin => slackScope(slackPolicy(), origin);
+  const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
+  const history = require('./brain/agency-history').agencyHistory({db,store,financial});
+  const briefs = require('./brain/agency-delivery').agencyDelivery({briefs:agency,access,history,store,financial,
+    serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
   async function inbound(body, attestation) {
+    if (await briefs.inbound(body,attestation)) return true;
     const event = body.event || {};
     const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
+    if (briefs.enabled() && origin.direct && process.env.NORA_AGENCY_MEETING_ACTORS?.split(',').includes(origin.team+':'+origin.user)
+      && require('../surfaces/slack/meeting-commands').meetingIntent(event.text||'')) {
+      if(!require('./source-attestation').audit(attestation).complete_chain_verified)return true;
+      if(!await access.staff([origin.user],origin.team).catch(()=>false)) {
+        await post(origin,'I could not verify your agency meeting access.');return true;
+      }
+    }
     if (!policy() && enrolled(slackPolicy(), origin)) {
       if (process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready)) return true;
       const binding = slackPolicy()?.actors?.[origin.user];
@@ -91,8 +103,21 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const scopeNow = () => m.origin.meetingOnly
       ? meetingDmScope(m.origin) && (meetingScope(policy('NORA_MEETING_DM_KNOWLEDGE_POLICY'), meetingRequest, roster()) || meetingDmScope(m.origin))
       : meetingScope(policy(), meetingRequest, roster());
+    const agencyRoom = () => briefs.enabled() && m.origin.team === slackPolicy()?.workspace && m.origin.direct;
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
-      && authorized(m.origin) && Boolean(scopeNow()?.resources.length);
+      && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
+    const agencyClient = q => agencyRoom() && briefs.asksBrief(q) && agency.client(q);
+    async function voiceAnswer(options) {
+      const client=agencyClient(options.question);
+      if(!client)return answer(options);
+      return briefs.respond(options.question,client,async()=>{
+        const current=roster();
+        const participants=[...(current?.values() || [])].filter(p=>p.present);
+        const users=current?.fromAdmission && !current.uncertain && participants.length
+          ? await access.accounts(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
+        return {staff:false,users,scope:scopeNow()};
+      },options.signal);
+    }
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
     const allowTranscript = id => m.origin.meetingOnly || isDesktop || roster()?.get(String(id))?.human === true;
@@ -114,7 +139,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const timer = setTimeout(() => resumeQuiet(key, until).catch(() => {}), 60000);
         timer.unref?.();
       },
-      bridge: opts => voiceLookup({ ...opts, bot, store, answer, scopeNow, canLookup,
+      bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, knownBrief:agencyClient, scopeNow, canLookup,
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');
@@ -167,6 +192,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const origin = { user, channel, direct, team };
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
-  return { agency, context, meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  return { agency, access, history, context, meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

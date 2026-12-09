@@ -8,7 +8,8 @@ const { meetingIntent } = require('./meeting-commands');
 function meetingDmScope(origin) {
   if (!origin?.direct || !/^D[A-Z0-9]+$/.test(origin.channel || '')) return null;
   const identity = origin.team + ':' + origin.user;
-  if (!process.env.NORA_MEETING_DM_ACTORS?.split(',').includes(identity)) return null;
+  const agency=process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_AGENCY_MEETING_ACTORS?.split(',').includes(identity);
+  if (!agency && !process.env.NORA_MEETING_DM_ACTORS?.split(',').includes(identity)) return null;
   return { resources: [], actions: ['meet'], catalog: {}, revision: 'meeting-dm:' + identity };
 }
 
