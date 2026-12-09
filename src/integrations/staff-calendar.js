@@ -1,0 +1,85 @@
+'use strict';
+
+const axios = require('axios');
+const { createGoogleCalendarTools } = require('./google-calendar-tools');
+
+const endpoint = 'https://www.googleapis.com/calendar/v3/calendars/primary/events/';
+const displayTime = value => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago',
+  dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) + ' Central';
+const datePair = ({ start, end }) => [start, end].every(v => typeof v === 'string' &&
+  /T.+(?:Z|[+-]\d\d:\d\d)$/i.test(v) && Number.isFinite(Date.parse(v))) && Date.parse(end) > Date.parse(start);
+const safeText = s => String(s).replace(/[<>&]/g, c => ({'<':'&lt;', '>':'&gt;', '&':'&amp;'})[c]);
+
+function staffCalendar({ token, interactionRef, http = axios }) {
+  const headers = { Authorization: 'Bearer ' + token };
+  const get = async id => (await http.request({ method: 'get', url: endpoint + encodeURIComponent(id),
+    headers, timeout: 8000, maxRedirects: 0 })).data;
+  const native = Object.fromEntries(createGoogleCalendarTools({ getAccessToken: async () => token,
+    interactionRef, http }).map(t => [t.definition.name, t]));
+  const list = native.calendar_list_events;
+  const { calendar_id, ...fields } = list.definition.input_schema.properties;
+  const listTool = { definition: { ...list.definition, description: "Read only the requester's own primary calendar. Select a single occurrence for changes.",
+    input_schema: { ...list.definition.input_schema, properties: fields } }, execute: async input => {
+    const result = await list.execute({ ...input, calendar_id: 'primary' });
+    return { next_page_token: result.next_page_token, events: result.events.map(({ id, summary, start, end }) => ({ id, summary, start, end })) };
+  } };
+  const busy = native.calendar_get_free_busy;
+  async function availability(input) {
+    const ids = input.attendee_emails || [];
+    if (ids.length > 49) throw new Error('Availability supports up to 49 guests.');
+    const result = await busy.execute(input);
+    if (Object.keys(result.calendars).length < new Set(['primary', ...ids.map(s => s.toLowerCase())]).size ||
+        Object.values(result.calendars).some(c => c.errors.length)) throw new Error('Google did not share availability for every requested calendar.');
+    return result;
+  }
+  async function proposal(action, input) {
+    let current;
+    if (action !== 'book') {
+      if (!input.event_id || !/^[\w-]+$/.test(input.event_id)) throw new Error('Choose a single event from the calendar.');
+      current = await get(input.event_id);
+      if (current.status === 'cancelled' || !current.organizer?.self || !current.etag || current.recurrence ||
+          current.attendeesOmitted || (current.eventType && current.eventType !== 'default'))
+        throw new Error('Choose one active meeting occurrence that you organize.');
+    }
+    const summary = String(current?.summary || input.summary || '').trim();
+    if (!summary || summary.length > 500) throw new Error('A meeting title is required.');
+    let guests = current ? (current.attendees || []).filter(a => !a.self && !a.organizer).map(a => a.email) : input.attendee_emails || [];
+    if (!Array.isArray(guests) || guests.length > 49 || guests.some(s => typeof s !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s))) throw new Error('Verify the guest email addresses.');
+    guests = [...new Set(guests.map(s => s.toLowerCase()))];
+    if (action !== 'cancel' && !datePair(input)) throw new Error('Provide the start and end with time zone offsets.');
+    const oldStart = current?.start?.dateTime || current?.start?.date;
+    const description = [action === 'book' ? 'Book' : action === 'move' ? 'Move' : 'Cancel', '“' + safeText(summary) + '”',
+      oldStart && 'scheduled for ' + (current.start.dateTime ? displayTime(oldStart) : oldStart),
+      action !== 'cancel' && (action === 'move' ? 'to ' : 'for ') + displayTime(input.start) + ' through ' + displayTime(input.end),
+      guests.length > 0 && 'with ' + guests.map(safeText).join(', ')].filter(Boolean).join(' ');
+    return { action, interactionRef, summary, guests, eventId: current?.id, etag: current?.etag,
+      start: input.start, end: input.end, addMeet: input.add_google_meet === true, description };
+  }
+  async function commit(p) {
+    if (p.action === 'book') {
+      const current = await availability({ time_min: p.start, time_max: p.end, attendee_emails: p.guests });
+      if (Object.values(current.calendars).some(c => c.busy.length)) throw new Error('The selected time is now busy.');
+      const result = await native.calendar_create_event.execute({ summary: p.summary, attendee_emails: p.guests,
+        start: p.start, end: p.end, add_google_meet: p.addMeet });
+      if (!result.verified) throw new Error('Google did not verify the booking.');
+      return result.event;
+    }
+    const original = await get(p.eventId);
+    if (!original.organizer?.self || original.recurrence || original.etag !== p.etag)
+      throw new Error('The meeting changed. Ask again to use the current version.');
+    const cancel = p.action === 'cancel';
+    await http.request({ method: cancel ? 'delete' : 'patch', url: endpoint + encodeURIComponent(p.eventId),
+      headers: { ...headers, 'If-Match': p.etag }, params: { sendUpdates: 'all' }, timeout: 8000, maxRedirects: 0,
+      ...(!cancel && { data: { start: { dateTime: p.start }, end: { dateTime: p.end } } }) });
+    let result;
+    try { result = await get(p.eventId); }
+    catch (err) { if (cancel && [404, 410].includes(err.response?.status)) return {}; throw err; }
+    if (cancel ? result.status !== 'cancelled' : result.status === 'cancelled' ||
+      Date.parse(result.start?.dateTime) !== Date.parse(p.start) || Date.parse(result.end?.dateTime) !== Date.parse(p.end))
+      throw new Error('Google did not verify the change.');
+    return { html_link: result.htmlLink };
+  }
+  return { listTool, busyTool: { definition: { ...busy.definition, description: "Read the requester's and guests' busy times. Supply verified guest emails." }, execute: availability }, proposal, commit };
+}
+module.exports = { staffCalendar };
+
