@@ -64,4 +64,3 @@ function calendarAuth({ store, redirect, http = axios, env = process.env }) {
   return { start, callback, token, disconnect: (actor, hash) => store.update(account(actor, hash), () => ({ expires: 1 })) };
 }
 module.exports = { calendarAuth, scopes, digest };
-

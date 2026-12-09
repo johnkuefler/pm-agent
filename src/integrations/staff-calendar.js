@@ -82,4 +82,3 @@ function staffCalendar({ token, interactionRef, http = axios }) {
   return { listTool, busyTool: { definition: { ...busy.definition, description: "Read the requester's and guests' busy times. Supply verified guest emails." }, execute: availability }, proposal, commit };
 }
 module.exports = { staffCalendar };
-

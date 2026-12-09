@@ -107,4 +107,3 @@ test('Slack examples route, a private proposal needs the same requester, and rep
   assert.match(await msg('yes'),/Canceled/);
   assert.equal(commits,1);
 });
-

@@ -136,4 +136,3 @@ function createStaffScheduling({ store, access, redirect, model, loop, twGet, fi
   return { handle, callback: auth.callback };
 }
 module.exports = { createStaffScheduling, calendarIntent };
-
