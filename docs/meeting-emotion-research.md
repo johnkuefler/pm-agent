@@ -20,7 +20,9 @@ The 0 to 10 control sets how much of Nora's reaction should be audible. A second
 
 ## The pilot
 
-Nora's existing voice model continues to hear the audio and can answer immediately. After a short gap in human transcript fragments, a separate GPT-5.4 nano request receives up to 700 characters of the current utterance and a bounded previous event from this voice session. It returns an event category and whether it concerns the same issue. Code tracks the open risk and selects from fixed delivery cues. The classifier cannot supply arbitrary voice instructions or take actions. Only changes in delivery are sent over the existing voice connection.
+Nora's voice model listens continuously. The relay measures 1.08 seconds of quiet in the caller's audio before playing a reply. If the caller continues, the relay discards an obsolete opening and asks the model to yield. Network delays do not count as silence.
+
+After a gap in the human transcript, GPT-5.4 nano receives up to 700 characters of the current utterance and up to four recent issues from this voice session. It returns an event category and the index of the matching issue, if any. Code tracks each issue's open risk and selects from fixed delivery cues. The classifier cannot supply arbitrary voice instructions or take actions. Playback does not wait for classification.
 
 The risk flag gives identical good news different significance depending on what came before. A confirmed resolution for the same risk can produce relief. A partial win can produce encouragement while keeping the risk open. A logistical question returns delivery to ordinary speech. The classifier uses words. The live voice model still hears pace, hesitation and emphasis directly.
 

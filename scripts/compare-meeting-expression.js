@@ -69,7 +69,8 @@ async function run(label, directory, turns, level = 4) {
       }
       if (e.type === 'session.started') {
         started = true;
-        if (label !== 'baseline' && !e.session?.instructions?.includes('Choose the delivery of your first words')) {
+        const expected = level === 0 ? 'matter-of-fact operations briefing' : 'Choose the delivery of your first words';
+        if (label !== 'baseline' && !e.session?.instructions?.includes(expected)) {
           error = 'Opening delivery missing from accepted provider session';
         }
       }
@@ -96,10 +97,17 @@ async function run(label, directory, turns, level = 4) {
       results.push(turn);
       audio = []; lastAudio = 0;
       const turnStarted = Date.now();
-      let speechEnd;
+      let speechEnd, lastVoicedAt;
       for (let pos = 0; pos < pcm.length + 48000 * 24; pos += 4800) {
         if (error || ws.readyState !== WebSocket.OPEN) throw new Error(error || 'Voice connection closed');
         const packet = pos < pcm.length ? pcm.subarray(pos, pos + 4800) : Buffer.alloc(4800);
+        if (pos < pcm.length) {
+          for (let i = packet.length - 2; i >= 0; i -= 2) {
+            if (Math.abs(packet.readInt16LE(i)) <= 500) continue;
+            lastVoicedAt = Date.now() + i / 48;
+            break;
+          }
+        }
         ws.send(JSON.stringify({ type: 'session.input_audio.append', audio: packet.toString('base64') }));
         if (pos >= pcm.length) speechEnd ||= Date.now();
         if (speechEnd && lastAudio >= speechEnd && Date.now() - lastAudio > 1400 && Date.now() - speechEnd > 4300) break;
@@ -107,6 +115,7 @@ async function run(label, directory, turns, level = 4) {
       }
       if (!audio.length || !turn.reply.trim()) throw new Error('Missing spoken reply to turn ' + results.length);
       turn.firstAudioAfterInputMs = turn.firstAudioAt - speechEnd;
+      if (lastVoicedAt) turn.firstAudioAfterVoiceMs = Math.round(turn.firstAudioAt - lastVoicedAt);
       const spoken = Buffer.concat(audio);
       recording.push(mixTurn(pcm, spoken, turn.firstAudioAt - turnStarted), Buffer.alloc(24000));
       openings.push(spoken.subarray(0, 4 * 48000), Buffer.alloc(24000));
@@ -139,7 +148,7 @@ async function main() {
       { headers: { authorization: 'Bearer ' + process.env.NORA_API_KEY } });
     if (!response.ok) throw new Error('Cannot verify deployed emotion level');
     const { level } = await response.json();
-    if (!profiles[level] || !level) throw new Error('Production expression is disabled');
+    if (!profiles[level]) throw new Error('Invalid production expression level');
     console.log('Testing deployed opening delivery at level', level);
     return run('production', directory, turns, level);
   }
