@@ -67,10 +67,11 @@ test('todo evidence is checked against the actual transcript and missing owners/
   const notes = validateNotes({ summary: 'Discussed migration', todos: [valid,
     { ...valid, quote: 'Invented quote' }, { ...valid, source_index: 99 },
     { ...valid, owner: 'Alex', due_text: 'Monday' }] }, transcript);
-  assert.equal(notes.todos.length, 2);
+  assert.equal(notes.todos.length, 1);
   assert.equal(notes.todos[0].owner, 'Santi');
-  assert.equal(notes.todos[1].owner, null);
-  assert.equal(notes.todos[1].due_text, null);
+  const unsupported = validateNotes({summary:'',todos:[{...valid,owner:'Alex',due_text:'Monday'}]},transcript).todos[0];
+  assert.equal(unsupported.owner,null);
+  assert.equal(unsupported.due_text,null);
 });
 
 test('transcript segments retain original evidence indexes and voice appends preserve Unicode', () => {

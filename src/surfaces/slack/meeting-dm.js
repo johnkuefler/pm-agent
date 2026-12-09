@@ -16,7 +16,7 @@ function meetingDmScope(origin) {
 async function meetingDm(body, attestation, command, post, canCreate) {
   const e = body.event;
   if (e?.type !== 'message' || e.channel_type !== 'im' || e.subtype || e.bot_id || e.app_id) return false;
-  const origin = { team: body.team_id, user: e.user, channel: e.channel, direct: true, meetingOnly: true, thread: e.thread_ts };
+  const origin = { inboundTs:e.ts, team: body.team_id, user: e.user, channel: e.channel, direct: true, meetingOnly: true, thread: e.thread_ts };
   if (!meetingDmScope(origin)) return false;
   const status = /^(?:nora[, ]+)?meeting status[?.!]*$/i.test((e.text || '').trim());
   const intent = meetingIntent(e.text);

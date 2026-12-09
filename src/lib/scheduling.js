@@ -44,6 +44,20 @@ function getDatePartsInTz(date, tz) {
   };
 }
 
+function agencyCalendar(date = new Date()) {
+  const { year, month, day } = getDatePartsInTz(date, SCHEDULE_TZ);
+  const midnight = new Date(Date.UTC(year, month - 1, day));
+  const monday = midnight.getTime() - (midnight.getUTCDay() + 6) % 7 * 86400000;
+  const iso = time => new Date(time).toISOString().slice(0, 10);
+  return { today: iso(midnight), monday: iso(monday), sunday: iso(monday + 6 * 86400000) };
+}
+
+function localDateAnswer(question, date = new Date()) {
+  const words = String(question).replace(/[‘’'“”"]/g, '').trim();
+  if (!/^(?:(?:hey )?nora[, ]+)?(?:what(?:s| is) (?:the |todays )?(?:day|date)(?: is it)?|what (?:day|date) is (?:it|today)|what day of the week is it)(?: today| for us| right now| in (?:kansas city|chicago|central time))*[?.! ]*$/i.test(words)) return null;
+  return new Intl.DateTimeFormat('en-US', { timeZone: SCHEDULE_TZ, dateStyle: 'full' }).format(date) + ' in Central time.';
+}
+
 function tzDateToUtc(year, month, day, hour, minute, tz) {
   // Build a Date instant whose local wall-clock time in tz equals the given values.
   // We first guess a UTC moment, then correct by the tz offset at that moment.
@@ -157,6 +171,8 @@ function isTaskEligibleNow(task, now = new Date()) {
 
 module.exports = {
   SCHEDULE_TZ,
+  agencyCalendar,
+  localDateAnswer,
   computeNextRun,
   isValidRecurrence,
   isTaskEligibleNow,
