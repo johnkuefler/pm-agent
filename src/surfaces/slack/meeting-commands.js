@@ -8,7 +8,7 @@ function meetingIntent(input, slash = false) {
   const text = String(input || '').trim().replace(/^nora[,\s]+/i, '').replace(/[’]/g, "'");
   if (slash && /^meet(?:\s|$)/i.test(text)) return { topic: text.slice(4).trim(), mode: 'conversation' };
   const join = slash ? /^join\s+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?(?:\s+(--listen))?$/i.exec(text)
-    : /^(?:please\s+)?(join(?: this| the)?(?: zoom| call| meeting)*|take notes (?:on|for)(?: this| the)?(?: zoom| call| meeting)*)[:,\s]+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?[.!]?$/i.exec(text);
+    : /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(join(?: this| the)?(?: zoom| call| meeting)*(?: so we can talk)?|take notes (?:on|for)(?: this| the)?(?: zoom| call| meeting)*)[?:,\s]+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?[.!]?$/i.exec(text);
   if (join) {
     const link = zoomLink(slash ? join[1] : join[2]);
     if (!link) return null;

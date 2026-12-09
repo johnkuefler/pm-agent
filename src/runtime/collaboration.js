@@ -14,7 +14,7 @@ const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
 function createCollaboration({ app, db, directory, expression, publicNews, financial, twGet, transcript, serialize, track, botId,
-  join, recoverBot, observe, leave, onMute, chat, post, engage, taskIntake, desktop, callKnowledgeTool }) {
+  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
@@ -32,7 +32,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     if (!data.ok) throw new Error('Slack could not deliver the meeting status.');
     return data;
   }
-  const notify = meetingStatus({ store, serialize, permitted, slack });
+  const notify = meetingStatus({ store, serialize, permitted, slack, statusReceipt });
   const meetings = meetingService({ store, zoom: zoomMeetings(), join, recoverBot, observe, leave, onMute, notify, authorized, permitted, ready });
   async function reserve(origin, requestId, intent) {
     if (!enrolled(policy(), origin) && meetingDmScope(origin)) origin = { ...origin, meetingOnly: true };
@@ -143,6 +143,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         timer.unref?.();
       },
       bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, knownBrief:agencyRequest, scopeNow, canLookup,
+        recap: (q, excerpts, turns, signal) => require('../surfaces/meeting/discussion-answer').answerDiscussion(q, excerpts, turns, signal, financial),
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');

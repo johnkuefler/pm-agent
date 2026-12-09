@@ -4,13 +4,16 @@ const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClient } = require('./spoken-clients');
 
-function voiceLookup({ bot, store, scopeNow, answer, send, references, available, canLookup = () => true, knownBrief = () => false,
+function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, knownBrief = () => false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500 }) {
   let pending, words = '', lastEnd = -1;
   let timer, fallback;
   let transcriptRevision;
   let history = [], historyRevision;
   const seen = new Set();
+  const aboutCall = q => Boolean(discussion && recap && require('./discussion-answer').asksDiscussion(q,
+    historyRevision === scopeNow()?.revision && history.at(-1)?.discussion === true));
+  const localDate = q => require('../../lib/scheduling').localDateAnswer(q);
   function cancel() {
     stopPending();
     words = '';
@@ -36,10 +39,11 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     words = (words + event.delta).slice(-2000);
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
-    if (direct && (requestsDocumentRead(words) || knownBrief(words) || confirmation) && available() && canLookup()) {
+    const local = aboutCall(words) || localDate(words);
+    if ((local || (direct && (requestsDocumentRead(words) || knownBrief(words) || confirmation) && canLookup())) && available()) {
       const revision = scopeNow()?.revision;
       timer = setTimeout(() => {
-        if (!available() || !canLookup() || scopeNow()?.revision !== revision) return;
+        if (!available() || (!local && !canLookup()) || scopeNow()?.revision !== revision) return;
         // A provider may acknowledge an explicit request without emitting a delegation.
         // Unsolicited commentary uses a null delegation ID on the same active media session.
         run(randomUUID(), { id: null }, true).catch(() => logger.warn?.('Meeting document read unavailable'));
@@ -68,8 +72,11 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => { if (current()) append('session.commentary.append', text); };
     const question = words.trim();
+    const isDiscussion = aboutCall(question);
+    const dateAnswer = localDate(question);
+    const allowed = () => Boolean(scopeNow() && (isDiscussion || dateAnswer || canLookup()));
     const key = keyFor('lookup', [bot, id]);
-    if (!scope || !canLookup() || !question) {
+    if (!allowed() || !question) {
       say(!scope || !canLookup() ? 'This call has no shared project records. Ask me in your Slack DM for a private lookup.'
         : 'I missed the project question. Could you repeat it?');
       return;
@@ -86,10 +93,10 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
         return;
       }
-      if (!claimed || signal.aborted || !current() || !canLookup()) return;
+      if (!claimed || signal.aborted || !current() || !allowed()) return;
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
-      const resolved = knownBrief(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
+      const resolved = isDiscussion || dateAnswer || knownBrief(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         const source = /\bconfluence\b/i.test(question) ? 'Confluence' : /\bwiki\b/i.test(question) ? 'the client wiki'
@@ -97,16 +104,18 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
         say(source ? "I'm checking " + source + '.' : "Let me check that for you.");
       }, progressMs);
       progressTimer.unref?.();
-      const result = resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
+      const result = isDiscussion ? await recap(question, discussion(), history, signal)
+        : dateAnswer ? {text:dateAnswer,sources:[]}
+        : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
         : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true });
-      if (signal.aborted || !current() || !canLookup()) return;
+      if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
       status = 'submitted';
       sources = result.sources.map(s => [s.resource, s.documentId]);
-      history = [...history.slice(-3), { question: resolved.question, sources,
+      history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(resolved.confirmClient && { confirmClient: resolved.confirmClient, confirmedQuestion: resolved.confirmedQuestion }) }];
       if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());
     };

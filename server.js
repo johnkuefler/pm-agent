@@ -1227,7 +1227,7 @@ async function startMeetingJoin({ meeting_url, source = 'manual_join', host, con
   if (direct) {
     if (!sessionToken || !process.env.OPENAI_API_KEY) throw new Error('Meeting voice is unavailable.');
     botConfig.bot_name = 'Nora (AI assistant)';
-    botConfig.recording_config = { video_mixed_mp4: null, realtime_endpoints: botConfig.recording_config.realtime_endpoints.slice(1) };
+    botConfig.recording_config.video_mixed_mp4 = null;
     botConfig.automatic_leave = { waiting_room_timeout: 900, noone_joined_timeout: 900 };
   }
   const botRes = await axios.post(`${RECALL_BASE}/bot/`, { meeting_url, ...botConfig }, {
@@ -1260,10 +1260,23 @@ app.post('/join', requireAuth, async (req, res) => {
 // Dedup window so a redelivered Slack event (or the app posting twice) can't double-join a meeting.
 const recallCollaboration = recallAdapter({ http: axios, base: RECALL_BASE, start: startMeetingJoin, issueToken: issueMeetingVoiceToken,
   registerToken: registerMeetingVoiceToken, persistTokens: persistSessionTokens, store: () => collaboration.store, sessions: () => sessions });
+async function auditScopedReceipt(origin, receipt, kind) {
+  if (!origin.inboundTs) return;
+  const delivered = receipt?.ok === true && Boolean(receipt.ts);
+  await slackConversationAudit.mark(slackAuditInteractionId(origin.channel, origin.inboundTs), {
+    handling_status: delivered ? 'delivered' : 'unconfirmed', response_kind: kind,
+    responded: delivered, response_slack_timestamps: delivered ? [receipt.ts] : [],
+  });
+}
+async function postScopedSlack(origin, message) {
+  const receipt = await postSlackMessageReceipt(origin.channel, message, origin.thread);
+  await auditScopedReceipt(origin, receipt, 'scoped_reply');
+  return receipt;
+}
 const collaboration = createCollaboration({ app, db, publicNews: publicAiNews, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
-  post: (origin, message) => postSlackMessageReceipt(origin.channel, message, origin.thread), engage: shouldEngageInThread,
+  post: postScopedSlack, statusReceipt: (origin, ts) => auditScopedReceipt(origin, {ok:true,ts}, 'meeting_status'), engage: shouldEngageInThread,
   taskIntake: { get: twApiGet, send: twApiSend, identity: getSlackUserIdentity, loadMarkers, mutateMarkers },
   desktop: { requireAuth, requireOperatorAuth, issueToken: issueMeetingVoiceToken, registerToken: registerMeetingVoiceToken,
     persist: persistSessionTokens, revoke: revokeMeetingVoiceTokens, host: publicHost }, ...recallCollaboration, leave: cancelRecallBot });
@@ -3571,9 +3584,6 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     return;
   }
 
-  const driveReply = await slackPdfFiling.followup(event, sourceAttestation);
-  if (driveReply) { await postSlackMessageReceipt(event.channel, driveReply, event.thread_ts); return; }
-  if (!pdfFiling.filingEvent(event) && await collaboration.inbound(body, sourceAttestation)) return;
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;
@@ -3618,6 +3628,15 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
         file_count: hasFiles ? event.files.length : 0,
       },
     });
+  }
+  const driveReply = await slackPdfFiling.followup(event, sourceAttestation);
+  if (driveReply) {
+    await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, driveReply);
+    return;
+  }
+  if (!pdfFiling.filingEvent(event) && await collaboration.inbound(body, sourceAttestation)) {
+    await slackConversationAudit.mark(auditInteractionId, {onlyReceived:true, handling_status:'handled_without_receipt',response_kind:'scoped'});
+    return;
   }
   if (isDMEvent) {
     const handledApproval = await teammateApprovals.handleSlackDecision({
@@ -5126,7 +5145,7 @@ async function runNativeHourlyTask(task, {
     max_tokens: 6000,
     system: [
       'You are Nora executing exactly one explicitly queued operational task in an unattended Railway run.',
-      `Current date in America/Chicago: ${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date())}. Use this date for this week, not stale dates in task history.`,
+      `Current calendar in America/Chicago: ${JSON.stringify(require('./src/lib/scheduling').agencyCalendar())}. For this week's sweep, pass the supplied monday and sunday exactly.`,
       'Do the requested work now with the supplied tools. Do not perform unrelated cleanup, proactive reminders, experiments, or self-modification.',
       'This run may draft Gmail but may never send Gmail. Never send an external email. Slack, Teamwork, and calendar writes are allowed only when the queued task explicitly requests them.',
       'Use nora_reply_to_task_origin when the requester needs the result in the original Slack thread.',

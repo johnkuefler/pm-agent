@@ -3,7 +3,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { meetingMessage } = require('./meeting-commands');
 
-function meetingStatus({ store, serialize, permitted, slack, now = Date.now }) {
+function meetingStatus({ store, serialize, permitted, slack, statusReceipt, now = Date.now }) {
   return async function notify(key) {
     await serialize('notify:' + key, async () => {
       const m = await store.read(key);
@@ -32,6 +32,7 @@ function meetingStatus({ store, serialize, permitted, slack, now = Date.now }) {
         }
         if (!ts) throw new Error('Slack did not acknowledge the status message.');
         await store.update(key, r => ({ ...r, messageTs: ts, messageDigest: digest, publishUntil: 0 }));
+        await statusReceipt?.(m.origin, ts);
       } catch {
         // Keep the same client message ID across an unknown delivery outcome and on restart.
         // The reconciliation loop retries after the lease, including for terminal meeting states.

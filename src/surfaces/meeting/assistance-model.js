@@ -23,7 +23,7 @@ function transcriptChunks(transcript, maxChars = 24000) {
 
 function validateNotes(value, transcript) {
   if (!value || typeof value.summary !== 'string') throw new Error('Meeting notes summary must be text');
-  const validate = item => {
+  const validate = (item, field) => {
     if (!item || typeof item !== 'object') return null;
     const index = Number(item.source_index);
     const source = transcript[index];
@@ -31,13 +31,19 @@ function validateNotes(value, transcript) {
     if (!Number.isInteger(index) || !source || !quote || !compact(source.text, 10000).includes(quote)) return null;
     const owner = compact(item.owner, 150) || null;
     const due = compact(item.due_text, 150) || null;
-    return { text: compact(item.text, 700), owner: owner && quote.toLowerCase().includes(owner.toLowerCase()) ? owner : null,
+    const speaker = compact(source.speaker,150);
+    const promised = field === 'todos' && /\bI(?:['’]ll| will| can commit to|(?:['’]m| am) going to)\b/i.test(quote);
+    if (field === 'decisions' && /\b(?:might|maybe|pending|nobody has approved|not (?:yet )?(?:approved|decided)|not sure|still open)\b/i.test(source.text)) return null;
+    return { text: field === 'decisions' ? quote : compact(item.text, 700),
+      owner: promised && speaker && !/^(?:participant|unknown|speaker)(?:\s*\d+)?$/i.test(speaker) ? speaker : owner && quote.toLowerCase().includes(owner.toLowerCase()) ? owner : null,
       due_text: due && quote.toLowerCase().includes(due.toLowerCase()) ? due : null,
       source_index: index, speaker: compact(source.speaker, 150), quote, timestamp: source.timestamp || null };
   };
   const result = { summary: compact(value.summary, 1600) };
   for (const field of ['decisions', 'todos', 'open_questions', 'risks']) {
-    result[field] = (Array.isArray(value[field]) ? value[field] : []).slice(0, 40).map(validate).filter(v => v?.text);
+    result[field] = (Array.isArray(value[field]) ? value[field] : []).slice(0, 40).map(item=>validate(item,field)).filter(v => v?.text);
+    if (field === 'todos') result.todos = result.todos.filter((v,i,all)=>!all.slice(0,i).some(prior=>
+      prior.quote === v.quote && prior.source_index === v.source_index || prior.owner && prior.owner === v.owner && prior.text.toLowerCase() === v.text.toLowerCase()));
   }
   return result;
 }
@@ -61,11 +67,11 @@ function createMeetingModel({ post, apiKey, financialContent,
     return financialContent(text) ? 'Prepared context contained restricted financial detail and was withheld. Use the current meeting conversation.' : text;
   }
   async function notes(meta, chunk, transcript, signal) {
-    const result = await ask('Return {"summary":"a short plain-text paragraph", "decisions":[], "todos":[], "open_questions":[], "risks":[]}. Summary must be a STRING, never an object or array. Each collection is an array of {text, owner:null|string, due_text:null|string, source_index:number, quote:string}. Every item needs an exact quote from ONE transcript line with its supplied index. Owner and due_text must be explicitly present in that quote; otherwise null. For "I will" leave owner null and retain speaker attribution. Preserve tentative wording, negation, and later corrections. Todos are PROPOSALS for review, never created tasks. Do not use earlier project context as evidence of a meeting decision. Summarize only this transcript segment.', { meeting: meta, transcript: chunk }, signal);
+    const result = await ask('Return {"summary":"a short plain-text paragraph", "decisions":[], "todos":[], "open_questions":[], "risks":[]}. Summary must be a STRING, never an object or array. Each collection is an array of {text, owner:null|string, due_text:null|string, source_index:number, quote:string}. Every item needs an exact quote from ONE transcript line with its supplied index. Owner and due_text must be explicitly present in that quote; otherwise null. For a first-person commitment use its speaker as owner. A restatement or permission to do the same work adds no new todo. Include only one todo per distinct deliverable. Preserve tentative wording, negation, and later corrections. Todos are PROPOSALS for review, never created tasks. Do not use earlier project context as evidence of a meeting decision. Summarize only this transcript segment.', { meeting: meta, transcript: chunk }, signal);
     return validateNotes(result, transcript);
   }
   async function reconcile(meta, segments, transcript, signal) {
-    const result = await ask('Reconcile these ordered meeting-segment drafts into ONE result {"summary":"a short plain-text paragraph", "decisions":[], "todos":[], "open_questions":[], "risks":[]}. Summary must be a STRING. Each collection contains {text, owner:null|string, due_text:null|string, source_index:number, quote:string}. Preserve exact supplied source_index and quote evidence. Later corrections or cancellations replace earlier tentative proposals. Remove duplicates and resolved questions. Keep uncertain owners/dates null. Do not invent evidence. Todos remain proposals, not executed tasks.',
+    const result = await ask('Reconcile these ordered meeting-segment drafts into ONE result {"summary":"a short plain-text paragraph", "decisions":[], "todos":[], "open_questions":[], "risks":[]}. Summary must be a STRING. Each collection contains {text, owner:null|string, due_text:null|string, source_index:number, quote:string}. Preserve exact supplied source_index and quote evidence. Use the transcript speaker as owner for first-person commitments. Group restatements of the same deliverable into one todo. Later corrections or cancellations replace earlier tentative proposals. Remove duplicates and resolved questions. Keep uncertain owners/dates null. Do not invent evidence. Todos remain proposals, not executed tasks.',
       { meeting: meta, segments }, signal);
     return validateNotes(result, transcript);
   }

@@ -705,7 +705,7 @@ async function updateSlackConversationAudit(interactionId, patch = {}) {
   assignments.push('updated_at=now()');
   const result = await q(
     `UPDATE ${DB_SCHEMA}.slack_conversation_audit SET ${assignments.join(', ')}
-     WHERE interaction_id=$1`, values);
+     WHERE interaction_id=$1 ${patch.onlyReceived ? "AND handling_status='received'" : ''}`, values);
   return result.rowCount > 0;
 }
 

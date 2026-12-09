@@ -46,6 +46,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
     const operational = /\b(?:put|add|drop|stick)\b.{0,60}\b(?:my|the|our|same) list\b|\b(?:create|rename|reopen|reschedule|assign|reassign)\b|\b(?:add|move|push|bump|update|finish|close|cancel|schedule|complete|mark|leave)\b.{0,35}\b(?:it|one|that|task|back|day|note|done)\b|\b(?:subtasks?|task lists?|inbox|email draft)\b/i;
     const fleetAction = /\b(?:pause|resume|run|restart|wake|dispatch|assign|reconfigure|cancel|disable|enable)\s+(?:the |our |that |an? )?(?:[\w-]+\s+){0,2}agent\b/i.test(text);
     const multipleSources = [/\bfleet\b/i,/\bteamwork\b/i,/\bwikis?\b/i,/\bconfluence\b/i].filter(re=>re.test(text)).length > 1;
+    if(require('../../lib/scheduling').localDateAnswer(text)) return select(true);
     if (!operational.test(text) && !fleetAction && (!isTeamworkRecordQuestion(text) || multipleSources)) {
       if (row?.knowledge && row.revision === current.revision && row.expires > now()
         && /\b(?:that|the same|that same|this) (?:page|document|guide|article)\b/i.test(text)) return select(true);
@@ -66,7 +67,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
     const cfg = policy();
     if (!cfg) return false;
     const event = body.event || {};
-    const origin = { team: body.team_id, user: event.user, channel: event.channel,
+    const origin = { inboundTs:event.ts, team: body.team_id, user: event.user, channel: event.channel,
       direct: event.channel_type === 'im', thread: event.thread_ts || (event.channel_type === 'im' ? undefined : event.ts) };
     if (!audit(attestation).complete_chain_verified || !origin.team || !origin.user) return true;
     if (legacy(cfg, origin)) return false;

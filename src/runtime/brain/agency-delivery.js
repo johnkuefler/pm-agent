@@ -5,6 +5,7 @@ const {keyFor}=require('../collaboration-store');
 const {fingerprint,selected,summarize}=require('./agency-summary');
 const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|(?:last|previous|yesterday.s) (?:[\w’'-]+ ){0,5}(?:meeting|call)|past meetings?|what did we (?:say|discuss|decide)|what was (?:discussed|decided)|discussed in)\b/i.test(q);
 function asksBrief(q) {
+  if (/^(?:(?:hey\s+)?nora[,\s]+)?(?:(?:could|can|would|will)\s+you\s+)?(?:please\s+)?(?:change|create|stop|move|upload|file|schedule|reschedule|cancel|assign|reassign|set|add|remove|mark|complete|rename|send|post|update(?!\s+me\b))\b/i.test(q))return false;
   return historyQuestion(q) || /\b(?:brief(?:ing)?|rundown|catch me up|update me|status|what.s (?:new|happening|going on|the latest)|what is going on|how (?:are things|is .{1,90} (?:doing|going))|where (?:are we|do things stand)|bring me up to speed)\b/i.test(q);
 }
 function readableSection(section,scope,client) {
@@ -22,7 +23,7 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
-function agencyDelivery({briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace}) {
+function agencyDelivery({briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,synthesize=summarize}) {
   async function respond(q,client,audience,signal) {
     const first=await audience();
     if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
@@ -38,7 +39,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
-      if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal);
+      if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal,q);
       if(documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
       if(!first.channel && brief.meetings?.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(brief.meetings,first.users,signal));
@@ -46,8 +47,10 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     if(!pages.length)return {text:first.staff?'There are no current shareable source records for this client.':denied,sources:[]};
     const evidence=selected(pages);
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
-    const canReuse=!hist && fingerprint(evidence)===brief.hash && brief.summary;
-    const summary=canReuse || await summarize(client.name,evidence,financial,signal,q);
+    const topic = q.toLowerCase().replace(client.name.toLowerCase(),'').replace(/[?.!,]/g,'').replace(/\s+/g,' ').trim();
+    const broad = /^(?:(?:give me|show me|what is|whats|what's) (?:the )?(?:client )?(?:brief|status)|catch me up(?: on)?|(?:(?:client|current) )?brief|what(?:'s| is) going on(?: with)?)$/.test(topic);
+    const canReuse=broad && !hist && fingerprint(evidence)===brief.hash && brief.summary;
+    const summary=canReuse || await synthesize(client.name,evidence,financial,signal,q);
     const last=await audience();
     if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
@@ -56,7 +59,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
       for (const p of evidence.filter(s=>s.type==='meeting')) if(!await history.allowed(p.key,last.users,signal))return {text:none,sources:[]};
     }
     if(!last.staff && !evidence.filter(p=>p.type!=='meeting').every(p=>readableSection(p,last.scope,client)))return {text:denied,sources:[]};
-    return {text:summary.text,sources:summary.refs.map(i=>evidence[i]).filter(Boolean).slice(0,4)
+    return {text:summary.text,sources:summary.refs.map(i=>evidence[i]).filter(Boolean).slice(0,3)
       .map(s=>({title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key}))};
   }
   async function inbound(body,attestation) {
@@ -64,7 +67,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     const e=body.event||{};
     if(body.team_id!==workspace() || e.bot_id || e.app_id || e.subtype || !['message','app_mention'].includes(e.type))return false;
     const direct=e.channel_type==='im' && /^D[A-Z0-9]+$/.test(e.channel||'');
-    const origin={team:body.team_id,user:e.user,channel:e.channel,direct,thread:direct?e.thread_ts:(e.thread_ts||e.ts)};
+    const origin={inboundTs:e.ts,team:body.team_id,user:e.user,channel:e.channel,direct,thread:direct?e.thread_ts:(e.thread_ts||e.ts)};
     if(!e.user || !audit(attestation).complete_chain_verified || (!direct && e.type!=='app_mention' && !e.thread_ts))return false;
     const q=String(e.text||'').replace('<@'+botId()+'>','').trim();
     const code=direct && /^link zoom ([0-9a-f]{32})$/i.exec(q);

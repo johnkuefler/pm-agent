@@ -33,10 +33,15 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   }
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
-  async function project(p,signal) {
-    const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users',{signal});
+  async function project(p,signal,question="") {
+    const deadlines = /\bnext\b.{0,30}\b(?:due|deadline|upcoming)|\b(?:due|coming up) next\b/i.test(question);
+    const today = require('../../lib/scheduling').agencyCalendar(new Date(now())).today;
+    const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
+    const window = deadlines ? '&includeCompletedTasks=false&orderBy=taskduedate&orderMode=asc&dueAfter=' + yesterday : '';
+    const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users'+window,{signal});
     const rows=(data.tasks||[]).filter(t=>sharedTask(t,data.included?.tasklists,p.id) && safe(t.name))
-      .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+      .filter(t=>!deadlines || t.dueDate && t.dueDate.slice(0,10)>=today && t.status!=='completed')
+      .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
     const lines=rows.slice(0,6).map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
@@ -131,8 +136,8 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     }
   }
   return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
-    async currentSections(sections,client,signal) {
-      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal) : s));
+    async currentSections(sections,client,signal,question) {
+      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question) : s));
     },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},

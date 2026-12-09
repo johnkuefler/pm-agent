@@ -23,7 +23,7 @@ function observeAudience(session, event) {
 function discussionLine(row, audience, financial, allowTranscript) {
   if (!audience?.recording || !financial || row.source !== 'recall' || row.recording_id !== audience.recording ||
       (allowTranscript && !allowTranscript(row.participant_id)) ||
-      !Number.isFinite(row.start_seconds) || !row.text || /^nora(?:\s|$)/i.test(row.speaker)) return '';
+      !Number.isFinite(row.start_seconds) || !row.text || /^nora(?:\s*\((?:ai assistant|notetaker)\))?$/i.test(row.speaker)) return '';
   const when = Date.parse(row.spoken_at);
   if (!(Number.isFinite(when) ? when >= audience.at : row.start_seconds >= audience.since) ||
       financial(row.speaker + ' ' + row.text)) return '';
