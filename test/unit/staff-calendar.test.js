@@ -88,7 +88,7 @@ test('Slack examples route, a private proposal needs the same requester, and rep
   assert.equal(calendarIntent('Move the Teamwork task to Friday'),false);
   let commits = 0;
   const api = { listTool: { definition:{name:'calendar_list_events'},execute:async()=>({events:[{id:'event'}]}) },
-    busyTool:{definition:{name:'calendar_get_free_busy'}}, proposal:async()=>({action:'cancel',description:'Cancel “Fixture”',interactionRef:'one'}),
+    busyTool:{definition:{name:'calendar_get_free_busy',input_schema:{properties:{}}}}, proposal:async()=>({action:'cancel',description:'Cancel “Fixture”',interactionRef:'one'}),
     commit:async()=>{ commits++;return {}; } };
   const feature = createStaffScheduling({store:memory(), access:{calendarAttendee:async u=>u==='guest'?null:u},
     serialize:(_,fn)=>fn(), financial:()=>false, financialApproved:()=>false, model:()=>'', actorFor:e=>'T/'+e.user,
@@ -123,4 +123,16 @@ test('Slack names resolve to staff mailboxes using current verified bindings eve
   assert.equal((await find()).length,1);
   member.is_restricted = true;
   assert.deepEqual(await find(),[]);
+});
+
+test('shared openings intersect both Google busy calendars before formatting in Central time', () => {
+  const { calendarOpenings } = require('../../src/integrations/calendar-openings');
+  const block = (start,end) => ({ start:'2026-12-10T'+start+'Z', end:'2026-12-10T'+end+'Z' });
+  const data = {time_min:'2026-12-10T21:45:00Z', time_max:'2026-12-10T23:00:00Z', calendars:{
+    primary:{errors:[],busy:[block('21:45','22:00')]}, guest:{errors:[],busy:[block('22:00','22:30')]}}};
+  const {slots} = calendarOpenings(data,{duration_minutes:15},0);
+  assert.deepEqual(slots.map(s=>s.start),['2026-12-10T22:30:00.000Z','2026-12-10T22:45:00.000Z']);
+  assert.match(slots[0].label,/4:30 PM CST/);
+  data.calendars.guest.errors.push({reason:'forbidden'});
+  assert.throws(()=>calendarOpenings(data,{},0),/incomplete/);
 });

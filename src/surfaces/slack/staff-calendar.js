@@ -1,6 +1,7 @@
 'use strict';
 
 const { keyFor } = require('../../runtime/collaboration-store');
+const { calendarOpenings } = require('../../integrations/calendar-openings');
 const { signedActor } = require('./drive-pdfs');
 const { staffCalendar } = require('../../integrations/staff-calendar');
 const { isCalendarEdit } = require('./conversation-policy');
@@ -59,10 +60,17 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
       await session({ turns: [{ role: 'user', content: text }, { role: 'assistant', content: receipt }] });
       return receipt;
     }
-    let proposed;
+    let proposed, openingReply;
     const seen = new Set();
     const availability = new Set();
-    const tools = [api.listTool, api.busyTool, {
+    const freeBusy = { ...api.busyTool, definition: { ...api.busyTool.definition,
+      description: 'Find verified openings across all named calendars. Supply the requested duration, the search dates and the verified guest addresses. Restrict search bounds for morning or afternoon requests.',
+      input_schema: { ...api.busyTool.definition.input_schema, properties: {
+        ...api.busyTool.definition.input_schema.properties,
+        duration_minutes: { type:'integer', minimum:1, maximum:1440, description:'Requested meeting length. Defaults to 30.' },
+        include_outside_business_hours: { type:'boolean', description:'True when the requester asks for evening, weekend or a specific time outside business hours.' },
+      } } } };
+    const tools = [api.listTool, freeBusy, {
       definition: { name: 'calendar_find_teammate', description: 'Look up a named staff guest before checking availability or preparing an invitation.',
         input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
       execute: ({ name }) => access.calendarGuests(name, team),
@@ -85,8 +93,15 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
         if (!financialApproved(user)) result.events = result.events.filter(ev => !financial(ev.summary));
         for (const ev of result.events) seen.add(ev.id);
       }
-      if (t === api.busyTool && Object.values(result.calendars).every(c => !c.busy.length))
-        availability.add(slot(input.time_min, input.time_max, input.attendee_emails));
+      if (t === freeBusy) {
+        const allFree = Object.values(result.calendars).every(c => !c.busy.length);
+        if (allFree) availability.add(slot(input.time_min, input.time_max, input.attendee_emails));
+        const { duration, slots } = calendarOpenings(result, input);
+        const who = ['you', ...(input.attendee_emails || [])].join(' and ');
+        openingReply = slots.length ? 'I found ' + duration + ' minutes free for ' + who + ' on ' + slots[0].label + '.' :
+          'I found no shared ' + duration + '-minute opening for ' + who + ' in that window.';
+        return { calendars_checked: who, entire_window_free: allFree, duration_minutes:duration, openings:slots };
+      }
       return result;
     }]));
     const history = active && hash === state.hash ? state.turns || [] : [];
@@ -104,6 +119,7 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
       'anthropic-version': '2023-06-01' } }, executors, 8, { deadlineMs: 55000, terminalToolNames: ['calendar_propose'], origin: { kind: 'slack', channel: e.channel, requester: user } });
     let reply = proposed ? proposed.description + '? Reply “yes” to confirm.' :
       response.data.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Which meeting or time should I check?';
+    if (!proposed && openingReply) reply = openingReply;
     if (!financialApproved(user) && financial(reply)) {
       proposed = null;
       reply = 'That calendar result includes restricted financial information. Try a narrower request.';
