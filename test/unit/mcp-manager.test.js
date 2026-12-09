@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('../helpers/wait-for-test-timeouts')();
 const { createMcpManager } = require('../../src/mcp/manager');
 const { knowledgeService } = require('../../src/runtime/knowledge-service');
 

@@ -123,6 +123,8 @@ test('second requester moves their event only into newly free time and cannot ed
 test('duration-first requests route to calendar availability without calendar keywords', () => {
   for (const request of [
     'Find me 15 minutes free tomorrow morning',
+    'Got 15 minutes for me tomorrow morning?',
+    'Do we have half an hour on Friday?',
     'Can you find me 15 minutes free tomorrow morning for kickoff prep?',
     'Find us 30 mins next week',
     'Find me an hour with Gracie on Friday',
@@ -130,6 +132,7 @@ test('duration-first requests route to calendar availability without calendar ke
   ]) assert.equal(calendarIntent(request), true, request);
   for (const request of [
     'Find me 15 minutes of kickoff footage',
+    'Got 15 minutes of kickoff footage?',
     'We spent 15 minutes free writing yesterday',
     'Find me 15 minutes free parking downtown',
     'Find me 15 minutes free tomorrow for a Teamwork task',

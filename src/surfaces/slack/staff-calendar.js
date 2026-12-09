@@ -12,7 +12,7 @@ function calendarIntent(text) {
   const findTime = /\b(?:find (?:us |me )?(?:a |some )?(?:time|slot)|free time|when (?:am i|are .{1,55}?) (?:both |all )?(?:free|available)|when can (?:we|i) meet|(?:am i|is .{1,30}) (?:free|available) (?:on|at|today|tomorrow)|availability\b.{0,35}\b(?:meet|next week|tomorrow|calendar))\b/i;
   const changeMeeting = /\b(?:book|cancel|move|reschedule|schedule|set up|push back)\b.{0,100}\b(?:meetings?|sync|calls?|appointment|check-in|standup|catch-up|kickoff|1:1|minutes? with|time with)\b/i;
   // A duration can stand in for "a slot". Require a scheduling cue so requests for timed media stay in chat.
-  const durationRequest = /\bfind\s+(?:(?:me|us)\s+)?(?:\d+\s*(?:mins?|minutes?|hrs?|hours?)|(?:an?|half an|one)\s+hour)\b/i.exec(text);
+  const durationRequest = /\b(?:find\s+(?:(?:me|us)\s+)?|(?:got|have you got|do (?:i|we|you) have)\s+)(?:\d+\s*(?:mins?|minutes?|hrs?|hours?)|(?:an?|half an|one)\s+hour)\b(?:\s+for (?:me|us)\b)?/i.exec(text);
   const schedulingCue = /^(?:\s+(?:free|open|available)\b)?\s+(?:today|tomorrow|this|next|on|at|before|after|between|with|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|^\s+(?:free|open|available)\s*[?!.]*\s*$/i;
   const findDuration = durationRequest && schedulingCue.test(text.slice(durationRequest.index + durationRequest[0].length));
   return isCalendarEdit(text) || ownAgenda.test(text) || findTime.test(text) || findDuration || changeMeeting.test(text);

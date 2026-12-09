@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('../helpers/wait-for-test-timeouts')();
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('../helpers/wait-for-test-timeouts')();
 const { createOperationStore, emptyState } = require('../../src/runtime/operation-store');
 const db = require('../../db');
 
