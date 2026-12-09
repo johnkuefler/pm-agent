@@ -9,7 +9,7 @@ function asksDiscussion(question, followup = false) {
 }
 
 async function answerDiscussion(question, excerpts, history, signal, financial, post = axios.post) {
-  const missing = { text: "I don't have enough of this call's transcript to verify that.", sources: [] };
+  const missing = { text: "I don't have enough discussion from the current audience to verify that.", sources: [] };
   if (!excerpts) return missing;
   const {data} = await post('https://api.anthropic.com/v1/messages', {
     model: 'claude-haiku-4-5-20251001', max_tokens: 260,

@@ -10,6 +10,7 @@ const briefKey = id => keyFor('agencybrief',id);
 const {locked,sharedTask}=require('../../integrations/teamwork-visibility');
 const clean = text => String(text || '').replace(/\s+/g,' ').trim();
 const wordMatch = (text, name) => (' '+norm(text)+' ').includes(' '+norm(name)+' ');
+const asksNextDue = q => /\bnext\b.{0,30}\b(?:due|deadline|upcoming)|\b(?:due|coming up) next\b/i.test(q);
 
 function matchClient(text, clients, short=false) {
   const tokens=String(text).match(/[\p{L}0-9]+/gu)||[], phrase=norm(text);
@@ -34,7 +35,7 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
   async function project(p,signal,question="") {
-    const deadlines = /\bnext\b.{0,30}\b(?:due|deadline|upcoming)|\b(?:due|coming up) next\b/i.test(question);
+    const deadlines = asksNextDue(question);
     const today = require('../../lib/scheduling').agencyCalendar(new Date(now())).today;
     const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
     const window = deadlines ? '&includeCompletedTasks=false&orderBy=taskduedate&orderMode=asc&dueAfter=' + yesterday : '';
@@ -152,4 +153,4 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
       return {...b,sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};
     }};
 }
-module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked};
+module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked,asksNextDue};
