@@ -1,30 +1,30 @@
 'use strict';
-const {createHash,randomBytes}=require('node:crypto');
+const {randomBytes}=require('node:crypto');
 const axios=require('axios');
 const {keyFor}=require('../collaboration-store');
-const {teamworkPages}=require('./agency-directory');
-const digest=s=>createHash('sha256').update(s).digest('hex');
+const {staffDirectory,verifiedMember}=require('../../integrations/staff-directory');
 const accountKey=z=>keyFor('zoomidentity',z);
 
 function agencyAccess({db,store,slack,twGet,now=Date.now}) {
   const roster=()=>db.getState('agency-staff-directory');
-  async function staff(ids,team) {
-    if(!ids.length || ids.length>200)return false;
-    const bindings=await roster();if(!bindings || team!==bindings.workspace)return false;
-    const {rows}=await teamworkPages(twGet,'/projects/api/v3/people.json','people');
-    const people=new Map(rows.filter(p=>p.inOwnerCompany && !p.deleted && !p.isClientUser && !p.isServiceAccount &&
-      typeof p.email==='string' && p.email.toLowerCase().endsWith('@limelightmarketing.com')).map(p=>[digest(p.email.toLowerCase().trim()),p]));
-    for(let i=0;i<ids.length;i+=5) {
-      const checks=await Promise.all(ids.slice(i,i+5).map(async id=>{
-        const {user:u}=await slack('users.info',{user:id},'get');
-        if(!u || u.id!==id || u.team_id!==team || u.deleted || u.is_bot || u.is_app_user || u.is_restricted || u.is_ultra_restricted || !u.is_email_confirmed)return false;
-        if(u.profile?.email) return people.has(digest(u.profile.email.trim().toLowerCase()));
-        const entry=bindings.ids[id];
-        return Boolean(entry && u.updated===entry.updated && people.get(entry.hash)?.id===entry.person);
+  async function verifiedStaff(ids,team) {
+    if (!ids.length || ids.length>200 || !team) return null;
+    const bindings=await roster();
+    if (bindings?.workspace!==team) return null;
+    const people=await staffDirectory(twGet);
+    const members=[];
+    for (let i=0;i<ids.length;i+=5) {
+      const batch=await Promise.all(ids.slice(i,i+5).map(async id=>{
+        const {user}=await slack('users.info',{user:id},'get');
+        return verifiedMember(user,id,team,bindings,people);
       }));
-      if(checks.includes(false))return false;
+      if (batch.includes(null)) return null;
+      members.push(...batch);
     }
-    return true;
+    return members;
+  }
+  async function staff(ids,team) {
+    return Boolean(await verifiedStaff(ids,team));
   }
   async function slackAudience(origin,bot) {
     if(origin.direct)return await staff([origin.user],origin.team)?[origin.user]:[];
@@ -65,12 +65,8 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
     return await staff(users,team)?users:[];
   }
   async function calendarAttendee(user,team) {
-    if(!await staff([user],team))return null;
-    const {user:profile}=await slack('users.info',{user},'get');
-    if(profile?.id!==user || profile.team_id!==team || profile.deleted || !profile.is_email_confirmed)return null;
-    const entry=(await roster())?.ids?.[user];
-    return profile.profile?.email ? digest(profile.profile.email.toLowerCase().trim()) :
-      entry && entry.updated===profile.updated ? entry.hash : null;
+    const members=await verifiedStaff([user],team);
+    return members?.[0].hash || null;
   }
   const calendarGuests = (query,team) => require('../../integrations/calendar-guests').calendarGuests({query,team,twGet,slack,roster});
   return {staff,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
