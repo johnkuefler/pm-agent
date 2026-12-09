@@ -1147,7 +1147,7 @@ function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
     },
     recording_config: {
       transcript: {
-        provider: { recallai_streaming: { mode: 'prioritize_accuracy' } }
+        provider: { recallai_streaming: { mode: 'prioritize_low_latency', language_code: 'en' } }
       },
       realtime_endpoints: [
         { type: 'webhook', url: `${SERVER_URL}/webhook/transcript`, events: ['transcript.data'] },
