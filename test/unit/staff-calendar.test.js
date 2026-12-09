@@ -124,6 +124,7 @@ test('duration-first requests route to calendar availability without calendar ke
   for (const request of [
     'Find me 15 minutes free tomorrow morning',
     'Got 15 minutes for me tomorrow morning?',
+    'Can you hold that slot for a quick QA sync, just me?',
     'Do we have half an hour on Friday?',
     'Can you find me 15 minutes free tomorrow morning for kickoff prep?',
     'Find us 30 mins next week',
@@ -158,6 +159,11 @@ test('Slack examples route, a private proposal needs the same requester, and rep
   const msg = (text,user='A',type='im') => feature.handle({text,user,channel:'D',channel_type:type,type:'message',ts:String(++tick)},{});
   assert.equal(await msg('what’s on my calendar?','A','mpim'),null);
   assert.match(await msg('what’s on my calendar?','guest'),/verify/);
+  assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
+  assert.match(await msg('Same time every other week'),/one occurrence/);
+  assert.equal(await msg('yes'),null);
+  assert.equal(commits,0);
+  assert.match(await msg('Book a QA sync every other Friday at noon'),/whole series/);
   assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
   assert.equal(await msg('yes','B'),null);
   assert.equal(commits,0);

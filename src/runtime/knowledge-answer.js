@@ -49,7 +49,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   }
   const crossSource = Object.values(require('./brain/internal-context').sourceNames).filter(pattern=>pattern.test(question)).length > 1
     && !/\b(?:not|instead of|rather than)\b/i.test(question);
-  const wantsWiki = !crossSource && spoken && /\bwikis?\b/i.test(question) && (!/\b(?:teamwork|confluence)\b/i.test(question)
+  const wantsWiki = !crossSource && /\bwikis?\b/i.test(question) && (!/\b(?:teamwork|confluence)\b/i.test(question)
     || /\b(?:not|instead of|rather than)\s+(?:in |from |using )?(?:teamwork|confluence)\b/i.test(question));
   const previous = history.at(-1);
   const samePage = /\b(?:that|the same|that same|this) (?:page|document|guide|article)\b/i.test(question);
@@ -61,11 +61,17 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const internalQuestion = /\b(?:our|fleet|project|client|task|confluence|wiki|teamwork)\b/i.test(question)
     || scope.resources.some(id=>{ const name=scope.catalog[id]?.clientName || scope.catalog[id]?.vault?.replaceAll('-',' '); return name && normalize(question).includes(normalize(name)); });
   const newsHit = !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
-  const resources = newsHit ? [] : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
+  // A named wiki request in a staff DM can otherwise send every agency vault to tool selection.
+  const namedWikis = wantsWiki ? scope.resources.filter(id => {
+    const resource = scope.catalog[id];
+    const name = resource.clientName || resource.vault?.replaceAll('-', ' ');
+    return resource.type === 'wiki' && name && normalize(question).includes(normalize(name));
+  }) : [];
+  const resources = newsHit ? [] : namedWikis.length ? namedWikis : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
     !wantsMeeting || ['wiki','meeting'].includes(scope.catalog[id].type));
   if (!resources.length && wantsConfluence) return { text: spoken ? 'There are no Confluence pages shared with this call.' : 'There are no Confluence pages shared with this conversation.', sources: [] };
   if (!resources.length && (wantsWiki || wantsMeeting)) return { text: wantsWiki
-    ? 'This call has no shared client wiki. I can check in your Slack DM if you have access there.'
+    ? (spoken ? 'This call has no shared client wiki. I can check in your Slack DM if you have access there.' : 'There is no client wiki shared with this conversation.')
     : 'This call has no shared meeting records or client wiki to check.', sources: [] };
   const catalog = resources.map(id => ({ resource: id, source: scope.catalog[id].type, title: scope.catalog[id].title,
     searchFirst: scope.catalog[id].type === 'wiki' || (scope.catalog[id].type === 'confluence' && !scope.catalog[id].pageId) })).filter(row => !financial(JSON.stringify(row)));
@@ -115,6 +121,8 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
     Array.isArray(pair) && (pair[0] === 'public-ai-news' || scope.resources.includes(pair[0]))));
   const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];
   const system = [
+    /\b(?:known for|sell(?:s)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|sales ranking)\b/i.test(question)
+      ? 'Distinguish established products and results from proposed marketing work. A plan for a product page cannot establish customer reputation. A bestseller mention does not establish sales volume or a reporting period. Identify exactly what the source supports.' : '',
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet runs for reported agent activity, Teamwork for task ownership and deadlines, and documents for process or history. Attribute each part. Only claim coverage of the records supplied and identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : expression?.().instruction || '',
