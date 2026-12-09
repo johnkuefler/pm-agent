@@ -45,6 +45,6 @@ function publicNews({ store, db, directory, fetchFeed = fetchStories, expandStor
     await hydrate();
     for (const [i,r] of results.entries()) if (r.status==='rejected') logger.warn('Public news refresh failed for '+feeds[i][0]+': '+String(r.reason?.message).slice(0,120));
   }
-  return { tick, hydrate, lookup:(text,prior)=>index.lookup(text,prior), size:()=>index.size };
+  return { tick, hydrate, lookup:(text,prior,partial)=>index.lookup(text,prior,partial), size:()=>index.size };
 }
 module.exports = { publicNews };
