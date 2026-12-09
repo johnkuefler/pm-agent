@@ -107,3 +107,20 @@ test('Slack examples route, a private proposal needs the same requester, and rep
   assert.match(await msg('yes'),/Canceled/);
   assert.equal(commits,1);
 });
+
+
+test('Slack names resolve to staff mailboxes using current verified bindings even when directory surnames differ', async () => {
+  const { calendarGuests } = require('../../src/integrations/calendar-guests');
+  const person = { id: 23, email: 'member@limelightmarketing.com', inOwnerCompany: true, firstName: 'Sam', lastName: 'Former' };
+  const member = { id:'U1', team_id:'T', real_name:'Sam Current', is_email_confirmed:true, updated:10 };
+  const binding = { hash:digest(person.email), person:23, updated:10 };
+  const find = () => calendarGuests({ query:'Sam Current', team:'T', twGet:async()=>({people:[person]}),
+    slack:async()=>({members:[member]}), roster:async()=>({workspace:'T', ids:{U1:binding}}) });
+  assert.deepEqual(await find(),[{name:'Sam Current',email:person.email}]);
+  member.updated++;
+  assert.deepEqual(await find(),[]);
+  member.profile = {email:person.email};
+  assert.equal((await find()).length,1);
+  member.is_restricted = true;
+  assert.deepEqual(await find(),[]);
+});

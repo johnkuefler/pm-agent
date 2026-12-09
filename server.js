@@ -1311,7 +1311,7 @@ const requesterDriveAuth = require('./src/integrations/requester-drive-auth').dr
 });
 const staffScheduling = require('./src/surfaces/slack/staff-calendar').createStaffScheduling({
   store: collaboration.store, access: collaboration.access, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
-  model: slackResponseModel, loop: runClaudeToolLoop, twGet: twApiGet, serialize: withSlackSessionLock,
+  model: slackResponseModel, loop: runClaudeToolLoop, serialize: withSlackSessionLock,
   financial: containsFinancialContent, financialApproved: isFinancialApproved,
 });
 const pdfFiling = require('./src/surfaces/slack/drive-pdfs');

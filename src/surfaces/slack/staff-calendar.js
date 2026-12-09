@@ -4,7 +4,6 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { signedActor } = require('./drive-pdfs');
 const { staffCalendar } = require('../../integrations/staff-calendar');
 const { isCalendarEdit } = require('./conversation-policy');
-const { teamworkPages } = require('../../runtime/brain/agency-directory');
 
 function calendarIntent(text) {
   if (/\b(?:teamwork|tasks?|to-?do|editorial calendar|content calendar)\b/i.test(text)) return false;
@@ -16,7 +15,7 @@ function calendarIntent(text) {
 const continuation = /^(?:(?:yes|no|never mind|nevermind|stop|now move|now cancel|actually|book|cancel|move|make it|reschedule|that|the (?:first|second|third|last)|what about|how about|instead|with |tomorrow|next |monday|tuesday|wednesday|thursday|friday|\d{1,2}(?::|\s?[ap]m))\b|[^ ]+@[^ ]+\.[^ ]+)/i;
 const confirm = /^(?:yes(?: please)?|confirm(?: calendar)?|go ahead|do it|looks good|book it|please do)[.! ]*$/i;
 
-function createStaffScheduling({ store, access, redirect, model, loop, twGet, financial, financialApproved,
+function createStaffScheduling({ store, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
   calendar = staffCalendar, serialize, actorFor = signedActor }) {
   async function run(e, actor, stateKey, text, explicit) {
@@ -66,14 +65,7 @@ function createStaffScheduling({ store, access, redirect, model, loop, twGet, fi
     const tools = [api.listTool, api.busyTool, {
       definition: { name: 'calendar_find_teammate', description: 'Look up a named staff guest before checking availability or preparing an invitation.',
         input_schema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
-      execute: async ({ name }) => {
-        const query = String(name || '').trim().toLowerCase();
-        if (query.length < 2) return [];
-        const { rows } = await teamworkPages(twGet, '/projects/api/v3/people.json', 'people');
-        return rows.filter(p => p.inOwnerCompany && !p.isClientUser && !p.deleted && !p.isServiceAccount && p.email)
-          .map(p => ({ name: [p.firstName, p.lastName].filter(Boolean).join(' '), email: p.email }))
-          .filter(p => p.name.toLowerCase().includes(query) || p.email.toLowerCase() === query).slice(0, 8);
-      },
+      execute: ({ name }) => access.calendarGuests(name, team),
     }, {
       definition: { name: 'calendar_propose', description: 'Prepare one requested booking, move, or cancellation for confirmation in this DM. For a new booking check availability for the exact slot first. Use an ID found this turn for moves and cancellations.',
         input_schema: { type: 'object', properties: { action: { enum: ['book','move','cancel'], type: 'string' },
