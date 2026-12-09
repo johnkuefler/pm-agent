@@ -317,6 +317,7 @@ test('rapid follow-ups use the current workflow even before an answer has been d
     store: { read: async () => record, update: async (_, fn) => { record = fn(record) || record; } } });
   const route = (ts,text) => c.knowledgeTurn(origin, { ts: String(ts), type: 'message', text });
   assert.equal(await route(10, 'How do we kick off a client?'), true);
+  assert.equal(await route(10.5, 'And who sends the calendar invite? Does that same page say?'), true);
   assert.equal(await route(11, 'And who owns that?'), true);
   assert.equal(await route(12, 'Can you make the notes a subtask of my handoff review?'), false);
   assert.equal(await route(13, 'What does it show now?'), false);
