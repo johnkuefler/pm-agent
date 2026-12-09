@@ -515,3 +515,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
 }
 
 module.exports = { AUTH_TYPES, SLOW_NAME, createMcpManager, validateMcpUrl, urlHint, sanitizeHeaders, toolIsAllowed, toolIsDeferred };
+module.exports.credentialCipher = secret => {
+  const key = deriveKey(secret);
+  return { seal: data => encryptObject(data, key), open: data => decryptObject(data, key) };
+};
