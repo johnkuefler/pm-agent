@@ -36,7 +36,14 @@ async function directory({call, twGet, financial, signal}) {
     await Promise.all(agents.agents.slice(i,i+5).map(async a=>{
       const r=names.get(norm(a.client));
       if (!r || !safeSlug(a.slug)) return;
-      const detail=await invoke('fleet','agent_detail',{slug:a.slug});
+      let detail;
+      try { detail=await invoke('fleet','agent_detail',{slug:a.slug}); }
+      catch {
+        signal?.throwIfAborted();
+        // The listing still authenticates the agent and its client when the optional bundle audit fails.
+        r.agents.push({slug:a.slug,project:''});
+        return;
+      }
       if (detail.slug!==a.slug || detail.client!==r.name) throw new Error('Fleet identity changed');
       const id=String(detail.teamwork?.projectId || '');
       r.agents.push({slug:a.slug,project:id});
