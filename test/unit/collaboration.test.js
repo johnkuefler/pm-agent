@@ -396,10 +396,19 @@ test('a slow project reader gets a spoken timeout and a slow chat receipt cannot
 test('a named Slack wiki question uses the requested vault under the current grants', async () => {
   const catalog = { candles: { type: 'wiki', vault: 'creative-candles' }, other: { type: 'wiki', vault: 'another-client' }, work: { type: 'teamwork' } };
   await answerKnowledge({ question: 'What does the Creative Candles wiki say sells best?', financial: () => false,
-    scopeNow: () => ({ revision: 'one', resources: Object.keys(catalog), catalog }), lookup: assert.fail,
+    scopeNow: () => ({ revision: 'one', resources: Object.keys(catalog), catalog }),
+    lookup: async (_, args) => {
+      assert.equal(args.resource, 'candles');
+      if (args.search === 'best sellers') return [{ documentId: 'products.md' }];
+      assert.equal(args.documentId, 'products.md');
+      return { ...args, source: 'wiki', title: 'Products', content: 'Tapers are best sellers.', url: 'https://example.org/products' };
+    },
     post: async (_, body) => {
-      assert.deepEqual(JSON.parse(body.messages[0].content).catalog.map(r => r.resource), ['candles']);
-      return { data: { content: [{ type: 'text', text: JSON.stringify({ kind: 'unavailable', answer: 'I could not verify the ranking.', citations: [] }) }] } };
+      const context = JSON.parse(body.messages[0].content);
+      assert.deepEqual(context.catalog.map(r => r.resource), ['candles']);
+      assert.equal(context.recentPages[0].content, 'Tapers are best sellers.');
+      assert.equal(body.tools, undefined);
+      return { data: { content: [{ type: 'text', text: JSON.stringify({ kind: 'fact', answer: 'The wiki lists tapers as best sellers.', citations: [1] }) }] } };
     } });
 });
 

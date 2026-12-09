@@ -98,14 +98,23 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const fixedGrants = wantsConfluence ? resources.filter(id => scope.catalog[id].pageId) : [];
   const fixedPages = fixedGrants.length <= 3 ? fixedGrants.map(id => [id, 'record']) : [];
   const indexed = newsHit ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
-  const selected = [...fixedPages,...briefs,...priorIds,...indexed,...projectIds].filter(pair=>Array.isArray(pair) && resources.includes(pair[0]));
+  // Wiki search is literal. A customer asking what sells the most rarely says "best sellers".
+  const productRanking = /\b(?:sell(?:s|ing)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|top[ -]selling)\b/i.test(question);
+  let productPages = [];
+  if (productRanking && wikiIds.length === 1) {
+    try {
+      const matches = await lookup(scopeNow, { resource: wikiIds[0], search: 'best sellers' }, signal);
+      productPages = matches.slice(0, 3).map(hit => [wikiIds[0], hit.documentId]);
+    } catch { check(); }
+  }
+  const selected = [...productPages,...fixedPages,...briefs,...priorIds,...indexed,...projectIds].filter(pair=>Array.isArray(pair) && resources.includes(pair[0]));
   const unique = [...new Map(selected.map(pair=>[JSON.stringify(pair),pair])).values()].slice(0,9);
   const refreshed = await Promise.allSettled(unique
     .map(([resource, documentId]) => lookup(scopeNow, { resource, documentId }, signal)));
   check();
   const recentPages = refreshed.filter(row => row.status === 'fulfilled' && row.value?.content)
     .map(row => cite(indexed.length && !(wantsConfluence && row.value.content.length <= 4000)
-      ? require('./brain/evidence-excerpt').excerpt(row.value,question) : row.value));
+      ? require('./brain/evidence-excerpt').excerpt(row.value,productRanking ? question + ' best sellers' : question) : row.value));
   if (newsHit) for (const source of newsHit.sources) recentPages.push(cite({ resource:'public-ai-news',
     documentId:source.url, title:source.title, content:newsHit.evidence, updated:newsHit.published, url:source.url }));
   // A general update already has verified full pages. Repeated model-selected searches used
@@ -116,7 +125,8 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const askedTypes = Object.entries(require('./brain/internal-context').sourceNames).filter(([,pattern])=>pattern.test(question)).map(([type])=>type);
   const readyForSynthesis = indexed.length && crossSource && askedTypes.every(type=>sourcedTypes.has(type));
   const fixedOnly = fixedPages.length === resources.length && covered(fixedPages);
-  const needsTools = !readyForSynthesis && !summarizeBriefs && !fixedOnly && !(broadUpdate && covered(projectIds));
+  const rankingEvidence = productPages.length && recentPages.some(page => page.source === 'wiki' && /\bbest[ -]?sell(?:ing|ers?)\b/i.test(page.content));
+  const needsTools = !rankingEvidence && !readyForSynthesis && !summarizeBriefs && !fixedOnly && !(broadUpdate && covered(projectIds));
   const compatible = history.every(turn => !Array.isArray(turn?.sources) || turn.sources.every(pair =>
     Array.isArray(pair) && (pair[0] === 'public-ai-news' || scope.resources.includes(pair[0]))));
   const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];

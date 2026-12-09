@@ -172,6 +172,33 @@ test('Slack examples route, a private proposal needs the same requester, and rep
 });
 
 
+test('holding the offered slot can prepare a booking even when part of the search window is occupied', async () => {
+  const start = '2099-01-05T16:00:00Z', middle = '2099-01-05T16:30:00Z', end = '2099-01-05T17:00:00Z';
+  const busy = {time_min:start, time_max:end, calendars:{primary:{errors:[], busy:[{start,end:middle}]}}};
+  let proposed = 0;
+  const api = {listTool:{definition:{name:'calendar_list_events'}},
+    busyTool:{definition:{name:'calendar_get_free_busy',input_schema:{properties:{}}},execute:async()=>busy},
+    proposal:async(action,input)=>{ proposed++; assert.equal(Date.parse(input.start),Date.parse(middle));
+      return {action,description:'Book “QA sync”'}; },commit:assert.fail};
+  const service = createStaffScheduling({store:memory(), access:{calendarAttendee:async u=>u}, serialize:(_,fn)=>fn(),
+    financial:()=>false,financialApproved:()=>false,model:()=>'',actorFor:e=>'T/'+e.user,auth:{token:async()=>'fixture'},
+    calendar:()=>api,loop:async(req,_,tools)=>{
+      const result = await tools.calendar_get_free_busy({time_min:start,time_max:end,duration_minutes:15,include_outside_business_hours:true});
+      if (req.messages.at(-1).content.includes('hold')) {
+        assert.match(req.system,/Previously offered opening/);
+        const slot=result.openings[0];
+        await tools.calendar_propose({action:'book',start:slot.start,end:slot.end,summary:'QA sync'});
+      }
+      return {response:{data:{content:[]}}};
+    }});
+  let ts=0;
+  const send=text=>service.handle({text,type:'message',channel_type:'im',user:'B',channel:'D',ts:String(++ts)},{});
+  assert.match(await send('Got 15 minutes for me tomorrow morning?'),/15 minutes free/);
+  assert.match(await send('Can you hold that slot for a QA sync, just me?'),/Book.*Reply.*confirm/);
+  assert.match(await send('Never mind.'),/left the meeting/);
+  assert.equal(proposed,1);
+});
+
 test('Slack names resolve to staff mailboxes using current verified bindings even when directory surnames differ', async () => {
   const { calendarGuests } = require('../../src/integrations/calendar-guests');
   const person = { id: 23, email: 'member@limelightmarketing.com', inOwnerCompany: true, firstName: 'Sam', lastName: 'Former' };
