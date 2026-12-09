@@ -1147,7 +1147,7 @@ function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
     },
     recording_config: {
       transcript: {
-        provider: { assembly_ai_v3_streaming: { speech_model: 'universal-streaming-english' } }
+        provider: { recallai_streaming: { mode: 'prioritize_accuracy' } }
       },
       realtime_endpoints: [
         { type: 'webhook', url: `${SERVER_URL}/webhook/transcript`, events: ['transcript.data'] },

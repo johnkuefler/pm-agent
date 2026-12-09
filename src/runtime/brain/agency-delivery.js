@@ -45,12 +45,19 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
         pages.push(...await history.pages(brief.meetings,first.users,signal));
     }
     if(!pages.length)return {text:first.staff?'There are no current shareable source records for this client.':denied,sources:[]};
-    const evidence=selected(pages);
+    const deadlines=pages.filter(s=>s.type==='teamwork' && Object.hasOwn(s,'nextDue'));
+    const evidence=deadlines.length ? deadlines : selected(pages);
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
     const topic = q.toLowerCase().replace(client.name.toLowerCase(),'').replace(/[?.!,]/g,'').replace(/\s+/g,' ').trim();
     const broad = /^(?:(?:give me|show me|what is|whats|what's) (?:the )?(?:client )?(?:brief|status)|catch me up(?: on)?|(?:(?:client|current) )?brief|what(?:'s| is) going on(?: with)?)$/.test(topic);
     const canReuse=broad && !hist && fingerprint(evidence)===brief.hash && brief.summary;
-    const summary=canReuse || await synthesize(client.name,evidence,financial,signal,q);
+    let summary;
+    if(deadlines.length) {
+      const nearest=deadlines.filter(s=>s.nextDue).sort((a,b)=>a.nextDue.date.localeCompare(b.nextDue.date))[0];
+      const task=nearest?.nextDue;
+      summary=task ? {text:task.name+' is due '+task.date+(task.owners?' ('+task.owners+')':'')+'.',refs:[evidence.indexOf(nearest)]}
+        : {text:'I found no upcoming dated task in the shared Teamwork records I checked.',refs:[0]};
+    } else summary=canReuse || await synthesize(client.name,evidence,financial,signal,q);
     const last=await audience();
     if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
