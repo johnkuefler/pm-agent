@@ -288,6 +288,28 @@ test('client wiki access questions describe only the grants for the current dest
   assert.doesNotMatch(result.text, /private|project/);
 });
 
+test('Slack Confluence questions read fixed grants alongside site search and correct stale unavailability', async () => {
+  const catalog = { guide: { type: 'confluence', pageId: '12', title: 'Kickoff guide' },
+    site: { type: 'confluence', entireSite: true }, tasks: { type: 'teamwork' } };
+  let attempts = 0;
+  const result = await answerKnowledge({ question: 'What should we prepare for kickoff according to Confluence?',
+    scopeNow: () => ({ revision: 'current', resources: Object.keys(catalog), catalog }), financial: () => false,
+    lookup: async (_scope, args) => {
+      assert.deepEqual(args, { resource: 'guide', documentId: 'record' });
+      return { ...args, source: 'confluence', title: 'Kickoff guide', url: 'https://agency.example/guide', content: 'Prepare the deck.' };
+    }, post: async (_url, body) => {
+      const input = JSON.parse(body.messages[0].content);
+      assert.deepEqual(input.catalog.map(r => r.resource), ['guide', 'site']);
+      assert.equal(input.recentPages[0].content, 'Prepare the deck.');
+      assert.ok(body.tools);
+      const reply = attempts++ ? { kind: 'fact', answer: 'Prepare the deck.', citations: [1] }
+        : { kind: 'unavailable', answer: 'Could not read.', citations: [] };
+      return { data: { content: [{ type: 'text', text: JSON.stringify(reply) }] } };
+    } });
+  assert.equal(attempts, 2);
+  assert.equal(result.sources[0].resource, 'guide');
+});
+
 test('rapid follow-ups use the current workflow even before an answer has been delivered', async () => {
   const { scopedConversations } = require('../../src/surfaces/slack/scoped-conversation');
   let record;
