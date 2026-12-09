@@ -107,4 +107,4 @@ function knowledgeMcp(call) {
   };
 }
 
-module.exports = { knowledgeMcp };
+module.exports = { knowledgeMcp, decode };
