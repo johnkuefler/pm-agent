@@ -3,7 +3,7 @@
 const {audit}=require('../source-attestation');
 const {keyFor}=require('../collaboration-store');
 const {fingerprint,selected,summarize}=require('./agency-summary');
-const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|last (?:client )?(?:meeting|call)|past meetings?|what (?:was|did we) (?:say|discuss|decide)|discussed in)\b/i.test(q);
+const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|(?:last|previous|yesterday.s) (?:[\w’'-]+ ){0,5}(?:meeting|call)|past meetings?|what did we (?:say|discuss|decide)|what was (?:discussed|decided)|discussed in)\b/i.test(q);
 function asksBrief(q) {
   return historyQuestion(q) || /\b(?:brief(?:ing)?|rundown|catch me up|update me|status|what.s (?:new|happening|going on|the latest)|what is going on|how (?:are things|is .{1,90} (?:doing|going))|where (?:are we|do things stand)|bring me up to speed)\b/i.test(q);
 }
@@ -31,6 +31,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     const hist=historyQuestion(q);
     let pages;
     if(hist) {
+      if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:denied,sources:[]};
       if(!first.users?.length || first.channel)return {text:none,sources:[]};
       if(!await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
       pages=await history.pages(brief.meetings||[],first.users,signal);
@@ -71,9 +72,10 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     if(!direct && e.type!=='app_mention' && !(prev?.expires>Date.now()))return false;
     const wants=asksBrief(q);
     if(!code && !wants)return false;
+    if(!code)await briefs.warm();
     const client=briefs.client(q) || (prev?.expires>Date.now() && /^(?:and |what about|what did we|what was|any |what.s in|what happened|what were)/i.test(q) && briefs.client(prev.clientName)) ||
       (direct && /\b(?:my meeting history|my last (?:call|meeting)|meetings? I attended)\b/i.test(q) && {id:'meetings',name:'My meetings'});
-    if(!code && !client && !/\b(?:client brief|meeting history|private meeting notes)\b/i.test(q))return false;
+    if(!code && !client && !historyQuestion(q) && !/\bclient brief\b/i.test(q))return false;
     const receipt=keyFor('agencydelivery',[origin.team,origin.channel,e.ts]);
     await serialize(topic,async()=>{
       const claim=await store.update(receipt,v=>v?null:{expires:Date.now()+86400000});

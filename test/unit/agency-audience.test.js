@@ -5,6 +5,8 @@ const {agencyDelivery,readableSection}=require('../../src/runtime/brain/agency-d
 const {fingerprint}=require('../../src/runtime/brain/agency-summary');
 const {zoomAccount,agencyHistory}=require('../../src/runtime/brain/agency-history');
 const {agencyAccess}=require('../../src/runtime/brain/agency-access');
+const {accountKey}=require('../../src/runtime/brain/agency-access');
+const {historyQuestion}=require('../../src/runtime/brain/agency-delivery');
 const client={id:'a',name:'Client A'};
 const source={type:'teamwork',key:'12',title:'Work',url:'https://example.org/work',text:'Page ready.',at:10};
 function delivery(overrides={}) {
@@ -40,4 +42,23 @@ test('public channels and Slack Connect channels cannot inherit staff DM grants'
     const access=agencyAccess({slack:async()=>({channel:{id:'C',...extra}})});
     assert.deepEqual(await access.slackAudience({channel:'C',team:'T',user:'U'},'B'),[]);
   }
+});
+test('natural requests for a named previous meeting enter private history handling',()=>{
+  for(const q of ['What did we decide in the last Martin Dingman meeting?', 'What was decided on the previous client call?'])
+    assert.equal(historyQuestion(q),true);
+});
+test('an older meeting is available to both linked attendees and withheld from a third person',async()=>{
+  const accounts=['zoom-a','zoom-b'];
+  const verified={id:'discussion',verified:true,accounts,refreshAfter:Infinity};
+  const identities=accounts.map((a,i)=>({key:accountKey(a),value:{user:'user'+i}}));
+  let reads=0;
+  const store={scan:async kind=>kind==='attendance'?[{value:verified}]:identities,
+    read:async key=>key.includes(':attendance:')?verified:identities.find(v=>v.key===key)?.value};
+  const history=agencyHistory({store,financial:()=>false,db:{getState:async()=>null,getTranscript:async()=>{
+    reads++;return {ended:'2026-12-01',transcript:[{text:'The team approved the kickoff date.'}]};
+  }}});
+  const both=await history.pages([{id:'discussion'}],['user0','user1']);
+  assert.match(both[0].text,/approved the kickoff date/);
+  assert.deepEqual(await history.pages([{id:'discussion'}],['user0','absent']),[]);
+  assert.equal(reads,1);
 });

@@ -36,7 +36,7 @@ function voiceLookup({ bot, store, scopeNow, answer, send, references, available
     words = (words + event.delta).slice(-2000);
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
-    if (direct && (requestsDocumentRead(words) || confirmation) && available() && canLookup()) {
+    if (direct && (requestsDocumentRead(words) || knownBrief(words) || confirmation) && available() && canLookup()) {
       const revision = scopeNow()?.revision;
       timer = setTimeout(() => {
         if (!available() || !canLookup() || scopeNow()?.revision !== revision) return;

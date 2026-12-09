@@ -105,12 +105,14 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
       ? meetingDmScope(m.origin) && (meetingScope(policy('NORA_MEETING_DM_KNOWLEDGE_POLICY'), meetingRequest, roster()) || meetingDmScope(m.origin))
       : meetingScope(policy(), meetingRequest, roster());
     const agencyRoom = () => briefs.enabled() && m.origin.team === slackPolicy()?.workspace && m.origin.direct;
+    if(agencyRoom())await agency.warm();
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
     const agencyClient = q => agencyRoom() && briefs.asksBrief(q) && agency.client(q);
+    const agencyRequest = q => agencyRoom() && (agencyClient(q) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
     async function voiceAnswer(options) {
       const client=agencyClient(options.question);
-      if(!client)return answer(options);
+      if(!client)return agencyRequest(options.question) ? {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]} : answer(options);
       return briefs.respond(options.question,client,async()=>{
         const current=roster();
         const participants=[...(current?.values() || [])].filter(p=>p.present);
@@ -140,7 +142,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const timer = setTimeout(() => resumeQuiet(key, until).catch(() => {}), 60000);
         timer.unref?.();
       },
-      bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, knownBrief:agencyClient, scopeNow, canLookup,
+      bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, knownBrief:agencyRequest, scopeNow, canLookup,
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');
