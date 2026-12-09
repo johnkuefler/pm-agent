@@ -393,6 +393,16 @@ test('a slow project reader gets a spoken timeout and a slow chat receipt cannot
   }
 });
 
+test('a named Slack wiki question uses the requested vault under the current grants', async () => {
+  const catalog = { candles: { type: 'wiki', vault: 'creative-candles' }, other: { type: 'wiki', vault: 'another-client' }, work: { type: 'teamwork' } };
+  await answerKnowledge({ question: 'What does the Creative Candles wiki say sells best?', financial: () => false,
+    scopeNow: () => ({ revision: 'one', resources: Object.keys(catalog), catalog }), lookup: assert.fail,
+    post: async (_, body) => {
+      assert.deepEqual(JSON.parse(body.messages[0].content).catalog.map(r => r.resource), ['candles']);
+      return { data: { content: [{ type: 'text', text: JSON.stringify({ kind: 'unavailable', answer: 'I could not verify the ranking.', citations: [] }) }] } };
+    } });
+});
+
 test('a spoken client wiki correction reads the wiki and excludes earlier Teamwork evidence', async () => {
   const scope = { revision: 'v', resources: ['w','p'], catalog: {
     w: { type: 'wiki', title: 'Client wiki', briefingPages: ['work.md'] },

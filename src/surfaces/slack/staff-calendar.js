@@ -15,10 +15,12 @@ function calendarIntent(text) {
   const durationRequest = /\b(?:find\s+(?:(?:me|us)\s+)?|(?:got|have you got|do (?:i|we|you) have)\s+)(?:\d+\s*(?:mins?|minutes?|hrs?|hours?)|(?:an?|half an|one)\s+hour)\b(?:\s+for (?:me|us)\b)?/i.exec(text);
   const schedulingCue = /^(?:\s+(?:free|open|available)\b)?\s+(?:today|tomorrow|this|next|on|at|before|after|between|with|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|^\s+(?:free|open|available)\s*[?!.]*\s*$/i;
   const findDuration = durationRequest && schedulingCue.test(text.slice(durationRequest.index + durationRequest[0].length));
-  return isCalendarEdit(text) || ownAgenda.test(text) || findTime.test(text) || findDuration || changeMeeting.test(text);
+  const holdSlot = /\b(?:hold|reserve|block(?: off)?|book)\s+(?:(?:me|us)\s+)?(?:that|the|this|a)\s+(?:time|slot|opening)\b/i;
+  return isCalendarEdit(text) || ownAgenda.test(text) || findTime.test(text) || findDuration || changeMeeting.test(text) || holdSlot.test(text);
 }
 const continuation = /^(?:(?:yes|no|never mind|nevermind|stop|now move|now cancel|actually|book|cancel|move|make it|reschedule|that|the (?:first|second|third|last)|what about|how about|instead|with |tomorrow|next |monday|tuesday|wednesday|thursday|friday|\d{1,2}(?::|\s?[ap]m))\b|[^ ]+@[^ ]+\.[^ ]+)/i;
 const confirm = /^(?:yes(?: please)?|confirm(?: calendar)?|go ahead|do it|looks good|book it|please do)[.! ]*$/i;
+const series = /\b(?:every (?:other |two |2 )?(?:weekday|day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|biweekly|weekly|monthly|daily|recurring)\b/i;
 
 function createStaffScheduling({ store, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
@@ -27,7 +29,9 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
     const state = await store.read(stateKey);
     const active = state?.expires > Date.now();
     if (state?.ts && Number(e.ts) <= Number(state.ts)) return '';
-    if (!explicit && !(active && (continuation.test(text) || confirm.test(text)))) {
+    const seriesEdit = series.test(text) && (/\b(?:book|schedule|hold|create|move|reschedule|cancel|make it|repeat)\b/i.test(text)
+      || (active && /^(?:same time|actually|every |weekly|monthly|biweekly|daily)/i.test(text)));
+    if (!explicit && !(active && (continuation.test(text) || confirm.test(text) || seriesEdit))) {
       if (active) await store.update(stateKey, () => ({ expires: 1 }));
       return null;
     }
@@ -48,9 +52,14 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
       return 'Connect your work calendar once, then ask me again here. <' + link + '|Connect Google Calendar>';
     }
     if (/^connect calendar[.! ]*$/i.test(text)) return 'Your work calendar is connected.';
-    if (pending && /^(?:no|never mind|nevermind|stop)[.! ]*$/i.test(text)) {
+    if (active && /^(?:no|never mind|nevermind|stop)[.! ]*$/i.test(text)) {
       await session({});
-      return 'Okay, I left the meeting as it was.';
+      return pending ? 'Okay, I left the meeting as it was.' : 'Okay.';
+    }
+    // The calendar writer supports one occurrence. Never turn a requested series into a single booking.
+    if (seriesEdit && !/\b(?:just|only) (?:this|that|one|the next) (?:occurrence|meeting|event|instance)\b/i.test(text)) {
+      await session({});
+      return 'I can schedule or change one occurrence at a time. For the whole series, use Google Calendar. Which date should I use if you only want one meeting?';
     }
     const api = calendar({ token, interactionRef: pending && confirm.test(text) ? pending.interactionRef : actor + '/' + e.ts });
     if (confirm.test(text) && !pending && !state?.turns?.length) return null;
