@@ -7,6 +7,13 @@ const {agencyCalendar, localDateAnswer} = require('../../src/lib/scheduling');
 const {asksDiscussion} = require('../../src/surfaces/meeting/discussion-answer');
 const {validateNotes} = require('../../src/surfaces/meeting/assistance-model');
 const {isCalendarEdit} = require('../../src/surfaces/slack/conversation-policy');
+const {targetTaskName} = require('../../src/runtime/brain/agency-brief');
+
+test('Last Call in a named deliverable resolves to the task title',()=>{
+  const client={name:'Sample Client'};
+  assert.equal(targetTaskName('What’s the status of the Sample Client Last Call Late Season Sale Email, and who owns it?',client),'last call late season sale email');
+  assert.equal(targetTaskName('What is the status of our last meeting?',client),'');
+});
 
 test('a status meeting move selects the calendar even after a task turn',()=>{
   assert.equal(isCalendarEdit('Can you move our Sample Client status meeting to Thursday?'),true);

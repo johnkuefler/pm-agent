@@ -29,7 +29,8 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
-    const hist=historyQuestion(q);
+    const target= require('./agency-brief').targetTaskName(q,client);
+    const hist=historyQuestion(q) && !target;
     let pages;
     if(hist) {
       if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:denied,sources:[]};
@@ -39,20 +40,27 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
+      if(target)pages=pages.filter(s=>s.type==='teamwork');
       if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal,q);
-      if(documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
-      if(!first.channel && brief.meetings?.length && first.users?.length && await history.linked(first.users))
+      if(!target && documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
+      if(!target && !first.channel && brief.meetings?.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(brief.meetings,first.users,signal));
     }
     if(!pages.length)return {text:first.staff?'There are no current shareable source records for this client.':denied,sources:[]};
     const deadlines=pages.filter(s=>s.type==='teamwork' && Object.hasOwn(s,'nextDue'));
-    const evidence=deadlines.length ? deadlines : selected(pages);
+    const evidence=target ? pages : deadlines.length ? deadlines : selected(pages);
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
     const topic = q.toLowerCase().replace(client.name.toLowerCase(),'').replace(/[?.!,]/g,'').replace(/\s+/g,' ').trim();
     const broad = /^(?:(?:give me|show me|what is|whats|what's) (?:the )?(?:client )?(?:brief|status)|catch me up(?: on)?|(?:(?:client|current) )?brief|what(?:'s| is) going on(?: with)?)$/.test(topic);
     const canReuse=broad && !hist && fingerprint(evidence)===brief.hash && brief.summary;
     let summary;
-    if(deadlines.length) {
+    if(target && pages.some(s=>s.matches)) {
+      const matches=evidence.flatMap((s,i)=>(s.matches||[]).map(task=>({task,i})));
+      if(matches.length===1 && !evidence.some(s=>s.more)) {
+        const {task,i}=matches[0];
+        summary={text:task.name+': '+(task.status||'status unspecified')+'. '+(task.owners?'Assigned to '+task.owners+'.':'No named assignee is listed.')+(task.date?' Due '+task.date+'.':''),refs:[i]};
+      } else summary={text:matches.length?'Which Teamwork task did you mean? Send its link so I can identify it exactly.':'I couldn’t match that title in the shared Teamwork results. What is the task link?',refs:[]};
+    } else if(deadlines.length) {
       const nearest=deadlines.filter(s=>s.nextDue).sort((a,b)=>a.nextDue.date.localeCompare(b.nextDue.date))[0];
       const task=nearest?.nextDue;
       summary=task ? {text:task.name+' is due '+task.date+(task.owners?' ('+task.owners+')':'')+'.',refs:[evidence.indexOf(nearest)]}

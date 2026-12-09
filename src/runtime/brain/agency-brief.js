@@ -11,6 +11,18 @@ const {locked,sharedTask}=require('../../integrations/teamwork-visibility');
 const clean = text => String(text || '').replace(/\s+/g,' ').trim();
 const wordMatch = (text, name) => (' '+norm(text)+' ').includes(' '+norm(name)+' ');
 const asksNextDue = q => /\bnext\b.{0,30}\b(?:due|deadline|upcoming)|\b(?:due|coming up) next\b/i.test(q);
+function targetTaskName(question,client) {
+  if (!/\b(?:who (?:owns|handles|is assigned)|task|assignee|teamwork)\b/i.test(question))return '';
+  if (/\b(?:wiki|confluence|fleet|meeting notes|transcript)\b/i.test(question))return '';
+  const title=/\bstatus of (?:the )?([^?!,]+?)(?:\s+and who\b|[,?!]|$)/i.exec(question)?.[1];
+  if(!title || /\b(?:call|meeting|project|client)\s*$/i.test(title))return '';
+  let name=norm(title).replace(/^task (?:called |named )?/,'');
+  for(const alias of [client.name,...(client.aliases||[])].map(norm).sort((a,b)=>b.length-a.length)) {
+    if(name.startsWith(alias+' ')) {name=name.slice(alias.length+1);break;}
+    if(name===alias)return '';
+  }
+  return name.length>=4 && name.length<=180 ? name : '';
+}
 
 function matchClient(text, clients, short=false) {
   const tokens=String(text).match(/[\p{L}0-9]+/gu)||[], phrase=norm(text);
@@ -34,13 +46,15 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   }
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
-  async function project(p,signal,question="") {
+  async function project(p,signal,question="",target='') {
     const deadlines = asksNextDue(question);
     const today = require('../../lib/scheduling').agencyCalendar(new Date(now())).today;
     const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
     const window = deadlines ? '&includeCompletedTasks=false&orderBy=taskduedate&orderMode=asc&dueAfter=' + yesterday : '';
-    const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users'+window,{signal});
+    const search=target ? '&includeCompletedTasks=true&searchTerm='+encodeURIComponent(target) : window;
+    const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users'+search,{signal});
     const rows=(data.tasks||[]).filter(t=>sharedTask(t,data.included?.tasklists,p.id) && safe(t.name))
+      .filter(t=>!target || norm(t.name)===target || norm(t.name).endsWith(' '+target))
       .filter(t=>!deadlines || t.dueDate && t.dueDate.slice(0,10)>=today && t.status!=='completed')
       .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
     const candidates=rows.slice(0,6).map(t=>{
@@ -51,7 +65,8 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     const lines=candidates.map(t=>[t.name,t.status,t.owners,t.date&&'due '+t.date].filter(Boolean).join(' | '));
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
       text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
-      ...(deadlines && {nextDue:candidates[0] || null,more:Boolean(data.meta?.page?.hasMore)})};
+      ...(deadlines && {nextDue:candidates[0] || null,more:Boolean(data.meta?.page?.hasMore)}),
+      ...(target && {matches:candidates,more:Boolean(data.meta?.page?.hasMore)})};
   }
   async function fleet(r,a,signal) {
     const result=await invoke('fleet','list_agent_runs',{slug:a.slug,limit:5},signal);
@@ -140,7 +155,7 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   }
   return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
     async currentSections(sections,client,signal,question) {
-      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question) : s));
+      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question,targetTaskName(question,client)) : s));
     },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
@@ -153,4 +168,4 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
       return {...b,sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};
     }};
 }
-module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked,asksNextDue};
+module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked,asksNextDue,targetTaskName};
