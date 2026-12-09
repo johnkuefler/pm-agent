@@ -2,7 +2,7 @@
 const {randomBytes}=require('node:crypto');
 const axios=require('axios');
 const {keyFor}=require('../collaboration-store');
-const {staffDirectory,verifiedMember}=require('../../integrations/staff-directory');
+const {staffDirectory,verifiedMember,emailHash}=require('../../integrations/staff-directory');
 const accountKey=z=>keyFor('zoomidentity',z);
 
 function agencyAccess({db,store,slack,twGet,now=Date.now}) {
@@ -25,6 +25,26 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
   }
   async function staff(ids,team) {
     return Boolean(await verifiedStaff(ids,team));
+  }
+  async function taskActor(account, lookupEmail) {
+    const link = await store.read(accountKey(account));
+    let team = link?.team, user = link?.user, expectedHash;
+    if (!link) {
+      const email = await lookupEmail(account);
+      if (!email) return null;
+      expectedHash = emailHash(email);
+      const bindings = await roster();
+      team = bindings?.workspace;
+      if (!team) return null;
+      const matches = Object.entries(bindings.ids || {}).filter(([,entry]) => entry?.hash === expectedHash);
+      if (matches.length > 1) return null;
+      user = matches.length ? matches[0][0] : (await slack('users.lookupByEmail', { email }, 'get')).user?.id;
+    }
+    if (!team || !user) return null;
+    const member = (await verifiedStaff([user], team))?.[0];
+    if (!member || (expectedHash && member.hash !== expectedHash)) return null;
+    const person = member.person;
+    return { team, user, person: String(person.id), name: [person.firstName, person.lastName].filter(Boolean).join(' ') };
   }
   async function slackAudience(origin,bot) {
     if(origin.direct)return await staff([origin.user],origin.team)?[origin.user]:[];
@@ -69,6 +89,6 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
     return members?.[0].hash || null;
   }
   const calendarGuests = (query,team) => require('../../integrations/calendar-guests').calendarGuests({query,team,twGet,slack,roster});
-  return {staff,verifiedStaff,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
+  return {staff,verifiedStaff,taskActor,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
 }
 module.exports={agencyAccess,accountKey};

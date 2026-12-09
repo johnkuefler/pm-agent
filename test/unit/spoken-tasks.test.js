@@ -7,11 +7,63 @@ const {applyParticipantEvent}=require('../../src/surfaces/meeting/participant-au
 const {parseRecallTranscriptEvent}=require('../../src/surfaces/meeting/recall-events');
 const {observeAudience}=require('../../src/surfaces/meeting/live-discussion');
 
+const { agencyAccess } = require('../../src/runtime/brain/agency-access');
+const { zoomMeetings } = require('../../src/integrations/zoom-meetings');
+
+function firstCallDirectory() {
+  const memberId='AmnPL5F83CVob3CaaBbBEA', otherId='BmnPL5F83CVob3CaaBbBEA';
+  const env={NORA_ZOOM_CLIENT_ID:'client',NORA_ZOOM_CLIENT_SECRET:'secret',NORA_ZOOM_ACCOUNT_ID:'org'};
+  const email='member@limelightmarketing.com';
+  const member={id:'U',team_id:'T',is_email_confirmed:true,profile:{email,display_name:'Same display name'}};
+  const person={id:7,inOwnerCompany:true,email,firstName:'Jordan',lastName:'Staff'};
+  const users=new Map([[memberId,{id:memberId,account_id:'org',status:'active',email}],
+    [otherId,{id:otherId,account_id:'org',status:'active',email:'different@limelightmarketing.com'}]]);
+  const zoom=zoomMeetings({env,http:{post:async()=>({data:{access_token:'token',expires_in:3600}}),
+    request:async({url,method})=>{assert.equal(method,'GET');return {data:users.get(url.split('/').at(-1))};}}});
+  const access=agencyAccess({store:{read:async()=>null},db:{getState:async()=>({workspace:'T',ids:{}})},
+    twGet:async()=>({people:[person]}),slack:async(method,args)=>{
+      if(method==='users.lookupByEmail') return {user:args.email===email ? member : null};
+      assert.equal(method,'users.info');return {user:member};
+    }});
+  return {actor:id=>access.taskActor(id,zoom.staffEmail),memberId,otherId,users,member,person};
+}
+
+test('first call uses signed Zoom directory identity and current Teamwork permissions for the bare spoken command',async()=>{
+  for(const scenario of ['verified','guest','other speaker','Zoom deactivated','lost write permission']) {
+    const d=firstCallDirectory(),f=fixture(d.actor);
+    f.guest=scenario==='guest';
+    const account=scenario==='other speaker'?d.otherId:d.memberId;
+    f.join(1,account);f.session.voiceRoster.get('1').speaking=true;
+    await f.say('The task is draft the kickoff checklist. Project is Studio sandbox. List is Planning. Assign it to me. Start today, due tomorrow, estimate 30 minutes.',1,account);
+    const phrase='Make that a Teamwork task.';
+    taskAudioObserver(f.session,()=>{},f.now)({type:'session.input_transcript.delta',delta:phrase});
+    await f.say(phrase,1,account);
+    if(scenario==='Zoom deactivated') d.users.get(account).status='inactive';
+    if(scenario==='lost write permission') f.canAdd=false;
+    f.done=true;await f.service.tick();
+    assert.equal(f.posts,scenario==='verified'?1:0,scenario);
+    if(scenario==='verified') assert.match(f.receipts[0].text,/verified/);
+  }
+  assert.equal(spokenCommand('She told me to make that a Teamwork task.'),null);
+});
+
+test('first-call verification requires an exact active Zoom record and matching current Slack and Teamwork identities',async()=>{
+  for(const patch of [{id:'different'},{status:'pending'},{account_id:'different'},{email:'guest@elsewhere.example'}]){
+    const d=firstCallDirectory();Object.assign(d.users.get(d.memberId),patch);assert.equal(await d.actor(d.memberId),null);
+  }
+  const d=firstCallDirectory();
+  assert.equal(await d.actor('me'),null);
+  assert.equal(await d.actor(d.otherId),null);
+  d.member.profile.email='different@limelightmarketing.com';assert.equal(await d.actor(d.memberId),null);
+  d.member.profile.email=d.person.email;d.member.is_restricted=true;assert.equal(await d.actor(d.memberId),null);
+  d.member.is_restricted=false;d.person.deleted=true;assert.equal(await d.actor(d.memberId),null);
+});
+
 const request='Nora, make that a Teamwork task.';
 const approve='Nora, confirm task one two three four five six.';
 const fields={name:'Draft the kickoff checklist',project:'Studio sandbox',list:'Planning',assignee:'me',
   start_date:'2026-12-10',due_date:'2026-12-11',estimate_minutes:30};
-function fixture() {
+function fixture(firstCallActor) {
   let time=Date.parse('2026-12-09T15:00:00Z'), created;
   const state=new Map(),messages=[],receipts=[],session={transcript:[]};
   const now=()=>time;
@@ -34,13 +86,13 @@ function fixture() {
   const actor={team:'T',user:'U',person:'7',name:'Jordan Staff'};
   const dest=taskDestination({get,allow:()=>f.projectGrant,financial:()=>f.financial,extract:async evidence=>{
     assert.ok(evidence.length);return f.fields;}});
-  const service=()=>spokenTasks({store,actorFor:async a=>a==='zoom-owner'&&f.linked?actor:null,destination:dest,
+  const service=()=>spokenTasks({store,actorFor:firstCallActor || (async a=>a==='zoom-owner'&&f.linked?actor:null),destination:dest,
     privateChat:async(bot,pid,text)=>{if(!f.chatWorks)throw Error('chat disabled');messages.push({pid,text});},
     receiptDm:async(user,text)=>{if(f.dmDown)throw Error('Slack offline');receipts.push({user,text});},ended:async()=>f.done,get,
     send:async(method,path,body)=>{assert.equal(method,'post');assert.equal(path,'/projects/api/v3/tasklists/20/tasks.json');f.posts++;created=body.task;if(f.timeout)throw Error('timeout');return {task:{id:99}};},
     financial:()=>f.financial,now,newCode:()=>'123456'});
   f.service=service();f.restart=()=>{f.service=service();};f.advance=ms=>{time+=ms;};
-  const person=(id,account)=>({id,name:'Same display name',extra_data:{zoom:{guest:false,conf_user_id:account}}});
+  const person=(id,account)=>({id,name:'Same display name',extra_data:{zoom:{guest:Boolean(f.guest),conf_user_id:account}}});
   f.join=(id=1,account='zoom-owner',signed=true)=>{
     const body={event:'participant_events.join',data:{bot:{id:'bot'},recording:{id:'rec'},
       data:{participant:person(id,account),timestamp:{absolute:new Date(time).toISOString(),relative:0}}}};

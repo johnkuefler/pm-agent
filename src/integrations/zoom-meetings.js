@@ -18,7 +18,7 @@ function zoomMeetings({ env = process.env, http = axios, now = Date.now } = {}) 
   let token, until = 0;
   const hostPath = () => '/users/' + encodeURIComponent(env.NORA_ZOOM_HOST) + '/meetings';
   async function call(method, path, data, params) {
-    if (!env.NORA_ZOOM_ACCOUNT_ID || !env.NORA_ZOOM_CLIENT_ID || !env.NORA_ZOOM_CLIENT_SECRET || !env.NORA_ZOOM_HOST) {
+    if (!env.NORA_ZOOM_ACCOUNT_ID || !env.NORA_ZOOM_CLIENT_ID || !env.NORA_ZOOM_CLIENT_SECRET) {
       throw new Error('Zoom host credentials are missing.');
     }
     if (!token || now() >= until) {
@@ -38,6 +38,7 @@ function zoomMeetings({ env = process.env, http = axios, now = Date.now } = {}) 
     return { ...join, hostReady: data.settings?.join_before_host === true && data.settings?.waiting_room === false };
   }
   async function create(topic, requestKey) {
+    if (!env.NORA_ZOOM_HOST) throw new Error('Zoom host credentials are missing.');
     // A scheduled meeting starting now supports join-before-host without a calendar invitation.
     const data = await call('POST', hostPath(), { type: 2, topic, agenda: 'Nora request ' + requestKey,
       start_time: new Date(now()).toISOString(), duration: Math.min(120, Math.max(5, Number(env.NORA_ZOOM_DURATION_MINUTES) || 30)),
@@ -45,6 +46,7 @@ function zoomMeetings({ env = process.env, http = axios, now = Date.now } = {}) 
     return room(data);
   }
   async function recover(requestKey) {
+    if (!env.NORA_ZOOM_HOST) throw new Error('Zoom host credentials are missing.');
     let page;
     for (let i = 0; i < 4; i++) {
       const rows = await call('GET', hostPath(), undefined, { type: 'scheduled', page_size: 100, next_page_token: page });
@@ -55,6 +57,20 @@ function zoomMeetings({ env = process.env, http = axios, now = Date.now } = {}) 
     }
     return null;
   }
-  return { create, recover };
+  async function staffEmail(userId) {
+    // Zoom also accepts aliases and emails at this endpoint. Only the signed participant ID
+    // and an active user record from the configured organization can identify a speaker.
+    if (typeof userId !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(userId) ||
+        !env.NORA_ZOOM_ACCOUNT_ID || !env.NORA_ZOOM_CLIENT_ID || !env.NORA_ZOOM_CLIENT_SECRET) return null;
+    let user;
+    try { user = await call('GET', '/users/' + encodeURIComponent(userId)); }
+    catch (error) {
+      if (error.response?.status === 404 || error.response?.data?.code === 1001) return null;
+      throw error;
+    }
+    return user?.id === userId && user.account_id === env.NORA_ZOOM_ACCOUNT_ID && user.status === 'active' &&
+      typeof user.email === 'string' && /^[^@\s]+@limelightmarketing\.com$/i.test(user.email) ? user.email.toLowerCase() : null;
+  }
+  return { create, recover, staffEmail };
 }
 module.exports = { zoomLink, zoomMeetings };
