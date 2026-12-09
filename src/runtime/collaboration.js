@@ -17,11 +17,12 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
+  const affect = require('./brain/affect').createAffectLayer({ store, expression });
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
-  const agency = require('./brain/agency-brief').agencyBriefs({store,db,twGet,financial,call:callKnowledgeTool});
+  const agency = require('./brain/agency-brief').agencyBriefs({store,db,twGet,financial,affect,call:callKnowledgeTool});
   const documents = require('./brain/agency-documents').agencyDocuments({store,knowledge});
   const context = require('./brain/internal-context').internalContext({store,directory:knowledge.directory});
-  const answer = options => answerKnowledge({ ...options, expression, publicNews, internalContext:context, financial, lookup: knowledge });
+  const answer = options => answerKnowledge({ ...options, affect, expression, publicNews, internalContext:context, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
     process.env.NORA_ZOOM_CLIENT_ID && process.env.NORA_ZOOM_CLIENT_SECRET);
@@ -69,11 +70,13 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const conversationScope = origin => slackScope(slackPolicy(), origin);
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
   const history = require('./brain/agency-history').agencyHistory({db,store,financial});
-  const briefs = require('./brain/agency-delivery').agencyDelivery({briefs:agency,access,history,documents,store,financial,
+  const briefs = require('./brain/agency-delivery').agencyDelivery({briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
-  const conversations = scopedConversations({ policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
+  const conversations = scopedConversations({ policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks, reviews:affect.reviews });
+  const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
+    scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
-    if (await briefs.inbound(body,attestation)) return true;
+    if (await feedback(body,attestation) || await briefs.inbound(body,attestation)) return true;
     const event = body.event || {};
     const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
     if (briefs.enabled() && origin.direct && process.env.NORA_AGENCY_MEETING_ACTORS?.split(',').includes(origin.team+':'+origin.user)

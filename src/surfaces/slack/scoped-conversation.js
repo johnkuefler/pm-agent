@@ -20,7 +20,7 @@ function deniesTeamworkCapability(text) {
     && /\b(?:no (?:direct )?(?:read|write) access|(?:don.t|do not) have (?:direct |live |any )?(?:(?:read|write) )?access|(?:can.t|cannot|not able to) (?:directly )?(?:create|edit|write|query|manage|restructure|read|add) (?:or |and )?(?:\w+ ){0,5}(?:tasks?|teamwork))\b/i.test(text);
 }
 
-function scopedConversations({ policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake, now = Date.now }) {
+function scopedConversations({ policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake, reviews, now = Date.now }) {
   const retention = () => Math.min(90, Math.max(1, Number(process.env.NORA_HISTORY_DAYS) || 30)) * 86400000;
   // Only explicitly identified internal users may keep the unscoped legacy tool inventory.
   function legacy(cfg, origin) {
@@ -121,7 +121,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       let result;
       try {
         result = await answer({ question: text, allowOperationalHandoff, history: history ? [history.summary, ...history.turns] : [], scopeNow,
-          signal: AbortSignal.timeout(40000) });
+          extraChecks: await reviews?.extraChecks(origin, text), signal: AbortSignal.timeout(40000) });
       } catch { result = { text: 'I couldn’t verify an answer from the sources available to this conversation.', sources: [] }; }
       if (scopeNow()?.revision !== current.revision || process.env.NORA_KNOWLEDGE_ENABLED !== '1') return;
       if (allowOperationalHandoff && (result.handoff === 'teamwork' || deniesTeamworkCapability(result.text))) {
@@ -133,6 +133,7 @@ function scopedConversations({ policy, scope, store, answer, command, post, seri
       const refs = result.sources.map(s => '<' + s.url + '|' + String(s.title).replace(/[<>|&]/g, ' ').slice(0, 180) + '>');
       const delivered = await post(origin, [result.text, refs.join(' · ')].filter(Boolean).join('\n'));
       if (!delivered?.ok) throw new Error('Slack delivery was not confirmed.');
+      if (result.sources.length) await reviews?.remember(origin, delivered, text, 'knowledge', current.revision);
       const turns = [...(history?.turns || []), { user: origin.user, question: text, answer: result.text.slice(0, 700),
         sources: result.sources.map(s => [s.resource, s.documentId]) }];
       const overflow = turns.length > 6 ? turns[turns.length - 7] : null;
