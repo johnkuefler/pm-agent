@@ -52,10 +52,14 @@ function agencyCalendar(date = new Date()) {
   return { today: iso(midnight), monday: iso(monday), sunday: iso(monday + 6 * 86400000) };
 }
 
+function agencyDateLabel(date = new Date()) {
+  return new Intl.DateTimeFormat('en-US', { timeZone: SCHEDULE_TZ, dateStyle: 'full' }).format(date) + ' in Central time.';
+}
+
 function localDateAnswer(question, date = new Date()) {
   const words = String(question).replace(/[‘’'“”"]/g, '').trim();
   if (!/^(?:(?:hey )?nora[, ]+)?(?:what(?:s| is) (?:the |todays )?(?:day|date)(?: is it)?|what (?:day|date) is (?:it|today)|what day of the week is it)(?: today| for us| right now| in (?:kansas city|chicago|central time))*[?.! ]*$/i.test(words)) return null;
-  return new Intl.DateTimeFormat('en-US', { timeZone: SCHEDULE_TZ, dateStyle: 'full' }).format(date) + ' in Central time.';
+  return agencyDateLabel(date);
 }
 
 function tzDateToUtc(year, month, day, hour, minute, tz) {
@@ -172,6 +176,7 @@ function isTaskEligibleNow(task, now = new Date()) {
 module.exports = {
   SCHEDULE_TZ,
   agencyCalendar,
+  agencyDateLabel,
   localDateAnswer,
   computeNextRun,
   isValidRecurrence,
