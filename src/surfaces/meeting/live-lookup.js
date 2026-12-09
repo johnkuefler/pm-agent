@@ -113,6 +113,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       // A delayed chat receipt must never hold the spoken answer hostage.
       if (isDiscussion) append('session.thinking.append',
         'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
+      if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
       status = 'submitted';
