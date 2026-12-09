@@ -5,8 +5,8 @@
 const stop = new Set(('a an the at by from for in of to on this these it its was is were are and or as be ' +
   'how who what why when can you she he we they that did does do had have me my her him about anyone someone ' +
   'remember seen saw see think like one just with called said could would should then there thing went ' +
-  'look tell nora really something being news story happened happens somebody people say says').split(' '));
-const generic = new Set('ai model bot robot chatbot assistant video clip viral experiment tech company release new other ask repeat'.split(' '));
+  'hey okay yeah where going made make making thing kind sort some way people getting got doing get up out down into very back actually seem enough know wanna gonna look tell nora really something being news story happened happens somebody people say says').split(' '));
+const generic = new Set('ai model bot robot chatbot assistant video clip viral experiment tech company release new other ask repeat folks world public content talk ask company thing sound'.split(' '));
 function terms(s) {
   const words = String(s || '').toLowerCase().replace(/\b(?:a |one )?hundred\b/g, '100')
     .replace(/\bartificial intelligence\b/g,'ai').match(/[\p{L}\p{N}]+/gu) || [];
@@ -47,7 +47,7 @@ function newsIndex(stories, now = Date.now) {
       published:selected[0].published, evidence:selected.map(s=>s.published+' ('+s.sources[0].title+'): '+s.title).join('\n'),
       sources:selected.map(s=>({...s.sources[0],title:s.title})) } : null;
   }
-  function lookup(query, previous = '') {
+  function lookup(query, previous = '', partial = false) {
     if (skip(query)) return null;
     if (/\b(?:latest|today.s|daily|recent|new)\s+(?:in\s+)?ai\s+(?:news|headlines|stories|updates)|\b(?:what(?:.s| is) (?:new|happening|going on)|what happened)\s+(?:today\s+)?in ai\b/i.test(query)) return latest();
     const followup = /^(?:why\b|did they\b|what caused\b|what about that\b|was (?:it|that)\b|(?:got|have|where.s|send me) (?:a |the )?(?:source|link|clip)\b)/i.test(query.trim());
@@ -58,18 +58,19 @@ function newsIndex(stories, now = Date.now) {
       if (!hits) continue;
       const idf = Math.log(1 + (byId.size - hits.length + .5) / (hits.length + .5));
       for (const [id, boost] of hits) {
-        const v = scores.get(id) || {score:0, distinct:0, specific:0};
+        const v = scores.get(id) || {score:0, distinct:0, specific:0, uncommon:0};
         v.score += (1 + idf) * boost * (generic.has(word) ? .25 : 1);
         v.distinct++; if (!generic.has(word)) v.specific++;
+        if (!generic.has(word) && hits.length <= Math.max(1, byId.size / 5)) v.uncommon++;
         scores.set(id,v);
       }
     }
     const ranked = [...scores].filter(([id,v]) => {
       const s = byId.get(id);
-      return now() - Date.parse(s.published) <= 90 * 86400000 && v.specific >= 2 &&
+      return now() - Date.parse(s.published) <= 90 * 86400000 && v.specific >= 2 && (!partial || v.uncommon >= 2) &&
         (reference.test(text) || v.specific >= 3) && v.distinct >= 3;
     }).sort((a,b) => b[1].score-a[1].score);
-    if (!ranked.length || (ranked[1] && ranked[0][1].score < ranked[1][1].score * 1.2)) return null;
+    if (!ranked.length || (ranked[1] && ranked[0][1].score < ranked[1][1].score * (partial ? 1.4 : 1.2))) return null;
     return byId.get(ranked[0][0]);
   }
   return { lookup, size: byId.size };

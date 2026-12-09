@@ -24,7 +24,7 @@ test('indexes indirect references and alternate phrasings, rejects literal comma
   assert.equal(news.lookup('Remember that explorer that navigates caves without any light?').id,story.id);
   assert.match(news.lookup('What is happening in AI today?').evidence,/maps caves/);
   assert.match(news.lookup("What's new in AI today?").evidence,/maps caves/);
-  for (const q of ['Say N 100 times','Can you repeat A one hundred times?', 'What is our project in Teamwork about that crazy AI clip?',
+  for (const q of ['Hey Nora what was going on in that clip where somebody made an AI', 'Say N 100 times','Can you repeat A one hundred times?', 'What is our project in Teamwork about that crazy AI clip?',
     'Can we reschedule lunch?', 'Did they ever say why?']) assert.equal(news.lookup(q),null);
   assert.equal(newsIndex([story,{...story,id:'other'}],()=>time).lookup(story.title),null);
   assert.equal(newsIndex(seeds,()=>time+91*86400000).lookup(question),null);
