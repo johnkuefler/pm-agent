@@ -199,6 +199,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const origin = { user, channel, direct, team };
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
-  return { agency, access, history, documents, context, meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,store,financial,slack,taskIntake,legacyTurn});
+  return { agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

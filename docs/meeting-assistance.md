@@ -49,7 +49,31 @@ After the durable transcript is marked ended, Claude drafts a summary, decisions
 open questions and risks. Large transcripts are processed in segments followed by reconciliation
 of later corrections. Extracted items require a quote that matches the referenced transcript line.
 Owners and due-date text absent from that quote remain unconfirmed. Nothing creates a Teamwork
-task or posts a Slack message automatically.
+task or posts a Slack message from these notes.
+
+## Spoken Teamwork requests in Zoom
+
+Use a signed-in Zoom account linked to your staff Slack identity. The first time, type
+`Nora link my Slack` in Zoom chat and DM Nora the private linking code. Turn Nora's voice on
+for microphone approval. In the meeting, say **“Nora, make that a Teamwork task.”**
+
+For a one-command personal task, state one complete instruction immediately beforehand.
+For example, “The task is draft the kickoff checklist. Project is Studio sandbox. List is
+Planning. Assign it to me. Start today, due tomorrow, estimate 30 minutes.” Use the actual
+project and list names. When both live speech sources identify the request and the destination
+checks pass, Nora queues the task and sends the details privately in Zoom.
+
+For freeform discussion, another assignee, or uncertain speaker timing, Nora sends the requester
+a private preview. Supply missing information with **“Nora, task details …”** and approve the
+exact preview by speaking the six digits as instructed, or by sending that phrase in Zoom chat.
+Only the same participant can approve. “Nora, cancel that task” withdraws the latest pending
+request in that meeting. A draft expires after five minutes.
+
+The worker waits for Recall to report the call done. It checks the account link, active staff
+identity, scoped task grants, Teamwork project write permission, project-visible task list and
+assignee again, then uses the verified Teamwork task creator. The receipt goes to the requester's
+Nora DM. An uncertain write is held for review. Historical transcripts, meeting notes, mixed
+audio alone, and display names cannot authorize a task. Private task lists are unsupported.
 
 Open the meeting in the existing transcript UI to review the brief and notes. The existing
 `GET /transcripts/:botId` includes `meeting`, `preparation` and `notes`; Nora's Slack transcript
