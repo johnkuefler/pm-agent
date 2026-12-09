@@ -242,7 +242,8 @@ const RECALL_BASE = `https://${process.env.RECALL_REGION}.recall.ai/api/v1`;
 
 // Load prompt from file
 const PROMPT_PATH = path.join(__dirname, 'nora-prompt.md');
-const VOLUME_DIR = '/data';
+// Integration fixtures must win even on hosts with the production volume mounted.
+const VOLUME_DIR = process.env.NORA_TEST_MODE === '1' && process.env.NORA_DATA_DIR ? LOCAL_DATA_DIR : '/data';
 const TASKS_PATH_VOLUME = path.join(VOLUME_DIR, 'nora-tasks.json');
 const TASKS_PATH_LOCAL = path.join(LOCAL_DATA_DIR, 'nora-tasks.json');
 const PROJECTS_PATH_VOLUME = path.join(VOLUME_DIR, 'nora-projects.json');
