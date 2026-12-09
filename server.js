@@ -1289,6 +1289,12 @@ const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/drive.file',
 ];
 const oauthStates = new Map();
+const requesterDriveAuth = require('./src/integrations/requester-drive-auth').driveAuth({
+  store: collaboration.store, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
+});
+const pdfFiling = require('./src/surfaces/slack/drive-pdfs');
+const slackPdfFiling = pdfFiling.slackDrive({ store: collaboration.store, auth: requesterDriveAuth,
+  directory: getInboxDir, hints: () => _dbReady ? db.getState('slack_drive_destinations', []).catch(() => []) : [] });
 
 function newOAuthState() {
   const s = crypto.randomBytes(24).toString('hex');
@@ -1326,6 +1332,7 @@ app.get('/calendar/connect', requireAuth, (req, res) => {
 // GET /calendar/oauth/callback — Google redirects here with ?code=&state=
 app.get('/calendar/oauth/callback', async (req, res) => {
   const { code, state, error } = req.query;
+  if (typeof state === 'string' && state.startsWith('drive.')) return requesterDriveAuth.callback(req, res);
   if (error) return res.status(400).send(`Google OAuth error: ${error}`);
   if (!code || !state) return res.status(400).send('Missing code or state');
   if (!oauthStates.has(state)) return res.status(400).send('Invalid or expired state');
@@ -3155,9 +3162,9 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
     return;
   }
 
-  const filed = await require('./src/surfaces/slack/drive-pdfs').uploadFromInbox({
+  const filed = await slackPdfFiling.intake({
     event, files: savedFiles, failed: failedFiles, source: sourceAttestation,
-  }, getInboxDir(), localRuntimeApiUrl, () => _dbReady && db.getState('slack_drive_destinations', []).catch(() => []));
+  });
   if (filed) {
     const delivery = await postSlackMessageReceipt(channel, filed, threadTs);
     await slackConversationAudit.mark(auditInteractionId, { handling_status: delivery.ok ? 'delivered' : 'failed',
@@ -3561,7 +3568,9 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     return;
   }
 
-  if (await collaboration.inbound(body, sourceAttestation)) return;
+  const driveReply = await slackPdfFiling.followup(event, sourceAttestation);
+  if (driveReply) { await postSlackMessageReceipt(event.channel, driveReply, event.thread_ts); return; }
+  if (!pdfFiling.filingEvent(event) && await collaboration.inbound(body, sourceAttestation)) return;
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;
