@@ -23,7 +23,7 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
-function agencyDelivery({briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,synthesize=summarize}) {
+function agencyDelivery({briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal) {
     const first=await audience();
     if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
@@ -109,7 +109,8 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
         const result=await respond(q,client,audience,AbortSignal.timeout(30000));
         const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
         const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-        await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
+        const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
+        if(result.sources.length && client.id!=='meetings')await reviews?.remember(origin,delivered,q,client.id);
         if(result.sources.length)await store.update(topic,()=>({clientName:client.name,expires:Date.now()+3600000}));
       }catch{await post(origin,'I couldn’t verify a current brief and its audience for this request.');}
     });

@@ -11,7 +11,7 @@ const format = { type: 'json_schema', schema: { type: 'object', additionalProper
     kind: { type: 'string', enum: ['fact','clarification','advice','unavailable','greeting','teamwork'] } },
   required: ['answer','citations','kind'] } };
 
-async function answerKnowledge({ expression, publicNews, internalContext, question, history = [], allowOperationalHandoff = false, spoken = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
+async function answerKnowledge({ affect, extraChecks, expression, publicNews, internalContext, question, history = [], allowOperationalHandoff = false, spoken = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
   const scope = scopeNow();
   const check = () => {
     signal?.throwIfAborted();
@@ -21,12 +21,13 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
   const { agencyCalendar, localDateAnswer } = require('../lib/scheduling');
   const dateAnswer = localDateAnswer(question);
   if (dateAnswer) return { text: dateAnswer, sources: [] };
+  const control = affect?.turn(question, scopeNow, readSource, extraChecks);
   async function lookup(access, args, abortSignal) {
     const spokenWiki = spoken && scope.catalog[args.resource]?.type === 'wiki';
     const agentFile = path => /(?:^|\/)(?:CLAUDE|AGENTS)\.md$/i.test(path || '');
     // Vault operating instructions appeared as a current client update in a live call.
     if (spokenWiki && agentFile(args.documentId)) throw new Error('Not a client knowledge page.');
-    const value = await readSource(access, args, abortSignal);
+    const value = await (control?.read || readSource)(access, args, abortSignal);
     return spokenWiki && Array.isArray(value) ? value.filter(hit => !agentFile(hit.documentId)) : value;
   }
   const references = [];
@@ -133,7 +134,7 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
       model: indexed.length && recentPages.length ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format },
-      ...(step < 3 && catalog.length && needsTools ? { tools: [READ, SEARCH] } : {}),
+      ...(step < 3 && catalog.length && needsTools && !control?.cooldown() ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
     const calls = data.content.filter(b => b.type === 'tool_use');
@@ -163,6 +164,8 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
           content: 'Revise your answer using only the verified source facts. Remove unsupported quotations and legal interpretations.' });
         continue;
       }
+      await control?.verify(ids.map(i => references[i - 1]), signal);
+      check();
       let supported=result.answer;
       if ((wantsConfluence || ids.some(i=>scope.catalog[references[i-1]?.resource]?.type==='confluence'))
         && !/\b(?:recommend|suggest|your advice|your opinion)\b/i.test(question)) {
@@ -190,7 +193,10 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
           check();
           value = { matches: value, pages: records.filter(row => row.status === 'fulfilled').map(row => cite(row.value)) };
         }
-      } catch { value = { unavailable: true, detail: 'This source could not provide a shareable record.' }; }
+      } catch (error) {
+        value = { unavailable: true, detail: error.code === 'NORA_CHANGE_METHOD' ?
+          'This method repeatedly failed. Try a different permitted source or ask for clarification.' : 'This source could not provide a shareable record.' };
+      }
       check();
       results.push({ type: 'tool_result', tool_use_id: call.id, content: JSON.stringify(value) });
     }

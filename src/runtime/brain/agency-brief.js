@@ -35,7 +35,7 @@ function matchClient(text, clients, short=false) {
   return matches[0].r;
 }
 
-function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console}) {
+function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=console}) {
   let clients=[], registryAt=0, meetings={};
   async function warm() {
     if(registryAt && now()-registryAt<2*HOUR)return;
@@ -105,7 +105,8 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   }
   async function refresh(r,historyIds,signal) {
     const key=briefKey(r.id),stamp=now();
-    const claim=await store.update(key,prev=>prev?.next>stamp?null:{...prev,next:stamp+120000,attempt:stamp});
+    const claim=await store.update(key,prev=>prev?.next>stamp?null:{...prev,next:stamp+120000,attempt:stamp,
+      forecast:affect?.forecast(prev?.observation,stamp)});
     if(!claim.changed)return;
     const jobs=[...r.projects.map(p=>()=>project(p,signal)),...r.agents.map(a=>()=>fleet(r,a,signal)),...r.vaults.map(v=>()=>wiki(v,signal))];
     const sections=[];let failures=0;
@@ -124,8 +125,10 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
       catch { failures++; }
     }
     signal?.throwIfAborted();
-    await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections,hash,summary,meetings:historyIds,failures,updated:stamp,
-      next:stamp+(failures ? 5*60000 : HOUR)});
+    const outcome=affect?.outcome(claim.value.observation,claim.value.forecast,!failures,stamp);
+    const saved=await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections,hash,summary,meetings:historyIds,failures,updated:stamp,
+      observation:outcome?.observation,next:stamp+(failures ? outcome?.retryMs || 5*60000 : HOUR)});
+    return saved.changed && !failures;
   }
   async function tick({signal}={}) {
     const stamp=now();const prior=await store.read(registryKey);
@@ -147,11 +150,19 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     }
     meetings=current.history||{};
     clients=current.clients;registryAt=current.updated;
-    const due=(await Promise.all(clients.map(async r=>({r,next:(await store.read(briefKey(r.id)))?.next||0})))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
-    for(let i=0;i<Math.min(due.length,16);i+=4) {
+    const due=(await Promise.all(clients.map(async r=>{
+      const previous=await store.read(briefKey(r.id));
+      return {r,next:previous?.next||0,updated:previous?.updated||0,previous:previous?.observation};
+    }))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
+    const plan=await affect?.schedule(due,stamp);
+    const concurrency=plan?.concurrency || 4;
+    let consolidated=false;
+    for(let i=0;i<Math.min(due.length,16);i+=concurrency) {
       signal?.throwIfAborted();
-      await Promise.all(due.slice(i,i+4).map(({r})=>refresh(r,current.history?.[r.id]||[],signal)));
+      const refreshed=await Promise.all(due.slice(i,Math.min(16,i+concurrency)).map(({r})=>refresh(r,current.history?.[r.id]||[],signal)));
+      if(i===0)consolidated=refreshed[0]===true;
     }
+    if(plan?.consolidateFirst && consolidated)await affect.consolidated(stamp);
   }
   return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
     async currentSections(sections,client,signal,question) {

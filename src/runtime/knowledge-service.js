@@ -43,7 +43,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     if (r.type === 'wiki') {
       const path = wikiPath(documentId);
       const page = await wiki(r, 'page', { path }, signal);
-      if (page.vault !== r.vault || page.path !== path) throw new Error('Source identity changed');
+      if (page.vault !== r.vault || page.path !== path) throw Object.assign(new Error('Source identity changed'), { code: 'NORA_SOURCE_IDENTITY_MISMATCH' });
       content = page.content;
       title = page.title;
       updated = page.edited_at || page.updated_at;
@@ -84,7 +84,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         twGet('/projects/api/v3/tasks.json?projectIds=' + id + '&pageSize=75&include=tasklists,users', args),
         twGet('/projects/api/v3/milestones.json?projectIds=' + id + '&pageSize=75', args),
       ]);
-      if (String(project.project?.id) !== id) throw new Error('Project outside binding');
+      if (String(project.project?.id) !== id) throw Object.assign(new Error('Project outside binding'), { code: 'NORA_SOURCE_IDENTITY_MISMATCH' });
       const taskrows = (tasks.tasks || []).filter(t => sharedTask(t,tasks.included?.tasklists,id)).map(t => ({
         title: t.name, due: t.dueDate, status: t.status, assignees: (t.assignees || []).map(a => {
           const u = tasks.included?.users?.[a.id];
@@ -125,7 +125,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       const phrase = compact(args.search, 200);
       async function searchVault(q) {
         const data = await wiki(r, 'search', { q, limit: 6 }, signal);
-        if (data.vault !== r.vault) throw new Error('Wiki returned another vault');
+        if (data.vault !== r.vault) throw Object.assign(new Error('Wiki returned another vault'), { code: 'NORA_SOURCE_IDENTITY_MISMATCH' });
         return (data.results || []).slice(0, 6).map(row => ({ resource: args.resource, documentId: wikiPath(row.path),
           title: compact(row.title, 240), excerpt: compact(row.snippet, 260), updated: row.updated_at }));
       }
