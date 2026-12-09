@@ -84,7 +84,7 @@ async function directory({call, twGet, financial, signal}) {
     r.vaults.push(v.slug);
   }
   for(const r of records.values()) r.agents.sort((a,b)=>a.slug.localeCompare(b.slug));
-  const internal=new Set((process.env.NORA_AGENCY_INTERNAL_RECORDS||'').split(','));
+  const internal=new Set((process.env.NORA_AGENCY_INTERNAL_RECORDS||'').split(/[,\s]+/));
   return [...records.values()].filter(r=>!internal.has(r.id));
 }
 module.exports={directory,teamworkPages,norm};

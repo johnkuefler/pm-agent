@@ -6564,6 +6564,9 @@ async function completePostListenStartup(background) {
       args => collaboration.context.tick(args), {initialDelayMs:2500,timeoutMs:55000});
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-client-briefs', 60000,
       args => collaboration.agency.tick(args), {initialDelayMs:8000,timeoutMs:100000});
+    if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-confluence', 120000,
+      async ({signal}) => { const clients=collaboration.agency.clients(); if(clients.length)await collaboration.documents.sync(clients,signal); },
+      {initialDelayMs:20000,timeoutMs:55000});
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
       args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
