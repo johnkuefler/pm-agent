@@ -110,3 +110,9 @@ test('Google upload retries a committed file and verifies the actual bytes, fold
   assert.equal(await api.upload(folder,'reserved',file,bytes),target);
   checksum='something else';await assert.rejects(api.upload(folder,'reserved',file,bytes),/could not verify/);
 });
+
+test('a signed PDF upload request without the file asks for the attachment',async()=>{
+  const request=signed('Please upload the client status PDF to Drive.','one');
+  const service=slackDrive({});
+  assert.match(await service.followup(request.event,request.source),/Attach the PDF/);
+});
