@@ -3155,6 +3155,17 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
     return;
   }
 
+  const filed = await require('./src/surfaces/slack/drive-pdfs').uploadFromInbox({
+    event, files: savedFiles, failed: failedFiles, source: sourceAttestation,
+  }, getInboxDir(), localRuntimeApiUrl, () => _dbReady && db.getState('slack_drive_destinations', []).catch(() => []));
+  if (filed) {
+    const delivery = await postSlackMessageReceipt(channel, filed, threadTs);
+    await slackConversationAudit.mark(auditInteractionId, { handling_status: delivery.ok ? 'delivered' : 'failed',
+      response_kind: 'file_intake', response_text: filed, responded: delivery.ok,
+      response_slack_timestamps: [...responseTimestamps, ...(delivery.ok && delivery.ts ? [delivery.ts] : [])] });
+    return;
+  }
+
   // Create a single task that captures all files in this message. The action describes
   // what the user actually asked for (or "Handle attachment(s)" if they sent files with
   // no text). The cowork loop reads the detail to know what to do — file to Drive,
@@ -3902,6 +3913,9 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
     let tail = slackVolatile;
+    if (/\b(?:drive|upload)\b/i.test(text) && /\b(?:pdf|attachment|file)\b/i.test(text)) {
+      tail += '\nFor PDF filing, ask the sender to DM the PDF with the client and folder name or the Drive folder link. Slack file intake handles the binary upload. Only report completion after a verified Drive link is available.';
+    }
     // Financial-info access control. The recipient (`user`) is checked against the approved
     // list; the system prompt is told what the recipient can see. The output scrubber after
     // Claude responds is defense in depth. This rides in the uncached tail — it MUST vary

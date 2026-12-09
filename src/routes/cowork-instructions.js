@@ -26,6 +26,13 @@ requests and deliberately scheduled tasks using verified provider data.
 - POST /meetings/join: join a meeting when explicitly requested.
 - GET /calendar/status: calendar connection state.
 - GET /admin/mcp: configured Teamwork, calendar, Slack, and other connectors.
+- For a queued Slack attachment that the sender explicitly asked to file, resolve the existing
+  folder in Drive. Match the shared drive and folder path, and ask if the destination is ambiguous.
+  GET /admin/inbox/file/:inboxId returns the original bytes. POST those bytes to
+  /admin/drive/upload-artifact as application/octet-stream with Idempotency-Key (use slack-inbox-
+  followed by the inbox ID), X-Nora-Filename, X-Nora-Mimetype and X-Nora-Drive-Folder-Id.
+  Verify the receipt, destination and file link before reporting success. Keep the original bytes
+  out of model prompts. A connector that can only create text files can still look up the folder.
 - GET/POST /markers: idempotency receipts for completed operational work.
 
 ## Working rules
