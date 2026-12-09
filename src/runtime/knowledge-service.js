@@ -1,6 +1,7 @@
 'use strict';
 
 const axios = require('axios');
+const {locked,sharedTask}=require('../integrations/teamwork-visibility');
 const { knowledgeMcp } = require('../integrations/knowledge-mcp');
 
 function httpsLink(value) {
@@ -84,21 +85,18 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         twGet('/projects/api/v3/milestones.json?projectIds=' + id + '&pageSize=75', args),
       ]);
       if (String(project.project?.id) !== id) throw new Error('Project outside binding');
-      const taskrows = (tasks.tasks || []).filter(t => String(t.projectId || t.project?.id || t.tasklist?.meta?.projectId ||
-        tasks.included?.tasklists?.[t.tasklistId || t.tasklist?.id]?.project?.id ||
-        tasks.included?.tasklists?.[t.tasklistId || t.tasklist?.id]?.projectId) === id).map(t => ({
+      const taskrows = (tasks.tasks || []).filter(t => sharedTask(t,tasks.included?.tasklists,id)).map(t => ({
         title: t.name, due: t.dueDate, status: t.status, assignees: (t.assignees || []).map(a => {
           const u = tasks.included?.users?.[a.id];
           return u ? [u.firstName, u.lastName].filter(Boolean).join(' ') : String(a.id);
         }) })).filter(row => !financial(JSON.stringify(row)));
       title = financial(project.project.name) ? r.title : project.project.name;
       updated = project.project.updatedAt;
-      const visibleMilestones = (milestones.milestones || []).filter(m => String(m.projectId || m.project?.id) === id)
+      const visibleMilestones = (milestones.milestones || []).filter(m => !locked(m) && !m.deletedAt && String(m.projectId || m.project?.id) === id)
         .map(m => ({ title: m.name, due: m.deadline, status: m.status })).filter(row => !financial(JSON.stringify(row)));
       content = JSON.stringify({ project: title, status: project.project.status, end: project.project.endAt,
         tasks: taskrows, milestones: visibleMilestones });
-      partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore || taskrows.length !== tasks.tasks?.length
-        || visibleMilestones.length !== (milestones.milestones || []).length);
+      partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore);
     } else if (r.type === 'fleet') {
       const history = await mcp.fleet(r, signal);
       const runs = history.runs.map(row => ({ status:row.status, started:row.startedAt, finished:row.finishedAt,
