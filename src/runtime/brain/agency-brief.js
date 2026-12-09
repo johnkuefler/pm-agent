@@ -42,13 +42,15 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     const rows=(data.tasks||[]).filter(t=>sharedTask(t,data.included?.tasklists,p.id) && safe(t.name))
       .filter(t=>!deadlines || t.dueDate && t.dueDate.slice(0,10)>=today && t.status!=='completed')
       .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
-    const lines=rows.slice(0,6).map(t=>{
+    const candidates=rows.slice(0,6).map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
-      return [t.name,t.status,owners.join(', '),t.dueDate&&'due '+t.dueDate].filter(Boolean).join(' | ');
-    });
+      return {name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
+    }).filter(t=>safe(JSON.stringify(t)));
+    const lines=candidates.map(t=>[t.name,t.status,t.owners,t.date&&'due '+t.date].filter(Boolean).join(' | '));
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
-      text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now()};
+      text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
+      ...(deadlines && {nextDue:candidates[0] || null,more:Boolean(data.meta?.page?.hasMore)})};
   }
   async function fleet(r,a,signal) {
     const result=await invoke('fleet','list_agent_runs',{slug:a.slug,limit:5},signal);

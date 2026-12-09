@@ -4,7 +4,7 @@ const axios = require('axios');
 
 function asksDiscussion(question, followup = false) {
   if (/\b(?:previous|last|yesterday.s)\s+(?:call|meeting)|\b(?:wiki|confluence|teamwork|fleet)\b/i.test(question)) return false;
-  if (/\b(?:while .{0,24}muted|(?:in|during|from|on) (?:this|our current) (?:call|meeting|discussion)|what (?:did|have) we (?:just |already )?(?:agree|discuss|decide)|who (?:offered|volunteered|just said)|what (?:was|got) (?:decided|agreed) (?:here|just now))\b/i.test(question)) return true;
+  if (/\b(?:while .{0,24}muted|(?:in|during|from|on) (?:this|our current) (?:call|meeting|discussion)|(?:(?:what )?did|what have) we (?:(?:just|actually|already) )?(?:agree|discuss|decide)|who (?:offered|volunteered|just said)|what (?:was|got) (?:decided|agreed) (?:here|just now))\b/i.test(question)) return true;
   return followup && /^(?:and |so |but |wait[, ]+|who |why\b|what about|did we|was (?:that|it)|when |what did|which )/i.test(question.trim());
 }
 

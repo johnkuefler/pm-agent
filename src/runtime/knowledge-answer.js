@@ -163,7 +163,13 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
           content: 'Revise your answer using only the verified source facts. Remove unsupported quotations and legal interpretations.' });
         continue;
       }
-      return { text: result.answer.slice(0, 3200).replace(/https?:\/\/\S+/gi, '').replace(/[<>]/g, ''),
+      let supported=result.answer;
+      if ((wantsConfluence || ids.some(i=>scope.catalog[references[i-1]?.resource]?.type==='confluence'))
+        && !/\b(?:recommend|suggest|your advice|your opinion)\b/i.test(question)) {
+        const sentences=supported.match(/[^.!?]+[.!?]*\s*/g) || [];
+        supported=sentences.filter(s=>!/\b(?:probably|likely|I(?:['’]d| would) (?:recommend|suggest|check)|my (?:guess|recommendation)|recommend checking|you (?:could|should) (?:check|ask|confirm))\b/i.test(s)).join('').trim();
+      }
+      return { text: (supported || 'The cited page does not establish that detail.').slice(0, 3200).replace(/https?:\/\/\S+/gi, '').replace(/[<>]/g, ''),
         sources: ids.slice(0, 3).map(i => references[i - 1]) };
     }
     messages.push({ role: 'assistant', content: data.content });
