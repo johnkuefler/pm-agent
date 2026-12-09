@@ -21,3 +21,9 @@ test('a missing privacy marker, private task or private task list cannot enter a
 test('a partial Teamwork response cannot silently end a paginated directory scan',async()=>{
   await assert.rejects(teamworkPages(async()=>({people:[],meta:{page:{hasMore:true}}}),'test','people'),/Incomplete/);
 });
+test('short client names work in natural requests without matching ordinary lowercase words',()=>{
+  const clients=[{id:'key',name:'Key',aliases:['Key']},{id:'nds',name:'NDS',aliases:['NDS']}];
+  assert.equal(matchClient('Catch me up on key',clients)?.id,'key');
+  assert.equal(matchClient('Can I get the NDS brief?',clients)?.id,'nds');
+  assert.equal(matchClient('What are the key decisions?',clients),null);
+});
