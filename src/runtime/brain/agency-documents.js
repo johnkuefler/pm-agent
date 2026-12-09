@@ -5,6 +5,7 @@ const {keyFor}=require('../collaboration-store');
 const {matchClient}=require('./agency-brief');
 
 const catalogKey=cloud=>keyFor('agencyconfluence',cloud);
+const HOUR=60*60*1000;
 function agencyDocuments({store,knowledge,now=Date.now}) {
   async function sync(clients,signal) {
     const sites=new Map();
@@ -15,7 +16,7 @@ function agencyDocuments({store,knowledge,now=Date.now}) {
     }
     for(const [cloud,site] of sites) {
       const key=catalogKey(cloud),previous=await store.read(key);
-      if(previous?.updated>now()-900000)continue;
+      if(previous?.updated>now()-HOUR)continue;
       const records=await knowledge.directory(site,signal), clientsById={};
       for(const record of records) {
         const client=matchClient(record.title,clients);
@@ -31,7 +32,7 @@ function agencyDocuments({store,knowledge,now=Date.now}) {
       const r=scope.catalog[grant];
       if(r.type!=='confluence' || !r.cloudId)continue;
       const catalog=await store.read(catalogKey(r.cloudId));
-      if(!catalog || catalog.updated<now()-1800000)continue;
+      if(!catalog || catalog.updated<=now()-2*HOUR)continue;
       const ids=catalog.clients[client.id]||[];
       for(const id of (r.pageId?ids.filter(id=>id===String(r.pageId)):ids).slice(0,2)) {
         if(seen.has(id))continue;

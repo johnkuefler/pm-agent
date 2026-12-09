@@ -36,7 +36,7 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
   const shards = new Map();
   async function refresh(key, resource, signal) {
     const stamp=now();
-    const interval=['fleet','teamwork'].includes(resource.type) ? 60000 : 300000;
+    const interval=resource.type==='meeting' ? 5*60000 : 60*60000;
     const claim=await store.update(key, prev=>prev?.next>stamp ? null :
       {...prev,next:stamp+60000,attempt:stamp,expires:stamp+86400000});
     let row=claim.value;
