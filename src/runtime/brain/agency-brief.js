@@ -104,7 +104,7 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     }
     signal?.throwIfAborted();
     await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections,hash,summary,meetings:historyIds,failures,updated:stamp,
-      next:stamp+(failures?5:15)*60000});
+      next:stamp+(failures ? 5*60000 : HOUR)});
   }
   async function tick({signal}={}) {
     const stamp=now();const prior=await store.read(registryKey);

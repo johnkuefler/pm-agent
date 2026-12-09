@@ -5,10 +5,23 @@ const {agencyDelivery,readableSection}=require('../../src/runtime/brain/agency-d
 const {fingerprint}=require('../../src/runtime/brain/agency-summary');
 const {zoomAccount,agencyHistory}=require('../../src/runtime/brain/agency-history');
 const {agencyAccess}=require('../../src/runtime/brain/agency-access');
+const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');
 const {accountKey}=require('../../src/runtime/brain/agency-access');
 const {historyQuestion}=require('../../src/runtime/brain/agency-delivery');
 const client={id:'a',name:'Client A'};
 const source={type:'teamwork',key:'12',title:'Work',url:'https://example.org/work',text:'Page ready.',at:10};
+test('a permitted Confluence page stays readable between hourly refreshes and expires at two hours',async()=>{
+  const stamp=1000;
+  let time=stamp+59*60000,reads=0;
+  const documents=agencyDocuments({now:()=>time,store:{read:async()=>({updated:stamp,clients:{a:['12']}})},
+    knowledge:async()=>{reads++;return {title:'Client A kickoff',content:'Approved steps.',url:'https://example.org/page'};}});
+  const scope={resources:['grant'],catalog:{grant:{type:'confluence',cloudId:'cloud'}},revision:'1'};
+  const topic={...client,aliases:[client.name]};
+  assert.equal((await documents.read(topic,scope)).length,1);
+  time=stamp+120*60000;
+  assert.deepEqual(await documents.read(topic,scope),[]);
+  assert.equal(reads,1);
+});
 function delivery(overrides={}) {
   const value={sections:[source],summary:{text:'Page ready.',refs:[0]},hash:fingerprint([source]),meetings:[{id:'record'}]};
   return agencyDelivery({briefs:{read:async()=>value},history:{linked:async()=>false},financial:()=>false,...overrides});
