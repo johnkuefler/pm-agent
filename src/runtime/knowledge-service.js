@@ -99,6 +99,13 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         tasks: taskrows, milestones: visibleMilestones });
       partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore || taskrows.length !== tasks.tasks?.length
         || visibleMilestones.length !== (milestones.milestones || []).length);
+    } else if (r.type === 'fleet') {
+      const history = await mcp.fleet(r, signal);
+      const runs = history.runs.map(row => ({ status:row.status, started:row.startedAt, finished:row.finishedAt,
+        summary:compact(row.summary,900) })).filter(row=>!financial(JSON.stringify(row)));
+      updated = runs[0]?.finished || runs[0]?.started;
+      content = JSON.stringify({agent:r.agentSlug,client:r.clientName,runs});
+      partial = history.truncated || runs.length !== history.runs.length;
     } else if (r.type === 'meeting') {
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(r.botId)) throw new Error('Invalid meeting');
       const doc = await transcript(r.botId);
@@ -111,7 +118,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       updated: updated || null, retrieved: new Date(now()).toISOString(), partial: partial || content.length > 8000,
       content: compact(content) };
   }
-  return async function lookup(scopeNow, args, signal) {
+  async function lookup(scopeNow, args, signal) {
     const scope = scopeNow();
     if (!scope || !scope.resources.includes(args.resource)) throw new Error('This source is outside the shared scope.');
     const r = scope.catalog[args.resource];
@@ -154,6 +161,38 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     if (signal?.aborted || scopeNow()?.revision !== scope.revision) throw new Error('Access changed while reading.');
     if (financial(JSON.stringify(result))) throw new Error('This record includes restricted financial information.');
     return result;
+  }
+  // Background discovery has a fixed source binding. It cannot follow a publisher URL or model argument.
+  lookup.directory = async (r, signal) => {
+    let rows = [];
+    if (r.type === 'wiki') {
+      const data = await wiki(r, 'index', {}, signal);
+      if (data.vault !== r.vault || !Array.isArray(data.pages)) throw new Error('Unexpected wiki catalog');
+      rows = data.pages.filter(p=>typeof p.path === 'string' && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path))
+        .flatMap(p=>{try { return [{id:wikiPath(p.path),title:p.title,description:p.summary}]; } catch { return []; }});
+    } else if (r.type === 'confluence' && !r.pageId) {
+      if (r.entireSite && r.transport === 'mcp' && r.cloudId) {
+        const cursors = new Set();
+        let cursor;
+        do {
+          const page = await mcp.recentPages(r,cursor,signal);
+          rows.push(...page.rows.filter(p=>p.type === 'page' && p.status !== 'trashed' && /^\d+$/.test(String(p.id)))
+            .map(p=>({id:String(p.id),title:p.title,description:plain(p.excerpt)})));
+          cursor = page.cursor;
+          if (!cursor || cursors.has(cursor)) break;
+          cursors.add(cursor);
+        } while (rows.length < 2000 && cursors.size < 20);
+      } else {
+        const listed = await spacePages(r,signal);
+        rows = (listed.results || []).filter(p=>String(p.spaceId)===String(r.spaceId) && p.status==='current')
+          .map(p=>({id:String(p.id),title:p.title}));
+      }
+    } else {
+      const page = await read(r,'record',signal);
+      rows = [{id:'record',title:page.title,description:page.content}];
+    }
+    return rows.slice(0,2500).filter(row=>row.title && !financial(JSON.stringify(row)));
   };
+  return lookup;
 }
 module.exports = { knowledgeService, httpsLink, wikiPath };
