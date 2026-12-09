@@ -30,11 +30,13 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   async function slack(method, body, verb = 'post') {
     const { data } = await axios.request({ method: verb, url: 'https://slack.com/api/' + method,
       ...(verb === 'get' ? { params: body } : { data: body }), headers: { Authorization: 'Bearer ' + process.env.SLACK_BOT_TOKEN }, timeout: 5500 });
+    if (method === 'users.lookupByEmail' && data.error === 'users_not_found') return { user: null };
     if (!data.ok) throw new Error('Slack could not deliver the meeting status.');
     return data;
   }
   const notify = meetingStatus({ store, serialize, permitted, slack, statusReceipt });
-  const meetings = meetingService({ store, zoom: zoomMeetings(), join, recoverBot, observe, leave, onMute, notify, authorized, permitted, ready });
+  const zoom = zoomMeetings();
+  const meetings = meetingService({ store, zoom, join, recoverBot, observe, leave, onMute, notify, authorized, permitted, ready });
   async function reserve(origin, requestId, intent) {
     if (!enrolled(policy(), origin) && meetingDmScope(origin)) origin = { ...origin, meetingOnly: true };
     if (intent.topic && financial(intent.topic)) throw new Error('This topic is restricted.');
@@ -199,7 +201,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const origin = { user, channel, direct, team };
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
-  const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,store,financial,slack,taskIntake,legacyTurn});
+  const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
   return { agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

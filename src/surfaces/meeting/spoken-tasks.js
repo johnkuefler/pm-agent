@@ -11,7 +11,7 @@ const digits = ['zero','one','two','three','four','five','six','seven','eight','
 function spokenCommand(text) {
   const words=String(text||'').trim().toLowerCase().replace(/[,!?]/g,' ').replace(/\./g,' ')
     .replace(/(confirm task)(?=\d|zero|one|two|three|four|five|six|seven|eight|nine)/,'$1 ').replace(/\s+/g,' ').trim();
-  if (/^nora (?:please )?(?:make|turn|create|add) (?:that|this)(?: into| as)? (?:a (?:new )?)?(?:teamwork task|task in teamwork)(?: please)?$/.test(words)) return {kind:'draft'};
+  if (words==='make that a teamwork task' || /^nora (?:please )?(?:make|turn|create|add) (?:that|this)(?: into| as)? (?:a (?:new )?)?(?:teamwork task|task in teamwork)(?: please)?$/.test(words)) return {kind:'draft'};
   if (/^nora (?:task details|change task details)\b/.test(words)) return {kind:'details'};
   if (/^nora cancel (?:that|the|my) task$/.test(words)) return {kind:'cancel'};
   const match=words.match(/^nora confirm task ([\w -]+)$/);
@@ -117,9 +117,14 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
     const live=()=>session.voiceRoster?.get(String(pid))?.present && session.voiceRoster.get(String(pid)).stableId===account &&
       session.voiceRoster.get(String(pid)).joinedAt===roster.joinedAt;
     const reply=async msg=>{if(live())await privateChat(bot,pid,msg);};
-    const actor=await actorFor(account);
+    let actor;
+    try { actor=await actorFor(account); }
+    catch {
+      await reply('I could not check your staff identity right now. Please try again in a moment.');
+      return;
+    }
     if (!actor) {
-      if(cmd.kind==='draft') await reply('To request a task, link your signed-in Zoom account once. Type “Nora link my Slack” in this meeting chat and follow the private instructions.');
+      if(cmd.kind==='draft') await reply('I could not match this Zoom account to a verified staff member. To link it once, type “Nora link my Slack” in this meeting chat and follow the private instructions.');
       return;
     }
     const sameActor=prior && prior.user===actor.user && prior.team===actor.team && prior.person===actor.person &&

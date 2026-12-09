@@ -53,9 +53,18 @@ task or posts a Slack message from these notes.
 
 ## Spoken Teamwork requests in Zoom
 
-Use a signed-in Zoom account linked to your staff Slack identity. The first time, type
-`Nora link my Slack` in Zoom chat and DM Nora the private linking code. Turn Nora's voice on
-for microphone approval. In the meeting, say **“Nora, make that a Teamwork task.”**
+Sign in to the team's Zoom account and say **“Make that a Teamwork task.”** When the Zoom
+directory is connected, Nora matches your active Zoom account's work email to verified
+Slack and Teamwork staff records, including on your first call. Turn Nora's voice on for
+microphone approval. If Nora cannot match your account, you can still type
+`Nora link my Slack` in Zoom chat and DM Nora the private code once.
+
+For automatic matching, an administrator configures the Zoom Server-to-Server OAuth account
+ID, client ID and client secret in `NORA_ZOOM_ACCOUNT_ID`, `NORA_ZOOM_CLIENT_ID` and
+`NORA_ZOOM_CLIENT_SECRET`. Grant `user:read:user:admin` for the Zoom Get a user endpoint.
+Meeting host settings are optional for this lookup. Nora uses the stable account ID from the
+signed Zoom participant event. Display names and calendar email guesses cannot authorize work.
+Automatic task verification is scoped to Teamwork requests and rechecked before creation.
 
 For a one-command personal task, state one complete instruction immediately beforehand.
 For example, “The task is draft the kickoff checklist. Project is Studio sandbox. List is

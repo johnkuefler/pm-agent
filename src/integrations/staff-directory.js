@@ -33,4 +33,4 @@ function verifiedMember(user, id, team, bindings, people) {
   return { hash, person };
 }
 
-module.exports = { staffDirectory, verifiedMember };
+module.exports = { staffDirectory, verifiedMember, emailHash };
