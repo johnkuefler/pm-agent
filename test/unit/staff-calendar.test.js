@@ -82,6 +82,22 @@ test('personal Google operations use the primary calendar, check availability, v
   assert.equal(event.status,'cancelled');
 });
 
+test('duration-first requests route to calendar availability without calendar keywords', () => {
+  for (const request of [
+    'Find me 15 minutes free tomorrow morning',
+    'Can you find me 15 minutes free tomorrow morning for kickoff prep?',
+    'Find us 30 mins next week',
+    'Find me an hour with Gracie on Friday',
+    'Could you find me half an hour available this afternoon?',
+  ]) assert.equal(calendarIntent(request), true, request);
+  for (const request of [
+    'Find me 15 minutes of kickoff footage',
+    'We spent 15 minutes free writing yesterday',
+    'Find me 15 minutes free parking downtown',
+    'Find me 15 minutes free tomorrow for a Teamwork task',
+  ]) assert.equal(calendarIntent(request), false, request);
+});
+
 test('Slack examples route, a private proposal needs the same requester, and repeats cannot write twice', async () => {
   for (const text of ["what's on my calendar tomorrow?",'when are we both free?', 'find me a time with Joan',
     'can you book a meeting?', 'move our kickoff to Friday', 'please cancel our sync']) assert.ok(calendarIntent(text),text);

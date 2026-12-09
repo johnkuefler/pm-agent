@@ -11,7 +11,11 @@ function calendarIntent(text) {
   const ownAgenda = /\b(?:my (?:google )?calendar|my schedule|on (?:the|my) calendar|(?:connect|disconnect) calendar|calendar (?:for|today|tomorrow|next|this)|what meetings (?:do i have|are on)|my day (?:look )?like|do i have (?:any |a )?(?:meetings?|calls?)|when(?:'s| is) my next (?:meeting|call))\b/i;
   const findTime = /\b(?:find (?:us |me )?(?:a |some )?(?:time|slot)|free time|when (?:am i|are .{1,55}?) (?:both |all )?(?:free|available)|when can (?:we|i) meet|(?:am i|is .{1,30}) (?:free|available) (?:on|at|today|tomorrow)|availability\b.{0,35}\b(?:meet|next week|tomorrow|calendar))\b/i;
   const changeMeeting = /\b(?:book|cancel|move|reschedule|schedule|set up|push back)\b.{0,100}\b(?:meetings?|sync|calls?|appointment|check-in|standup|catch-up|kickoff|1:1|minutes? with|time with)\b/i;
-  return isCalendarEdit(text) || ownAgenda.test(text) || findTime.test(text) || changeMeeting.test(text);
+  // A duration can stand in for "a slot". Require a scheduling cue so requests for timed media stay in chat.
+  const durationRequest = /\bfind\s+(?:(?:me|us)\s+)?(?:\d+\s*(?:mins?|minutes?|hrs?|hours?)|(?:an?|half an|one)\s+hour)\b/i.exec(text);
+  const schedulingCue = /^(?:\s+(?:free|open|available)\b)?\s+(?:today|tomorrow|this|next|on|at|before|after|between|with|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|^\s+(?:free|open|available)\s*[?!.]*\s*$/i;
+  const findDuration = durationRequest && schedulingCue.test(text.slice(durationRequest.index + durationRequest[0].length));
+  return isCalendarEdit(text) || ownAgenda.test(text) || findTime.test(text) || findDuration || changeMeeting.test(text);
 }
 const continuation = /^(?:(?:yes|no|never mind|nevermind|stop|now move|now cancel|actually|book|cancel|move|make it|reschedule|that|the (?:first|second|third|last)|what about|how about|instead|with |tomorrow|next |monday|tuesday|wednesday|thursday|friday|\d{1,2}(?::|\s?[ap]m))\b|[^ ]+@[^ ]+\.[^ ]+)/i;
 const confirm = /^(?:yes(?: please)?|confirm(?: calendar)?|go ahead|do it|looks good|book it|please do)[.! ]*$/i;
