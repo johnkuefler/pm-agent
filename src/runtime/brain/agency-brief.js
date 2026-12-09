@@ -20,6 +20,13 @@ function matchClient(text, clients, short=false) {
 
 function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console}) {
   let clients=[], registryAt=0, meetings={};
+  async function warm() {
+    if(registryAt && now()-registryAt<2*HOUR)return;
+    const saved=await store.read(registryKey);
+    if(saved?.format===2 && now()-saved.updated<2*HOUR) {
+      clients=saved.clients;registryAt=saved.updated;meetings=saved.history||{};
+    }
+  }
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
   async function project(p,signal) {
@@ -121,7 +128,7 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
       await Promise.all(due.slice(i,i+4).map(({r})=>refresh(r,current.history?.[r.id]||[],signal)));
     }
   }
-  return {tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+  return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
     async read(id){const b=await store.read(briefKey(id));return b?.updated && now()-b.updated<2*HOUR?{...b,meetings:meetings[id]||[]}:null;}};
