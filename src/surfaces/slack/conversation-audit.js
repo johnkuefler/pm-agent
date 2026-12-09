@@ -50,7 +50,7 @@ function createSlackConversationAudit({ db, databaseReady = () => true, logger =
       thread_ts: cleanText(threadTs, 80),
       inbound_ts: cleanText(inboundTs, 80),
       user_id: cleanText(userId, 120),
-      inbound_text: (cleanText(inboundText) || '').replace(/(\blink zoom )[\da-f]{32}\b/ig, '$1[redacted]').replace(/([?&]pwd=)[^>&|\s]+/ig,'$1[redacted]'),
+      inbound_text: (cleanText(inboundText) || '').replace(/(\b(?:link zoom|connect drive) )[\da-f]{32,36}\b/ig, '$1[redacted]').replace(/([?&]pwd=)[^>&|\s]+/ig,'$1[redacted]'),
       metadata: metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : {},
     }));
     return { interaction_id: id, persisted };

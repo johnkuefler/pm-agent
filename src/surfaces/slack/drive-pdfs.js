@@ -92,6 +92,9 @@ function slackDrive({ store, auth, member = teamMember, drive = requesterDrive, 
   async function followup(e, source) {
     if (e.channel_type !== 'im' || e.files?.length || e.subtype || e.type !== 'message') return null;
     const text = (e.text || '').trim();
+    const missingPdf = /^(?:(?:hey\s+)?nora[, ]+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:upload|save|file|put|add|drop|copy)\b/i.test(text)
+      && /\bpdfs?\b/i.test(text) && (/\bdrive\b/i.test(text) || folderLink(text));
+    if (missingPdf && signedActor(e,source)) return 'Attach the PDF here with the destination Drive folder link and I can file it using your folder permissions.';
     const proof = text.match(/^connect drive ([a-f0-9]{36})$/i);
     const cmd = /^(connect drive|disconnect drive|retry upload)$/i.test(text);
     if (!cmd && !proof && !folderLink(text)) return null;
