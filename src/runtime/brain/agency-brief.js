@@ -1,0 +1,119 @@
+'use strict';
+
+const { decode } = require('../../integrations/knowledge-mcp');
+const { keyFor } = require('../collaboration-store');
+const { directory, norm } = require('./agency-directory');
+const { fingerprint, summarize, selected } = require('./agency-summary');
+const HOUR = 3600000;
+const registryKey = keyFor('agencyregistry','clients');
+const briefKey = id => keyFor('agencybrief',id);
+const locked = r => !(r?.isPrivate===false || r?.isPrivate===0) || Boolean(r.lockdown || r.lockdownId);
+const clean = text => String(text || '').replace(/\s+/g,' ').trim();
+const wordMatch = (text, name) => (' '+norm(text)+' ').includes(' '+norm(name)+' ');
+
+function matchClient(text, clients, short=false) {
+  const matches=clients.flatMap(r=>r.aliases.filter(name=>name && (short || norm(name).length>=4) && wordMatch(text,name))
+    .map(name=>({r,size:norm(name).length}))).sort((a,b)=>b.size-a.size);
+  if (!matches.length || matches.some(m=>m.size===matches[0].size && m.r.id!==matches[0].r.id)) return null;
+  return matches[0].r;
+}
+
+function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console}) {
+  let clients=[], registryAt=0;
+  const safe = x => x && !financial(x);
+  const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
+  async function project(p,signal) {
+    const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users',{signal});
+    const rows=(data.tasks||[]).filter(t=>{
+      const l=data.included?.tasklists?.[t.tasklistId];
+      return !locked(t) && !locked(l) && String(l.projectId)===p.id && !t.deletedAt && safe(t.name);
+    }).sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+    const lines=rows.slice(0,6).map(t=>{
+      const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
+        .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
+      return [t.name,t.status,owners.join(', '),t.dueDate&&'due '+t.dueDate].filter(Boolean).join(' | ');
+    });
+    return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
+      text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now()};
+  }
+  async function fleet(r,a,signal) {
+    const result=await invoke('fleet','list_agent_runs',{slug:a.slug,limit:5},signal);
+    if (result.slug!==a.slug || !Array.isArray(result.runs)) throw new Error('Fleet agent changed');
+    const text=result.runs.filter(run=>safe(run.summary)).slice(0,2).map(run=>[run.finishedAt||run.startedAt,run.status,clean(run.summary).slice(0,650)].filter(Boolean).join(' | ')).join('\n');
+    return {type:'fleet',key:a.slug,title:r.name+' / '+a.slug,url:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs',text:text||'No recent shareable run summary.',at:now()};
+  }
+  async function wiki(vault,signal) {
+    const idx=await invoke('wiki','wiki_index',{vault},signal);
+    if (idx.vault!==vault || !Array.isArray(idx.pages)) throw new Error('Wiki binding changed');
+    const eligible=idx.pages.filter(p=>/^[\w-]+(?:\/[\w-]+)*\.md$/i.test(p.path) && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path) && safe(p.title));
+    eligible.sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
+    const pages=await Promise.all(eligible.slice(0,3).map(async p=>{
+      const page=await invoke('wiki','wiki_read',{vault,path:p.path},signal);
+      if(page.vault!==vault || page.path!==p.path || !safe(page.content) || page.edit_is_stale) return null;
+      return {type:'wiki',key:vault,title:p.title,url:'https://dashboard.tools.limelightmarketing.com/strategy/wiki/v/'+vault+'?path='+encodeURIComponent(p.path),
+        text:clean(page.content).slice(0,1400),at:now(),updated:p.updated_at};
+    }));
+    return pages.filter(Boolean);
+  }
+  async function history(all) {
+    // Keep private evidence behind the original transcript grant. Never copy it to the general client brief.
+    const {rows}=await db.q("SELECT a.value->>'bot_id' AS id,a.value->'meta'->>'title' AS title,t.ended, t.utterance_count FROM "+db.DB_SCHEMA+".transcripts t LEFT JOIN "+db.DB_SCHEMA+".app_state a ON a.key='meeting-assistance:'||t.bot_id WHERE t.utterance_count>0 AND t.ended IS NOT NULL ORDER BY t.ended DESC");
+    const assigned=new Map();
+    for (const row of rows) {
+      if (!row.id || !row.title || !safe(row.title)) continue;
+      const r=matchClient(row.title,all,true);
+      if (!r || !/^[\w-]+$/.test(row.id)) continue;
+      if (!assigned.has(r.id)) assigned.set(r.id,[]);
+      assigned.get(r.id).push({id:row.id,date:row.ended});
+    }
+    return {assigned,inventory:rows.length};
+  }
+  async function refresh(r,historyIds,signal) {
+    const key=briefKey(r.id),stamp=now();
+    const claim=await store.update(key,prev=>prev?.next>stamp?null:{...prev,next:stamp+120000,attempt:stamp});
+    if(!claim.changed)return;
+    const jobs=[...r.projects.map(p=>()=>project(p,signal)),...r.agents.map(a=>()=>fleet(r,a,signal)),...r.vaults.map(v=>()=>wiki(v,signal))];
+    const sections=[];let failures=0;
+    for(let i=0;i<jobs.length;i+=3) {
+      signal?.throwIfAborted();
+      for(const result of await Promise.allSettled(jobs.slice(i,i+3).map(fn=>fn()))) {
+        if(result.status==='fulfilled')sections.push(...[result.value].flat().filter(p=>safe(p.text)));
+        else failures++;
+      }
+    }
+    signal?.throwIfAborted();
+    const evidence=selected(sections), hash=fingerprint(evidence);
+    let summary=claim.value.hash===hash ? claim.value.summary : null;
+    if(!summary) {
+      try { summary=await summarize(r.name,evidence,financial,signal); }
+      catch { failures++; }
+    }
+    signal?.throwIfAborted();
+    await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections,hash,summary,meetings:historyIds,failures,updated:stamp,
+      next:stamp+(failures?5:15)*60000});
+  }
+  async function tick({signal}={}) {
+    const stamp=now();const prior=await store.read(registryKey);
+    if(!prior?.updated || stamp-prior.updated>=HOUR) {
+      const claim=await store.update(registryKey,v=>v?.lease>stamp?null:{...v,lease:stamp+90000});
+      if(claim.changed) {
+        try {
+          const all=await directory({call,twGet,financial,signal});
+          const h=await history(all);
+          await store.update(registryKey,v=>v?.lease===stamp+90000?{clients:all,history:Object.fromEntries(h.assigned),inventory:h.inventory,updated:stamp}:null);
+        } catch(e){await store.update(registryKey,v=>v?.lease===stamp+90000?{...v,lease:0}:null);throw e;}
+      }
+    }
+    const current=await store.read(registryKey);
+    if(!current?.updated || stamp-current.updated>2*HOUR) {clients=[];return;}
+    clients=current.clients;registryAt=current.updated;
+    const due=(await Promise.all(clients.map(async r=>({r,next:(await store.read(briefKey(r.id)))?.next||0})))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
+    for(let i=0;i<Math.min(due.length,16);i+=4) {
+      signal?.throwIfAborted();
+      await Promise.all(due.slice(i,i+4).map(({r})=>refresh(r,current.history?.[r.id]||[],signal)));
+    }
+  }
+  return {tick,client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+    async read(id){const b=await store.read(briefKey(id));return b?.updated && now()-b.updated<2*HOUR?b:null;}};
+}
+module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked};

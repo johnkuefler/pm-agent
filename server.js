@@ -6561,6 +6561,8 @@ async function completePostListenStartup(background) {
     if (process.env.NORA_COLLAB_POLICY || process.env.NORA_MEETING_DM_ACTORS) scheduleRecurringRuntimeJob('collaboration', 30000, args => collaboration.tick(args), { initialDelayMs: 1000, timeoutMs: 120000 });
     if (process.env.NORA_KNOWLEDGE_ENABLED === '1') scheduleRecurringRuntimeJob('internal-context', 60000,
       args => collaboration.context.tick(args), {initialDelayMs:2500,timeoutMs:55000});
+    if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-client-briefs', 60000,
+      args => collaboration.agency.tick(args), {initialDelayMs:8000,timeoutMs:100000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });

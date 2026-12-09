@@ -148,7 +148,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
   const knowledgeId = source => source === 'wiki' ? process.env.NORA_WIKI_MCP_ID : process.env.NORA_CONFLUENCE_MCP_ID;
   const dedicated = id => Boolean(id && (id === knowledgeId('wiki') || id === knowledgeId('confluence')));
   function callKnowledgeTool(source, name, args, signal) {
-    if (source === 'fleet' && ['agent_detail', 'list_agent_runs'].includes(name)) {
+    if (source === 'fleet' && ['list_clients', 'list_agents', 'agent_detail', 'list_agent_runs'].includes(name)) {
       const candidates = listRaw().filter(c => c.enabled !== false && c.status === 'connected' && isFleetConnection(c)
         && (!process.env.NORA_FLEET_MCP_ID || c.id === process.env.NORA_FLEET_MCP_ID));
       if (candidates.length !== 1) throw new Error('Fleet knowledge connection unavailable');
@@ -160,7 +160,7 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
         status_message:'Reconnect this account to resume source reads.'}).then(()=>{throw new Error('Source authorization required');});
       throw new Error('Source authorization required');
     }
-    const operations = { wiki: ['wiki_search', 'wiki_read','wiki_index'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
+    const operations = { wiki: ['wiki_search', 'wiki_read','wiki_index','wiki_list_vaults'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
     if (!operations[source]?.includes(name) || !knowledgeId(source)) throw new Error('Knowledge operation unavailable');
     if (source === 'confluence' && name === 'getConfluencePage' && bound?.enabled !== false && bound?.auth_type === 'oauth'
       && !bound.tools?.some(tool => tool.name === name)) {
