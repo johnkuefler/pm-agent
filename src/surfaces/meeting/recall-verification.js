@@ -51,6 +51,7 @@ function createRecallWebhookVerificationMiddleware({ getSecrets, logger = consol
     try {
       verifyRecallWebhookRequest({ headers: req.headers, rawBody: req.rawBody,
         secrets, now: now() });
+      req.recallVerified = true;
       return next();
     } catch (error) {
       logger.warn?.(`Rejected unverified Recall webhook at ${req.path || req.url}: ${error.message}`);

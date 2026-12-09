@@ -1170,6 +1170,7 @@ function newSession() {
 }
 const publicAiNews = require('./src/runtime/brain/public-news').publicNews({ db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent });
 const meetingVoiceRelay = createGptLiveMeetingRelay({
+  onTaskCode: (bot,code) => collaboration.spokenTasks.microphone(bot,code),
   publicNews: publicAiNews,
   financial: containsFinancialContent,
   expression: emotionControl.current,
@@ -1685,6 +1686,7 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
     if (session.buffer.length > 20) session.buffer.shift();
     scheduleTranscriptCheckpoint(botId, session.transcript);
     session.lateMeetingTranscript?.(parsed.utterance);
+    if (req.recallVerified) await collaboration.spokenTasks.hear(req.body, parsed.utterance, session);
   } catch (error) {
     ownershipError = error;
     throw error;
@@ -6603,6 +6605,7 @@ async function completePostListenStartup(background) {
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
       args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
+    scheduleRecurringRuntimeJob('post-call-tasks', 30000, args => collaboration.spokenTasks.tick(args), { initialDelayMs: 10000, timeoutMs: 90000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });
     scheduleStartupBackgroundTask('startup transcript date backfill', 8000, () => backfillTranscriptDates());

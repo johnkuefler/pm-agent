@@ -43,7 +43,7 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
   }
   async function issueZoom(bot,participant) {
     const zoom=participant?.extra_data?.zoom;
-    if(!zoom?.conf_user_id || zoom.guest || participant.id==null || !/^[\w-]+$/.test(bot))return;
+    if(!zoom?.conf_user_id || zoom.guest!==false || !/^\d+$/.test(String(participant.id)) || !/^[\w-]+$/.test(bot))return;
     const token=randomBytes(16).toString('hex');
     await store.update(keyFor('agencycode',token),()=>({account:zoom.conf_user_id,expires:now()+300000}));
     await axios.post('https://'+process.env.RECALL_REGION+'.recall.ai/api/v1/bot/'+bot+'/send_chat_message/',{
@@ -69,6 +69,6 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
     return members?.[0].hash || null;
   }
   const calendarGuests = (query,team) => require('../../integrations/calendar-guests').calendarGuests({query,team,twGet,slack,roster});
-  return {staff,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
+  return {staff,verifiedStaff,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
 }
 module.exports={agencyAccess,accountKey};

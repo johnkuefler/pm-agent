@@ -3,7 +3,7 @@
 // Signed Recall events identify the speaker independently of the mixed microphone. A participant
 // name or claimed email cannot enable the microphone path for a pilot Zoom account.
 const { EVENTS } = require('./speaker-labels');
-function applyParticipantEvent(session, body, policy) {
+function applyParticipantEvent(session, body, policy, signed = false) {
   if (!EVENTS.includes(body.event)) return;
   const event = body.data?.data;
   const person = event?.participant;
@@ -22,7 +22,10 @@ function applyParticipantEvent(session, body, policy) {
   const human = typeof stableId === 'string' && policy?.humanZoomAccounts?.includes(stableId) === true;
   const present = action !== 'leave';
   const speaking = present && (action === 'speech_on' || (action !== 'speech_off' && previous?.speaking === true));
-  roster.set(id, { present, speaking, human, timestamp, stableId });
+  const recording = body.data?.recording?.id;
+  const joinedAt = signed && action==='join' && zoom?.guest===false && stableId ? timestamp :
+    signed && action!=='join' && previous?.present && previous.stableId===stableId && previous.recording===recording ? previous.joinedAt : null;
+  roster.set(id, { present, speaking, human, timestamp, stableId, joinedAt, recording });
   if (present && human && !previous?.human) session.greetHuman?.();
   if ((present && !human && !previous?.present) || (previous?.present && stableId !== previous.stableId)) session.resetVoiceAudience?.();
   else session.revalidateVoiceAudience?.();

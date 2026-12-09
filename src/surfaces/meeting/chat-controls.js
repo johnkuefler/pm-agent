@@ -39,14 +39,18 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
       observeAudience(session, req.body);
       trackSpeaker(session, req.body);
     }
-    if (bot && sessions[bot] && (process.env.NORA_COLLAB_POLICY || process.env.NORA_AGENCY_BRIEFS === '1')) {
-      require('./participant-audio').applyParticipantEvent(sessions[bot], req.body, require('../../runtime/access-context').policy());
+    if (bot && sessions[bot] && (req.recallVerified || process.env.NORA_COLLAB_POLICY || process.env.NORA_AGENCY_BRIEFS === '1')) {
+      require('./participant-audio').applyParticipantEvent(sessions[bot], req.body, require('../../runtime/access-context').policy(), req.recallVerified);
     }
     return;
   }
   const eventData = req.body?.data?.data;
   const text = eventData?.data?.text || req.body?.data?.chat_message?.text || '';
-  if (process.env.NORA_AGENCY_BRIEFS === '1' && /^nora[, ]+link my slack[.!]?$/i.test(text.trim())) {
+  if (req.recallVerified && /^nora[,\s]+confirm task\b/i.test(text.trim())) {
+    await collaboration.spokenTasks.chat(req.body);
+    return;
+  }
+  if (req.recallVerified && process.env.NORA_AGENCY_BRIEFS === '1' && /^nora[, ]+link my slack[.!]?$/i.test(text.trim())) {
     await collaboration.access.issueZoom(req.body?.data?.bot?.id,eventData.participant).catch(()=>{});
     return;
   }
