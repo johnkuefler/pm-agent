@@ -76,7 +76,7 @@
     <button id="retry" type="button" hidden>Retry voice connection</button>
     <div id="status" class="status">Joining the conversation</div>
   </main>
-  <script src="/assets/js/meeting-portrait.js?v=8"></script>
+  <script src="/assets/js/meeting-portrait.js?v=9"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');
@@ -97,7 +97,7 @@
     let captureStream, activeAttempt, reconnectTimer, holdPlaybackUntil = 0;
     const retry = document.getElementById('retry');
     function voiceStatus() {
-      if (!activeAttempt?.ready || !activeAttempt.captured) return;
+      if (!activeAttempt?.ready || !(activeAttempt.standby || activeAttempt.captured)) return;
       setStatus(muted ? 'Voice muted. Type “Nora unmute” in chat.' : 'Listening', muted ? 'muted' : 'listening');
     }
     function resetMedia() {
@@ -235,12 +235,23 @@
         if (again && reconnectAttempt < 3) reconnectTimer = setTimeout(connect, 1000 * 2 ** reconnectAttempt++);
       }
       attempt.timer = setTimeout(() => failed('Voice setup timed out. Check meeting audio and retry.'), 12000);
-      socket.onopen = () => startCapture(attempt).catch(() => failed('Microphone unavailable. Check its permissions and retry.', false));
       socket.onmessage = event => {
         if (activeAttempt !== attempt) return;
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
-        if (message.type === 'nora.session') portrait.configure(message);
+        if (message.type === 'nora.session') {
+          portrait.configure(message);
+          if (message.standby) {
+            attempt.standby = true;
+            attempt.ready = true;
+            clearTimeout(attempt.timer);
+            reconnectAttempt = 0;
+            voiceStatus();
+          } else if (!attempt.captureStarted) {
+            attempt.captureStarted = true;
+            startCapture(attempt).catch(() => failed('Microphone unavailable. Check its permissions and retry.', false));
+          }
+        }
         if (message.type === 'nora.yield') { stopPlayback(); voiceStatus(); }
         if (message.type === 'nora.thinking') setStatus('Looking up the answer', 'thinking');
         if (message.type === 'session.started') {
@@ -256,7 +267,16 @@
         }
         if (message.type === 'error') failed('Voice provider unavailable. Retry the connection.');
       };
-      socket.onclose = event => failed('Voice disconnected. Retry the connection.', event.code !== 4003);
+      socket.onclose = event => {
+        if (activeAttempt !== attempt) return;
+        if (event.code === 1000 && event.reason === 'Meeting mode updated') {
+          clearTimeout(attempt.timer);
+          resetMedia();
+          connect();
+          return;
+        }
+        failed('Voice disconnected. Retry the connection.', event.code !== 4003);
+      };
       socket.onerror = () => failed('Voice connection failed. Check the network and retry.');
     }
     retry.onclick = () => { reconnectAttempt = 0; connect(); };

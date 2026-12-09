@@ -24,6 +24,10 @@ function recallAdapter({ http, base, start, issueToken, registerToken, persistTo
     const session = sessions()[bot];
     if (!session) return;
     session.muted = muted;
+    if (session.voiceStandbyWs?.readyState === 1) {
+      if (!muted) session.voiceStandbyWs.close(1000, 'Meeting mode updated');
+      return;
+    }
     // A fresh provider session cannot emit stale speech or reuse context after an explicit mute.
     if (session.voiceClientWs?.readyState === 1) {
       session.voiceClientWs.send(JSON.stringify({ type: 'nora.mute', muted }));
