@@ -115,12 +115,26 @@ function createGptLiveMeetingRelay({
     if (client.readyState !== WebSocket.OPEN) return;
     if (access && !access.valid()) { client.close(4003, 'Meeting access unavailable'); return; }
     const session = getSession(botId, token);
+    if (!session) { client.close(4003, 'Meeting unavailable'); return; }
     if (access) session.muted = access.muted;
-    for (const oldSocket of [session?.voiceClientWs, session?.voiceProviderWs]) {
+    for (const oldSocket of [session?.voiceStandbyWs, session?.voiceClientWs, session?.voiceProviderWs]) {
       if (oldSocket && (oldSocket.readyState === WebSocket.OPEN
         || oldSocket.readyState === WebSocket.CONNECTING)) {
         try { oldSocket.terminate(); } catch {}
       }
+    }
+
+    const standby = session.muted !== false;
+    client.send(JSON.stringify({ type: 'nora.session', bot_id: botId, model, voice, standby,
+      portrait: true, animation: session.direct === true || process.env.NORA_AVATAR_ANIMATION === '1' }));
+    client.send(JSON.stringify({ type: 'nora.mute', muted: standby }));
+    // The provider closes after about 30 seconds without input. While muted, keep
+    // only the camera control socket. Recall continues to record the discussion.
+    if (standby) {
+      session.voiceStandbyWs = client;
+      client.on('close', () => { if (session.voiceStandbyWs === client) delete session.voiceStandbyWs; });
+      client.on('error', () => logger.warn('Muted meeting camera connection failed'));
+      return;
     }
 
     const provider = new WebSocketClient('wss://api.openai.com/v1/live/sessions', {
@@ -187,10 +201,6 @@ function createGptLiveMeetingRelay({
       session.voiceClientWs = client;
       session.voiceProviderWs = provider;
     }
-
-    client.send(JSON.stringify({ type: 'nora.session', bot_id: botId, model, voice,
-      portrait: true, animation: transport.direct || process.env.NORA_AVATAR_ANIMATION === '1' }));
-    client.send(JSON.stringify({ type: 'nora.mute', muted: session?.muted !== false }));
 
     provider.on('open', () => {
       if (!permitted() || client.readyState !== WebSocket.OPEN || session.voiceClientWs !== client) {
@@ -412,8 +422,8 @@ function createGptLiveMeetingRelay({
   function close() {
     clearInterval(heartbeat);
     server.off('upgrade', onUpgrade);
-    for (const { client, provider } of transports) {
-      try { client.terminate(); } catch {}
+    for (const client of wss.clients) client.terminate();
+    for (const { provider } of transports) {
       try { provider.terminate(); } catch {}
     }
     transports.clear();

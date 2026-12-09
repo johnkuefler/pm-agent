@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events');
 const { WebSocket } = require('ws');
 const { createGptLiveMeetingRelay } = require('../../src/surfaces/meeting/gpt-live-relay');
 
-test('voice receives startup context and late quiet context without changing mute state', async t => {
+test('active voice receives startup context and late quiet context without changing mute state', async t => {
   const sent = [];
   const receipt = new EventEmitter();
   let provider, context = 'Existing meeting facts', level = 0;
@@ -26,7 +26,7 @@ test('voice receives startup context and late quiet context without changing mut
     terminate() { this.close(); }
   }
   const server = http.createServer();
-  const session = { muted: true };
+  const session = { muted: false };
   const relay = createGptLiveMeetingRelay({ server, apiKey: 'test', resolveBotId: () => 'bot',
     expression: () => profiles[level], getSession: () => session, getContext: () => context, WebSocketClient: FakeProvider,
     logger: { log() {}, warn() {}, error() {} } });
@@ -43,7 +43,7 @@ test('voice receives startup context and late quiet context without changing mut
     });
   });
   assert.equal(sent[0].session.input[0].content[0].text, context);
-  assert.deepEqual(messages.find(m => m.type === 'nora.mute'), { type: 'nora.mute', muted: true });
+  assert.deepEqual(messages.find(m => m.type === 'nora.mute'), { type: 'nora.mute', muted: false });
   context = 'Fresh quiet context '.repeat(60);
   relay.publishContext('bot', context);
   const updates = sent.filter(m => m.type === 'session.thinking.append');
@@ -51,10 +51,9 @@ test('voice receives startup context and late quiet context without changing mut
   assert.ok(updates.every(m => m.delegation_id === null));
   relay.publishContext('bot', context);
   assert.equal(sent.filter(m => m.type === 'session.thinking.append').length, updates.length);
-  assert.equal(session.muted, true);
+  assert.equal(session.muted, false);
   assert.equal(provider.readyState, WebSocket.OPEN);
   assert.match(sent[0].session.instructions, /expression 0\/10/);
-  session.muted = false;
   level = 10;
   const instruction = once(receipt, 'session.instructions.append');
   const packet = JSON.stringify({type:'session.input_audio.append',audio:'AA=='});
@@ -96,7 +95,8 @@ test('calendar voice starts with the muted discussion and accepts delayed finals
   async function connect() {
     client = new WebSocket('ws://127.0.0.1:' + server.address().port + '/ws/gpt-live?token=test');
     for await (const [raw] of require('node:events').on(client, 'message')) {
-      if (JSON.parse(raw).type === 'session.started') return;
+      const event = JSON.parse(raw);
+      if (event.type === 'session.started' || event.standby === true) return;
     }
   }
   const at = Date.now() - 60000;
@@ -106,10 +106,15 @@ test('calendar voice starts with the muted discussion and accepts delayed finals
   join(0);
   await connect();
   session.transcript.push(row('We agreed on Silver Orchard', 5), row('Budget detail', 8));
-  session.lateMeetingTranscript(session.transcript[0]);
-  assert.equal(messages.some(m => m.type === 'session.thinking.append'), false);
+  assert.equal(session.lateMeetingTranscript, undefined);
+  assert.equal(session.voiceProviderWs, undefined);
+  const adapter = recallAdapter({ sessions: () => ({ [bot]: session }) });
+  adapter.onMute(bot, true);
+  join(1);
+  assert.equal(session.voiceStandbyWs.readyState, WebSocket.OPEN);
+  assert.equal(messages.length, 0);
   const closed = once(client, 'close');
-  recallAdapter({ sessions: () => ({ [bot]: session }) }).onMute(bot, false);
+  adapter.onMute(bot, false);
   await closed;
   await connect();
   const seed = messages.filter(m => m.type === 'session.start').at(-1).session.input[0].content[0].text;

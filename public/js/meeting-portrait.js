@@ -4,13 +4,24 @@
 // meeting token, a transcript, an access context or an audio destination.
 function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   let renderer, setup, state = 'connecting', generation = 0, frame = 0;
+  let configured;
   function dispose() {
     cancelAnimationFrame(frame);
     frame = 0;
     try { renderer?.setLevel(0); renderer?.dispose?.(); } catch {}
     renderer = null;
   }
+  function showStatic() {
+    configured = undefined;
+    dispose();
+    tile.replaceChildren();
+    report('Static portrait');
+    rendererChanged('static');
+  }
   async function configure({ portrait, animation }) {
+    const requested = portrait ? (animation ? 'animated' : 'static') : 'none';
+    if (requested === configured) return;
+    configured = requested;
     const version = ++generation;
     setup?.abort();
     dispose();
@@ -33,10 +44,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
       if (generation !== version) return;
       generation++;
       controller.abort();
-      dispose();
-      tile.replaceChildren();
-      report('Static portrait');
-      rendererChanged('static');
+      showStatic();
     }
     const layer = document.createElement('div');
     tile.replaceChildren(layer);
@@ -60,7 +68,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   }
   function setState(value) {
     state = value;
-    try { renderer?.setState(state); } catch { dispose(); tile.replaceChildren(); report('Static portrait'); }
+    try { renderer?.setState(state); } catch { showStatic(); }
   }
   function measure(analyser) {
     cancelAnimationFrame(frame);
@@ -70,7 +78,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
       let sum = 0;
       for (const s of samples) sum += s * s;
       try { renderer?.setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 6)); }
-      catch { dispose(); tile.replaceChildren(); report('Static portrait'); return; }
+      catch { showStatic(); return; }
       frame = requestAnimationFrame(tick);
     }
     tick();
@@ -78,7 +86,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   function silence() {
     cancelAnimationFrame(frame);
     frame = 0;
-    try { renderer?.setLevel(0); } catch { dispose(); }
+    try { renderer?.setLevel(0); } catch { showStatic(); }
   }
   return { configure, setState, measure, silence };
 }
