@@ -47,7 +47,10 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
     && !/\b(?:not|instead of|rather than)\b/i.test(question);
   const wantsWiki = !crossSource && spoken && /\bwikis?\b/i.test(question) && (!/\b(?:teamwork|confluence)\b/i.test(question)
     || /\b(?:not|instead of|rather than)\s+(?:in |from |using )?(?:teamwork|confluence)\b/i.test(question));
-  const wantsConfluence = !crossSource && /\bconfluence\b/i.test(question) && !wantsWiki && !/\b(?:teamwork|wikis?)\b/i.test(question);
+  const previous = history.at(-1);
+  const samePage = /\b(?:that|the same|that same|this) (?:page|document|guide|article)\b/i.test(question);
+  const previousConfluence = samePage && previous?.sources?.length && previous.sources.every(([id]) => scope.resources.includes(id) && scope.catalog[id].type === 'confluence');
+  const wantsConfluence = !crossSource && (/\bconfluence\b/i.test(question) || previousConfluence) && !wantsWiki && !/\b(?:teamwork|wikis?)\b/i.test(question);
   const wantsMeeting = spoken && /\b(?:recent|last|latest|previous|client)\s+(?:client\s+)?meetings?\b/i.test(question)
     && !/\b(?:teamwork|confluence)\b/i.test(question);
   const requestedType = wantsConfluence ? 'confluence' : wantsWiki ? 'wiki' : null;
@@ -62,8 +65,7 @@ async function answerKnowledge({ expression, publicNews, internalContext, questi
     : 'This call has no shared meeting records or client wiki to check.', sources: [] };
   const catalog = resources.map(id => ({ resource: id, source: scope.catalog[id].type, title: scope.catalog[id].title,
     searchFirst: scope.catalog[id].type === 'wiki' || (scope.catalog[id].type === 'confluence' && !scope.catalog[id].pageId) })).filter(row => !financial(JSON.stringify(row)));
-  const previous = history.at(-1);
-  const followup = /^(?:and\b|why\b|even\b|which (?:part|one|of)|what about|so\b|does that|what would|can we still|who else)/i.test(question.trim());
+  const followup = samePage || /^(?:and\b|why\b|even\b|which (?:part|one|of)|what about|so\b|does that|what would|can we still|who else)/i.test(question.trim());
   const priorIds = followup && Array.isArray(previous?.sources) ? previous.sources.slice(0, 3) : [];
   // Conversation state holds identifiers only. Fetch each cited page again under the current grant.
   // A spoken client update can span several projects. Read matching grants together before
