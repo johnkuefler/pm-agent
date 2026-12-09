@@ -32,6 +32,11 @@ async function directory({call, twGet, financial, signal}) {
   }
   const byProject = new Map(tw.rows.map(p=>[String(p.id),p]));
   for (const c of clients.clients) if (safeSlug(c.slug)) add('fleet:'+c.id,c.name);
+  const aliases=JSON.parse(process.env.NORA_AGENCY_CLIENT_ALIASES || '{}');
+  for (const [id,values] of Object.entries(aliases)) {
+    const r=records.get(id); if(!r || !Array.isArray(values))continue;
+    for(const name of values) if(typeof name==='string' && !names.has(norm(name))){names.set(norm(name),r);r.aliases.push(name);}
+  }
   for (let i=0;i<agents.agents.length;i+=5) {
     await Promise.all(agents.agents.slice(i,i+5).map(async a=>{
       const r=names.get(norm(a.client));
@@ -64,6 +69,8 @@ async function directory({call, twGet, financial, signal}) {
     const r=unique(projectOwners.get(id)) || names.get(norm(name)) || unique(companyOwners.get(cid)) ||
       records.get('tw:'+cid) || add('tw:'+cid,name);
     r.projects.push({id,name:financial(p.name)?'Project '+id:p.name});
+    const prefix=p.name?.match(/^([A-Z][A-Z0-9]{1,6})\s+[-:|]/)?.[1];
+    if(prefix && !r.aliases.includes(prefix))r.aliases.push(prefix);
     if (companyOwners.get(cid)?.size<=1 || !companyOwners.has(cid)) {
       if (!r.aliases.includes(name)) r.aliases.push(name);
       const short=company.match(/\(([\w-]{2,10})\)\s*$/)?.[1];
@@ -73,10 +80,11 @@ async function directory({call, twGet, financial, signal}) {
   }
   for (const v of wiki.vaults) {
     if (v.kind!=='client' || !safeSlug(v.slug)) continue;
-    const r=names.get(norm(v.title)) || names.get(norm(v.slug)) || add('wiki:'+v.slug,v.title);
+    const r=names.get(norm(cleanCompany(v.title))) || names.get(norm(v.slug)) || add('wiki:'+v.slug,v.title);
     r.vaults.push(v.slug);
   }
   for(const r of records.values()) r.agents.sort((a,b)=>a.slug.localeCompare(b.slug));
-  return [...records.values()];
+  const internal=new Set((process.env.NORA_AGENCY_INTERNAL_RECORDS||'').split(','));
+  return [...records.values()].filter(r=>!internal.has(r.id));
 }
 module.exports={directory,teamworkPages,norm};

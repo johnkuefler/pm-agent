@@ -57,16 +57,18 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   }
   async function history(all) {
     // Keep private evidence behind the original transcript grant. Never copy it to the general client brief.
-    const {rows}=await db.q("SELECT a.value->>'bot_id' AS id,a.value->'meta'->>'title' AS title,t.ended, t.utterance_count FROM "+db.DB_SCHEMA+".transcripts t LEFT JOIN "+db.DB_SCHEMA+".app_state a ON a.key='meeting-assistance:'||t.bot_id WHERE t.utterance_count>0 AND t.ended IS NOT NULL ORDER BY t.ended DESC");
-    const assigned=new Map();
+    const {rows}=await db.q("SELECT t.bot_id AS id,a.value->'meta'->>'title' AS title,t.ended FROM "+db.DB_SCHEMA+".transcripts t LEFT JOIN "+db.DB_SCHEMA+".app_state a ON a.key='meeting-assistance:'||t.bot_id WHERE t.utterance_count>0 AND t.ended IS NOT NULL ORDER BY t.ended DESC");
+    const recovered=new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value.title]));
+    const assigned=new Map(),unassigned=[];
     for (const row of rows) {
-      if (!row.id || !row.title || !safe(row.title)) continue;
-      const r=matchClient(row.title,all,true);
-      if (!r || !/^[\w-]+$/.test(row.id)) continue;
+      if (!/^[\w-]+$/.test(row.id)) continue;
+      const title=row.title || recovered.get(row.id);
+      const r=title && safe(title) && matchClient(title,all,true);
+      if (!r){unassigned.push({id:row.id,date:row.ended});continue;}
       if (!assigned.has(r.id)) assigned.set(r.id,[]);
       assigned.get(r.id).push({id:row.id,date:row.ended});
     }
-    return {assigned,inventory:rows.length};
+    return {assigned,unassigned,inventory:rows.length};
   }
   async function refresh(r,historyIds,signal) {
     const key=briefKey(r.id),stamp=now();
@@ -94,18 +96,18 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
   }
   async function tick({signal}={}) {
     const stamp=now();const prior=await store.read(registryKey);
-    if(!prior?.updated || stamp-prior.updated>=HOUR) {
+    if(prior?.format!==2 || !prior?.updated || stamp-prior.updated>=HOUR) {
       const claim=await store.update(registryKey,v=>v?.lease>stamp?null:{...v,lease:stamp+90000});
       if(claim.changed) {
         try {
           const all=await directory({call,twGet,financial,signal});
           const h=await history(all);
-          await store.update(registryKey,v=>v?.lease===stamp+90000?{clients:all,history:Object.fromEntries(h.assigned),inventory:h.inventory,updated:stamp}:null);
+          await store.update(registryKey,v=>v?.lease===stamp+90000?{format:2,clients:all,history:Object.fromEntries(h.assigned),unassigned:h.unassigned,inventory:h.inventory,updated:stamp}:null);
         } catch(e){await store.update(registryKey,v=>v?.lease===stamp+90000?{...v,lease:0}:null);throw e;}
       }
     }
     const current=await store.read(registryKey);
-    if(!current?.updated || stamp-current.updated>2*HOUR) {clients=[];return;}
+    if(current?.format!==2 || !current.updated || stamp-current.updated>2*HOUR) {clients=[];return;}
     clients=current.clients;registryAt=current.updated;
     const due=(await Promise.all(clients.map(async r=>({r,next:(await store.read(briefKey(r.id)))?.next||0})))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
     for(let i=0;i<Math.min(due.length,16);i+=4) {
@@ -114,6 +116,8 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     }
   }
   return {tick,client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+    async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
+      .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
     async read(id){const b=await store.read(briefKey(id));return b?.updated && now()-b.updated<2*HOUR?b:null;}};
 }
 module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked};

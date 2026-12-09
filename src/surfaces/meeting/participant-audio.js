@@ -16,8 +16,9 @@ function applyParticipantEvent(session, body, policy) {
   if (previous && timestamp < previous.timestamp) return;
   const action = body.event.slice('participant_events.'.length);
   const zoom = person.extra_data?.zoom;
-  const stableId = zoom && Object.hasOwn(zoom, 'conf_user_id') ? zoom.conf_user_id :
+  const stableId = zoom?.guest === true ? null : zoom && Object.hasOwn(zoom, 'conf_user_id') ? zoom.conf_user_id :
     action === 'join' ? null : previous?.stableId;
+  if (action !== 'join' && !previous) roster.uncertain = true;
   const human = typeof stableId === 'string' && policy?.humanZoomAccounts?.includes(stableId) === true;
   const present = action !== 'leave';
   const speaking = present && (action === 'speech_on' || (action !== 'speech_off' && previous?.speaking === true));
