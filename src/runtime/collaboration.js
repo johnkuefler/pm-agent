@@ -19,6 +19,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
   const agency = require('./brain/agency-brief').agencyBriefs({store,db,twGet,financial,call:callKnowledgeTool});
+  const documents = require('./brain/agency-documents').agencyDocuments({store,knowledge});
   const context = require('./brain/internal-context').internalContext({store,directory:knowledge.directory});
   const answer = options => answerKnowledge({ ...options, expression, publicNews, internalContext:context, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
@@ -68,7 +69,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const conversationScope = origin => slackScope(slackPolicy(), origin);
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
   const history = require('./brain/agency-history').agencyHistory({db,store,financial});
-  const briefs = require('./brain/agency-delivery').agencyDelivery({briefs:agency,access,history,store,financial,
+  const briefs = require('./brain/agency-delivery').agencyDelivery({briefs:agency,access,history,documents,store,financial,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks });
   async function inbound(body, attestation) {
@@ -192,6 +193,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const origin = { user, channel, direct, team };
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
-  return { agency, access, history, context, meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  return { agency, access, history, documents, context, meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

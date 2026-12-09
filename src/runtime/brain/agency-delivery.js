@@ -8,6 +8,7 @@ function asksBrief(q) {
   return historyQuestion(q) || /\b(?:brief(?:ing)?|rundown|catch me up|update me|status|what.s (?:new|happening|going on|the latest)|what is going on|how (?:are things|is .{1,90} (?:doing|going))|where (?:are we|do things stand)|bring me up to speed)\b/i.test(q);
 }
 function readableSection(section,scope,client) {
+  if(section.type==='confluence')return scope?.revision===section.revision && scope?.resources.includes(section.grant);
   return scope?.resources.some(id=>{
     const r=scope.catalog[id];
     if(r?.type!==section.type)return false;
@@ -21,7 +22,7 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
-function agencyDelivery({briefs,access,history,store,financial,serialize,post,botId,slackScopeNow,workspace}) {
+function agencyDelivery({briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace}) {
   async function respond(q,client,audience,signal) {
     const first=await audience();
     if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
@@ -36,6 +37,7 @@ function agencyDelivery({briefs,access,history,store,financial,serialize,post,bo
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
+      if(documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
       if(!first.channel && brief.meetings?.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(brief.meetings,first.users,signal));
     }
@@ -45,6 +47,8 @@ function agencyDelivery({briefs,access,history,store,financial,serialize,post,bo
     const canReuse=!hist && fingerprint(evidence)===brief.hash && brief.summary;
     const summary=canReuse || await summarize(client.name,evidence,financial,signal,q);
     const last=await audience();
+    if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
+    if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
     if(evidence.some(p=>p.type==='meeting')) {
       if(last.channel || !last.users?.length || last.users.some(id=>!first.users.includes(id)))return {text:none,sources:[]};
       for (const p of evidence.filter(s=>s.type==='meeting')) if(!await history.allowed(p.key,last.users,signal))return {text:none,sources:[]};

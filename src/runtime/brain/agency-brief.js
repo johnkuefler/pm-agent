@@ -19,7 +19,7 @@ function matchClient(text, clients, short=false) {
 }
 
 function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console}) {
-  let clients=[], registryAt=0;
+  let clients=[], registryAt=0, meetings={};
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
   async function project(p,signal) {
@@ -47,6 +47,7 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
     if (idx.vault!==vault || !Array.isArray(idx.pages)) throw new Error('Wiki binding changed');
     const eligible=idx.pages.filter(p=>/^[\w-]+(?:\/[\w-]+)*\.md$/i.test(p.path) && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path) && safe(p.title));
     eligible.sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
+    await store.update(keyFor('agencywiki',vault),()=>({vault,updated:now(),pages:eligible.map(p=>({path:p.path,title:p.title,updated:p.updated_at}))}));
     const pages=await Promise.all(eligible.slice(0,3).map(async p=>{
       const page=await invoke('wiki','wiki_read',{vault,path:p.path},signal);
       if(page.vault!==vault || page.path!==p.path || !safe(page.content) || page.edit_is_stale) return null;
@@ -106,8 +107,13 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
         } catch(e){await store.update(registryKey,v=>v?.lease===stamp+90000?{...v,lease:0}:null);throw e;}
       }
     }
-    const current=await store.read(registryKey);
+    let current=await store.read(registryKey);
     if(current?.format!==2 || !current.updated || stamp-current.updated>2*HOUR) {clients=[];return;}
+    if(stamp-(current.historyAt||current.updated)>=300000) {
+      const h=await history(current.clients);
+      current=(await store.update(registryKey,v=>v.updated===current.updated?{...v,history:Object.fromEntries(h.assigned),unassigned:h.unassigned,inventory:h.inventory,historyAt:stamp}:null)).value;
+    }
+    meetings=current.history||{};
     clients=current.clients;registryAt=current.updated;
     const due=(await Promise.all(clients.map(async r=>({r,next:(await store.read(briefKey(r.id)))?.next||0})))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
     for(let i=0;i<Math.min(due.length,16);i+=4) {
@@ -115,9 +121,9 @@ function agencyBriefs({store,db,call,twGet,financial,now=Date.now,logger=console
       await Promise.all(due.slice(i,i+4).map(({r})=>refresh(r,current.history?.[r.id]||[],signal)));
     }
   }
-  return {tick,client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+  return {tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
-    async read(id){const b=await store.read(briefKey(id));return b?.updated && now()-b.updated<2*HOUR?b:null;}};
+    async read(id){const b=await store.read(briefKey(id));return b?.updated && now()-b.updated<2*HOUR?{...b,meetings:meetings[id]||[]}:null;}};
 }
 module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked};

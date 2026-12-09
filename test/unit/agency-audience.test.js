@@ -27,7 +27,7 @@ test('meeting source grants require the exact project, agent or vault',()=>{
   scope.catalog.p.projectId='12';assert.equal(readableSection(source,scope,client),true);
 });
 test('private meeting content is never retrieved for unverified or partly verified audiences',async()=>{
-  const data={read:async key=>key.includes('attendance')?{verified:true,refreshAfter:Infinity,accounts:['zoom-1']}:{user:'one'}};
+  const data={scan:async()=>[],read:async key=>key.includes('attendance')?{verified:true,refreshAfter:Infinity,accounts:['zoom-1']}:{user:'one'}};
   const history=agencyHistory({store:data,db:{getTranscript:()=>assert.fail('private read')},financial:()=>false});
   assert.equal(await history.allowed('record',['one']),true);
   assert.equal(await history.allowed('record',['one','stranger']),false);
