@@ -55,3 +55,19 @@ test('current-call followups stay with the call and promises retain speaker attr
   const result=validateNotes({summary:'Review',todos:[todo,todo],decisions:[{text:'Friday approved',quote:transcript[1].text,source_index:1}]},transcript);
   assert.equal(result.todos.length,1);assert.equal(result.todos[0].owner,'Taylor');assert.deepEqual(result.decisions,[]);
 });
+
+test('read-only calendar fallback only gives the requester dates and titles of their own events',async()=>{
+  const {createGoogleCalendarTools}=require('../../src/integrations/google-calendar-tools');
+  const attendeeHash=require('node:crypto').createHash('sha256').update('verified@example.com').digest('hex');
+  let path;
+  const http={request:async args=>{path=args.url;return {data:{items:[
+    {summary:'private to somebody else',attendees:[{email:'other@example.com'}]},
+    {summary:'shared event',description:'private notes',attendees:[{email:'Verified@example.com'}]}
+  ]}}}};
+  const reader=createGoogleCalendarTools({getAccessToken:async()=>'fixture',http,attendeeHash})
+    .find(tool=>tool.definition.name==='calendar_list_events');
+  const result=await reader.execute({calendar_id:'unrelated'});
+  assert.match(path,/calendars\/primary\/events$/);
+  assert.deepEqual(result.events.map(e=>e.summary),['shared event']);
+  assert.doesNotMatch(JSON.stringify(result),/private|other@example/);
+});

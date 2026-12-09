@@ -64,6 +64,14 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
     const users=[...new Set(links.map(l=>l.user))].sort();
     return await staff(users,team)?users:[];
   }
-  return {staff,slackAudience,issueZoom,redeem,accounts,accountKey};
+  async function calendarAttendee(user,team) {
+    if(!await staff([user],team))return null;
+    const {user:profile}=await slack('users.info',{user},'get');
+    if(profile?.id!==user || profile.team_id!==team || profile.deleted || !profile.is_email_confirmed)return null;
+    const entry=(await roster())?.ids?.[user];
+    return profile.profile?.email ? digest(profile.profile.email.toLowerCase().trim()) :
+      entry && entry.updated===profile.updated ? entry.hash : null;
+  }
+  return {staff,slackAudience,calendarAttendee,issueZoom,redeem,accounts,accountKey};
 }
 module.exports={agencyAccess,accountKey};

@@ -111,6 +111,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true });
       if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
+      if (isDiscussion) append('session.thinking.append',
+        'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
       status = 'submitted';

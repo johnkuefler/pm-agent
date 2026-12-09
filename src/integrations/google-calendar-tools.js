@@ -83,7 +83,7 @@ function deterministicEventId(interactionRef, input) {
   return `nora${crypto.createHash('sha256').update(source).digest('hex').slice(0, 40)}`;
 }
 
-function createGoogleCalendarTools({ getAccessToken, http, interactionRef = '', calendarId = 'primary' }) {
+function createGoogleCalendarTools({ getAccessToken, http, interactionRef = '', calendarId = 'primary', attendeeHash }) {
   if (typeof getAccessToken !== 'function' || !http || typeof http.request !== 'function') {
     throw new Error('Google Calendar tools require getAccessToken and an HTTP client');
   }
@@ -118,13 +118,15 @@ function createGoogleCalendarTools({ getAccessToken, http, interactionRef = '', 
         const end = time_max ? dateTime(time_max, 'time_max')
           : new Date(new Date(start).getTime() + 14 * 86400000).toISOString();
         if (new Date(end) <= new Date(start)) throw new Error('time_max must be after time_min');
-        const readCalendar = calendar_id || calendarId;
+        const readCalendar = attendeeHash ? calendarId : calendar_id || calendarId;
         const data = await request('get', `${GOOGLE_CALENDAR_API}/calendars/${encodeURIComponent(readCalendar)}/events`, {
           params: { timeMin: start, timeMax: end, singleEvents: true, orderBy: 'startTime',
             maxResults: Math.max(1, Math.min(50, Number(max_results) || 25)), ...(search ? { q: String(search) } : {}), ...(page_token ? { pageToken: page_token } : {}) },
         });
+        const events=(data?.items || []).filter(event=>!attendeeHash || [event.organizer,...(event.attendees || [])].some(person=>
+          person?.email && crypto.createHash('sha256').update(person.email.trim().toLowerCase()).digest('hex')===attendeeHash));
         return { calendar_id: readCalendar, time_min: start, time_max: end, next_page_token: data?.nextPageToken || null,
-          events: (data?.items || []).map(compactEvent) };
+          events:events.map(event=>attendeeHash ? {summary:event.summary,start:event.start,end:event.end} : compactEvent(event)) };
       },
     },
     {
