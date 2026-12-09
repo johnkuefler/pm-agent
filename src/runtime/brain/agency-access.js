@@ -72,6 +72,7 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
     return profile.profile?.email ? digest(profile.profile.email.toLowerCase().trim()) :
       entry && entry.updated===profile.updated ? entry.hash : null;
   }
-  return {staff,slackAudience,calendarAttendee,issueZoom,redeem,accounts,accountKey};
+  const calendarGuests = (query,team) => require('../../integrations/calendar-guests').calendarGuests({query,team,twGet,slack,roster});
+  return {staff,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
 }
 module.exports={agencyAccess,accountKey};
