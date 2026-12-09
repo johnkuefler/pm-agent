@@ -28,6 +28,11 @@ test('playback waits for measured quiet, discards an interrupted opening, and re
   assert.deepEqual(sent,[first,second]);
   assert.equal(turns,1);
   floor.input(packet(900));
+  assert.equal(sent.at(-1), second);
+  floor.input(packet(0));
+  for (let i = 0; i < 4; i++) floor.input(packet(900));
+  assert.equal(sent.at(-1), second);
+  floor.input(packet(900));
   assert.equal(sent.at(-1).type,'nora.yield');
   const count = sent.length;
   floor.output(output(900,100)); valid = false;

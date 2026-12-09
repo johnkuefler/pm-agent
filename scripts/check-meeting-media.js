@@ -15,10 +15,11 @@ const root = path.resolve(__dirname, '..');
     '/assets/approved-avatar/renderer.js': 'public/approved-avatar/renderer.js',
     '/assets/approved-avatar/nora.glb': 'public/approved-avatar/nora.glb' };
   const server = createServer(async (req,res) => {
-    if (!files[req.url]) { res.writeHead(404).end(); return; }
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (!files[pathname]) { res.writeHead(404).end(); return; }
     const mime = { '.js':'application/javascript', '.png':'image/png', '.glb':'model/gltf-binary' };
-    res.setHeader('Content-Type', mime[path.extname(req.url)] || 'text/html');
-    res.end(await fs.readFile(path.join(root, files[req.url])));
+    res.setHeader('Content-Type', mime[path.extname(pathname)] || 'text/html');
+    res.end(await fs.readFile(path.join(root, files[pathname])));
   });
   server.listen(0, '127.0.0.1'); await once(server,'listening');
   let browser;
@@ -26,7 +27,7 @@ const root = path.resolve(__dirname, '..');
     browser = await chromium.launch({ executablePath: process.env.NORA_CHROMIUM || undefined,
       args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'] });
     const page = await browser.newPage({ viewport:{ width:900, height:900 }, reducedMotion:'reduce' });
-    await page.route('**/nora.glb', route => route.abort());
+    await page.route('**/nora.glb*', route => route.abort());
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.addInitScript(() => {
       window.sockets = [];
@@ -42,7 +43,7 @@ const root = path.resolve(__dirname, '..');
       };
       proto.clear = function(mask) { window.frameWeight=0; return clear.call(this,mask); };
       proto.uniform1f = function(location,value) {
-        if (uniforms.get(location)==='weight') window.frameWeight = Math.max(window.frameWeight,value);
+        if (uniforms.get(location)==='jawWeight') window.frameWeight = Math.max(window.frameWeight,value);
         return send.call(this,location,value);
       };
       navigator.mediaDevices.getUserMedia = async () => {
@@ -78,6 +79,26 @@ const root = path.resolve(__dirname, '..');
     });
     await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Listening') &&
       document.querySelector('#status').textContent.includes('Static portrait'));
+    // A delayed second 80 ms packet should still start exactly where the first ended.
+    const gap = await page.evaluate(async () => {
+      const starts = [];
+      const original = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function(at) {
+        starts.push(at);
+        return original.call(this, at);
+      };
+      try {
+        const packet = btoa(String.fromCharCode(...new Uint8Array(3840)));
+        playAudio(packet);
+        await new Promise(resolve => setTimeout(resolve, 115));
+        playAudio(packet);
+        return starts[1] - starts[0] - 0.08;
+      } finally {
+        AudioBufferSourceNode.prototype.start = original;
+        stopPlayback();
+      }
+    });
+    assert.ok(Math.abs(gap) < 0.001, 'late voice packet introduced a gap');
     await page.evaluate(() => {
       const bytes = new Uint8Array(12000); for (let i=0;i<bytes.length;i+=2) bytes[i+1]=16;
       window.sockets.at(-1).emit({ type:'session.output_audio.delta',delta:btoa(String.fromCharCode(...bytes)) });
@@ -86,7 +107,7 @@ const root = path.resolve(__dirname, '..');
     await page.evaluate(() => window.sockets.at(-1).emit({ type:'nora.mute', muted:true }));
     assert.match(await page.locator('#status').textContent(), /Voice muted/);
     assert.equal(await page.evaluate(() => playbackContext === null && analyser === null),true);
-    await page.unroute('**/nora.glb');
+    await page.unroute('**/nora.glb*');
     await page.evaluate(() => {
       const s = window.sockets.at(-1);
       s.emit({ type:'nora.session', portrait:true, animation:true });
@@ -96,7 +117,7 @@ const root = path.resolve(__dirname, '..');
     if (process.env.NORA_AVATAR_PREVIEW_PNG) await page.locator('#avatar').screenshot({ path:process.env.NORA_AVATAR_PREVIEW_PNG });
     await page.evaluate(() => window.speak());
     await page.waitForFunction(() => window.frameWeight > .2);
-    await page.evaluate(() => { window.micGain.gain.value=.4; });
+    await page.evaluate(() => window.sockets.at(-1).emit({ type:'nora.yield' }));
     await page.waitForFunction(() => playbackContext === null && window.frameWeight === 0, null, { timeout:2500 });
     await page.evaluate(() => { window.micGain.gain.value=0; });
     await page.waitForTimeout(300);
