@@ -148,7 +148,13 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
   const knowledgeId = source => source === 'wiki' ? process.env.NORA_WIKI_MCP_ID : process.env.NORA_CONFLUENCE_MCP_ID;
   const dedicated = id => Boolean(id && (id === knowledgeId('wiki') || id === knowledgeId('confluence')));
   function callKnowledgeTool(source, name, args, signal) {
-    const operations = { wiki: ['wiki_search', 'wiki_read'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
+    if (source === 'fleet' && ['agent_detail', 'list_agent_runs'].includes(name)) {
+      const candidates = listRaw().filter(c => c.enabled !== false && c.status === 'connected' && isFleetConnection(c)
+        && (!process.env.NORA_FLEET_MCP_ID || c.id === process.env.NORA_FLEET_MCP_ID));
+      if (candidates.length !== 1) throw new Error('Fleet knowledge connection unavailable');
+      return callTool(candidates[0].id, name, args, { timeout:6500, signal });
+    }
+    const operations = { wiki: ['wiki_search', 'wiki_read','wiki_index'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
     if (!operations[source]?.includes(name) || !knowledgeId(source)) throw new Error('Knowledge operation unavailable');
     return callTool(knowledgeId(source), name, args, { timeout: 6500, signal, capability: knowledgeCapability });
   }

@@ -1,0 +1,53 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {internalContext,bindingKey}=require('../../src/runtime/brain/internal-context');
+const {knowledgeService}=require('../../src/runtime/knowledge-service');
+const {answerKnowledge}=require('../../src/runtime/knowledge-answer');
+const {excerpt}=require('../../src/runtime/brain/evidence-excerpt');
+const wiki={type:'wiki',vault:'acme',title:'Acme wiki',link:'https://example.org/{path}'};
+const other={...wiki,vault:'private',title:'Private wiki'};
+const fleet={type:'fleet',agentSlug:'acme-web',clientName:'Acme',title:'Acme Fleet',link:'https://example.org/fleet'};
+function memory(){
+  const data=new Map();
+  return {update:async(k,f)=>{const v=f(data.get(k));if(v)data.set(k,v);return {changed:Boolean(v),value:data.get(k)};}};
+}
+test('discovery crosses sources only inside the current grants, survives restart and invalidates changed bindings',async()=>{
+  const store=memory();let calls=0;
+  const docs=new Map([[bindingKey(wiki),wiki],[bindingKey(other),other],[bindingKey(fleet),fleet]]);
+  const opts={store,bindings:()=>docs,directory:async r=>{calls++;return [{id:r.type==='fleet'?'record':r.vault+'.md',title:'Holiday launch',description:'calendar'}]}};
+  let ctx=internalContext(opts);await ctx.tick();assert.equal(calls,3);
+  const scope={resources:['w','f'],catalog:{w:wiki,f:fleet,p:other}};
+  assert.deepEqual(new Set(ctx.find(scope,'Acme holiday launch', ['w','f','p']).map(v=>v[0])),new Set(['w','f']));
+  assert.deepEqual(ctx.find({...scope,resources:[]},'holiday launch'),[]);
+  ctx=internalContext(opts);await ctx.tick();assert.equal(calls,3);
+  assert.deepEqual(ctx.find({...scope,catalog:{...scope.catalog,w:{...wiki,vault:'replacement'}}},'holiday launch',['w']),[]);
+});
+test('Fleet validates client and agent, excludes costs and restricted runs, checks grants again at delivery',async()=>{
+  let current={revision:'v1',resources:['f'],catalog:{f:fleet}},change=false;
+  let detail={slug:'acme-web',client:'Acme'},history={slug:'acme-web',runs:[{summary:'Completed seasonal audit',tokenCostCents:12345},{summary:'PRIVATE'}]};
+  const lookup=knowledgeService({financial:s=>s.includes('PRIVATE'),callKnowledgeTool:async(_source,name)=>{
+    if(name==='list_agent_runs'&&change) current={...current,revision:'v2',resources:[]};
+    return {structuredContent:name==='agent_detail'?detail:history};
+  }});
+  const args={resource:'f',documentId:'record'};
+  const page=await lookup(()=>current,args);assert.match(page.content,/seasonal audit/);assert.doesNotMatch(JSON.stringify(page),/12345|PRIVATE/);
+  detail.client='Other';await assert.rejects(lookup(()=>current,args),/outside binding/);detail.client='Acme';
+  history.slug='other';await assert.rejects(lookup(()=>current,args),/identity changed/);history.slug='acme-web';
+  change=true;await assert.rejects(lookup(()=>current,args),/Access changed/);await assert.rejects(lookup(()=>current,args),/outside/);
+});
+test('Slack and voice read and cite the same live documents from a matching catalog',async()=>{
+  const scope={revision:'1',resources:['w','f'],catalog:{w:wiki,f:fleet}};
+  for(const spoken of [false,true]){
+    const read=[];
+    const out=await answerKnowledge({question:'Compare the Acme holiday launch wiki and Fleet.',spoken,scopeNow:()=>scope,financial:()=>false,
+      internalContext:{find:()=>[['w','launch.md'],['f','record'],['p','private']]},
+      lookup:async(_s,{resource,documentId})=>{read.push(resource);return {resource,documentId,source:scope.catalog[resource].type,url:'https://example.org/'+resource,title:resource,content:'Read '+resource};},
+      post:async(_url,body)=>{const pages=JSON.parse(body.messages[0].content).recentPages;assert.equal(pages.length,2);return {data:{content:[{type:'text',text:JSON.stringify({answer:'Two records',citations:[1,2],kind:'fact'})}]}};}});
+    assert.deepEqual(read,['w','f']);assert.equal(out.sources.length,2);
+  }
+});
+test('bounded excerpts retain later relevant material and label partial coverage',()=>{
+  const page={source:'wiki',content:'Unrelated material. '.repeat(220)+'Holiday launch approvals are due Friday.'};
+  assert.match(excerpt(page,'holiday approvals').content,/due Friday/);assert.equal(excerpt(page,'holiday approvals').partial,true);
+});

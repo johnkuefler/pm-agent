@@ -18,7 +18,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
-  const answer = options => answerKnowledge({ ...options, expression, publicNews, financial, lookup: knowledge });
+  const context = require('./brain/internal-context').internalContext({store,directory:knowledge.directory});
+  const answer = options => answerKnowledge({ ...options, expression, publicNews, internalContext:context, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
     process.env.NORA_ZOOM_CLIENT_ID && process.env.NORA_ZOOM_CLIENT_SECRET);
@@ -165,6 +166,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const origin = { user, channel, direct, team };
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
-  return { meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  return { context, meetings, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

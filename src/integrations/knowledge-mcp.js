@@ -33,9 +33,28 @@ function knowledgeMcp(call) {
   }
   return {
     wiki(resource, method, args, signal) {
+      if (method === 'index') return run('wiki', 'wiki_index', { vault:resource.vault }, signal);
       return method === 'search'
         ? run('wiki', 'wiki_search', { vault: resource.vault, query: args.q, limit: args.limit }, signal)
         : run('wiki', 'wiki_read', { vault: resource.vault, path: args.path }, signal);
+    },
+    async fleet(resource, signal) {
+      const slug = resource.agentSlug;
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug || '') || !resource.clientName) throw new Error('Invalid Fleet binding');
+      const detail = await run('fleet','agent_detail',{slug},signal);
+      if (detail.slug !== slug || detail.client !== resource.clientName) throw new Error('Fleet agent outside binding');
+      const history = await run('fleet','list_agent_runs',{slug,limit:5},signal);
+      if (history.slug !== slug || !Array.isArray(history.runs)) throw new Error('Fleet run identity changed');
+      return history;
+    },
+    async recentPages(resource, cursor, signal) {
+      const result = await run('confluence','searchConfluenceUsingCql',{ cloudId:resource.cloudId,
+        cql:'type = page ORDER BY lastmodified DESC',limit:100,next:true,...(cursor ? {cursor} : {}) },signal);
+      const rows = Array.isArray(result) ? result : result.results;
+      if (!Array.isArray(rows)) throw new Error('Unexpected Confluence catalog');
+      const next = result._links?.next;
+      return { rows:rows.map(r=>({...r.content || r, excerpt:r.excerpt})),
+        cursor: next ? new URL(next,'https://pagination.invalid').searchParams.get('cursor') : null };
     },
     async pages(resource, signal) {
       const result = await run('confluence', 'getPagesInConfluenceSpace', { cloudId: resource.cloudId,
