@@ -154,12 +154,19 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
       if (candidates.length !== 1) throw new Error('Fleet knowledge connection unavailable');
       return callTool(candidates[0].id, name, args, { timeout:6500, signal });
     }
+    const bound = findRaw(knowledgeId(source));
+    if (bound?.auth_type === 'oauth' && !secretsFor(bound).oauth_tokens?.access_token) {
+      if (bound.status==='connected') return patchConnection(bound.id,{status:'needs_authorization',oauth_expires_at:null,
+        status_message:'Reconnect this account to resume source reads.'}).then(()=>{throw new Error('Source authorization required');});
+      throw new Error('Source authorization required');
+    }
     const operations = { wiki: ['wiki_search', 'wiki_read','wiki_index'], confluence: ['getConfluencePage', 'getPagesInConfluenceSpace', 'searchConfluenceUsingCql'] };
     if (!operations[source]?.includes(name) || !knowledgeId(source)) throw new Error('Knowledge operation unavailable');
     return callTool(knowledgeId(source), name, args, { timeout: 6500, signal, capability: knowledgeCapability });
   }
   const key = deriveKey(encryptionSecret);
   const clients = new Map();
+  const connecting = new Map();
   const oauthStates = new Map();
 
   function listRaw() { return (loadConnections() || []).map(item => ({ ...item })); }
@@ -319,7 +326,10 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
       saveClientInformation: async info => { const s = secretsFor(connection); s.client_information = info; await saveSecrets(connection, s); },
       tokens: async () => secretsFor(connection).oauth_tokens,
       saveTokens: async tokens => {
-        const s = secretsFor(connection); s.oauth_tokens = tokens; await saveSecrets(connection, s);
+        const s = secretsFor(connection);
+        // A successful refresh need not rotate the existing refresh token.
+        const previous = s.oauth_tokens?.refresh_token;
+        s.oauth_tokens = previous && !tokens.refresh_token ? {...tokens,refresh_token:previous} : tokens; await saveSecrets(connection, s);
         const expires = tokens.expires_in ? new Date(clock().getTime() + Number(tokens.expires_in) * 1000).toISOString() : null;
         await patchConnection(connection.id, { oauth_expires_at: expires, status: 'connected', status_message: '' });
       },
@@ -335,6 +345,9 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
         if (scope === 'all' || scope === 'client') delete s.client_information;
         if (scope === 'all' || scope === 'discovery') delete s.discovery_state;
         await saveSecrets(connection, s);
+        if (connection.auth_type==='oauth' && (scope==='all' || scope==='tokens')) {
+          await patchConnection(connection.id,{status:'needs_authorization',oauth_expires_at:null,status_message:'Reconnect this account to resume source reads.'});
+        }
       },
     };
     if (connection.auth_type === 'client_credentials') provider.prepareTokenRequest = async scope => new URLSearchParams({ grant_type: 'client_credentials', ...(scope || connection.scopes ? { scope: scope || connection.scopes } : {}) });
@@ -347,6 +360,18 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     await validateMcpUrl(secretsFor(connection).url, { resolveDns });
     const state = crypto.randomBytes(24).toString('base64url'); oauthStates.set(state, { id, created: Date.now(), callbackUrl });
     const pendingSecrets = secretsFor(connection);
+    if (connection.knowledge_source === 'confluence' && !connection.scopes && new URL(pendingSecrets.url).hostname === 'mcp.atlassian.com') {
+      const supported = pendingSecrets.discovery_state?.resourceMetadata?.scopes_supported || [];
+      const product = supported.includes('read:confluence:agent-interface') ?
+        ['read:confluence:agent-interface','search:confluence:agent-interface'] :
+        ['search:confluence','read:page:confluence','read:space:confluence','read:confluence-user'];
+      connection.scopes = ['read:me','read:account','offline_access',...product].join(' ');
+      await patchConnection(id,{scopes:connection.scopes});
+    }
+    pendingSecrets.oauth_callback = callbackUrl;
+    // An old background reconnect could register invalid.local as its callback.
+    if (!pendingSecrets.client_secret && pendingSecrets.client_information?.redirect_uris?.length
+      && !pendingSecrets.client_information.redirect_uris.includes(callbackUrl)) delete pendingSecrets.client_information;
     pendingSecrets.oauth_pending = { state, created: Date.now(), callbackUrl };
     await saveSecrets(connection, pendingSecrets);
     const provider = makeOAuthProvider(connection, callbackUrl, state);
@@ -393,7 +418,8 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     let authProvider;
     if (connection.auth_type === 'bearer' && secrets.token) headers.Authorization = `Bearer ${secrets.token}`;
     if (connection.auth_type === 'custom_headers') Object.assign(headers, sanitizeHeaders(secrets.headers));
-    if (connection.auth_type === 'oauth' || connection.auth_type === 'client_credentials') authProvider = makeOAuthProvider(connection, callbackUrl || 'https://invalid.local/admin/mcp/oauth/callback');
+    if (connection.auth_type === 'oauth' || connection.auth_type === 'client_credentials') authProvider = makeOAuthProvider(connection, callbackUrl || secrets.oauth_callback ||
+      ((process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN && 'https://'+process.env.RAILWAY_PUBLIC_DOMAIN) || 'http://localhost:3000').replace(/\/$/,'')+'/admin/mcp/oauth/callback'));
     return { headers, authProvider };
   }
 
@@ -428,6 +454,13 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     const cached = clients.get(connection.id);
     if (cached && cached.expires > Date.now()) return cached;
     if (cached) await invalidateClient(connection.id);
+    // Concurrent source reads must share a single OAuth refresh. Some providers rotate tokens on use.
+    if (connecting.has(connection.id)) return connecting.get(connection.id);
+    const opening = openClient(connection,{signal,timeout});
+    connecting.set(connection.id,opening);
+    try { return await opening; } finally { if (connecting.get(connection.id) === opening) connecting.delete(connection.id); }
+  }
+  async function openClient(connection,{signal,timeout}) {
     if (!connectFactory) await validateMcpUrl(secretsFor(connection).url, { resolveDns });
     const connected = await (connectFactory
       ? connectFactory(connection, secretsFor(connection), { signal, timeout })

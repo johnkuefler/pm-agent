@@ -122,6 +122,8 @@ test('OAuth PKCE state, discovery, verifier, tokens, and refreshable provider su
     }
     assert.equal(await provider.codeVerifier(), 'verifier-123');
     await provider.saveTokens({ access_token: 'access-secret', refresh_token: 'refresh-secret', token_type: 'bearer', expires_in: 3600 });
+    await provider.saveTokens({ access_token:'access-secret',token_type:'bearer',expires_in:3600 });
+    assert.equal((await provider.tokens()).refresh_token,'refresh-secret');
     return 'AUTHORIZED';
   };
   const { manager, records } = fixture({ authFn });
