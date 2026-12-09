@@ -11,7 +11,7 @@ const format = { type: 'json_schema', schema: { type: 'object', additionalProper
     kind: { type: 'string', enum: ['fact','clarification','advice','unavailable','greeting','teamwork'] } },
   required: ['answer','citations','kind'] } };
 
-async function answerKnowledge({ expression, question, history = [], allowOperationalHandoff = false, spoken = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
+async function answerKnowledge({ expression, publicNews, question, history = [], allowOperationalHandoff = false, spoken = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
   const scope = scopeNow();
   const check = () => {
     signal?.throwIfAborted();
@@ -49,7 +49,8 @@ async function answerKnowledge({ expression, question, history = [], allowOperat
   const wantsMeeting = spoken && /\b(?:recent|last|latest|previous|client)\s+(?:client\s+)?meetings?\b/i.test(question)
     && !/\b(?:teamwork|confluence)\b/i.test(question);
   const requestedType = wantsConfluence ? 'confluence' : wantsWiki ? 'wiki' : null;
-  const resources = scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
+  const newsHit = !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
+  const resources = newsHit ? [] : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
     !wantsMeeting || ['wiki','meeting'].includes(scope.catalog[id].type));
   if (!resources.length && wantsConfluence) return { text: 'There are no Confluence pages shared with this call.', sources: [] };
   if (!resources.length && (wantsWiki || wantsMeeting)) return { text: wantsWiki
@@ -84,15 +85,18 @@ async function answerKnowledge({ expression, question, history = [], allowOperat
     .map(([resource, documentId]) => lookup(scopeNow, { resource, documentId }, signal)));
   check();
   const recentPages = refreshed.filter(row => row.status === 'fulfilled' && row.value?.content).map(row => cite(row.value));
+  if (newsHit) for (const source of newsHit.sources) recentPages.push(cite({ resource:'public-ai-news',
+    documentId:source.url, title:source.title, content:newsHit.evidence, updated:newsHit.published, url:source.url }));
   // A general update already has verified full pages. Repeated model-selected searches used
   // the entire spoken deadline even after all the evidence for that answer had arrived.
   const summarizeBriefs = briefs.length > 0 && recentPages.some(page => briefs.some(([id, path]) => id === page.resource && path === page.documentId));
   const covered = ids => ids.length > 0 && ids.every(([id]) => recentPages.some(page => page.resource === id));
   const needsTools = !summarizeBriefs && !covered(fixedPages) && !(broadUpdate && covered(projectIds));
   const compatible = history.every(turn => !Array.isArray(turn?.sources) || turn.sources.every(pair =>
-    Array.isArray(pair) && scope.resources.includes(pair[0])));
+    Array.isArray(pair) && (pair[0] === 'public-ai-news' || scope.resources.includes(pair[0]))));
   const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];
   const system = [
+    newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : expression?.().instruction || '',
     wantsWiki || wantsMeeting ? 'Resolve the client and subject from prior questions. For a broad wiki update, answer directly from relevant pages already in recentPages. State what those pages document and when. They are a partial selection: never claim the vault lacks a status page, recap, or other record. A wiki summary is not a direct meeting transcript. Say when you cannot verify a more recent decision. Never substitute a task report.' : '',
     spoken ? 'Today is ' + new Date().toISOString().slice(0, 10) + '. Answer the latest question in up to three spoken sentences. Use and cite relevant records read this turn. A relative date in a wiki is relative to its dated entry. Only call an event current when the record establishes its date.' : '',
