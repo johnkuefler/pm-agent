@@ -114,9 +114,35 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const refreshed = await Promise.allSettled(unique
     .map(([resource, documentId]) => lookup(scopeNow, { resource, documentId }, signal)));
   check();
-  const recentPages = refreshed.filter(row => row.status === 'fulfilled' && row.value?.content)
-    .map(row => cite(indexed.length && !(wantsConfluence && row.value.content.length <= 4000)
-      ? require('./brain/evidence-excerpt').excerpt(row.value,productRanking ? question + ' best sellers' : question) : row.value));
+  let pages = refreshed.filter(row => row.status === 'fulfilled' && row.value?.content).map(row => row.value);
+  if (roundup) {
+    const prior = pages.filter(page => priorIds.some(([id,doc]) => id === page.resource && doc === page.documentId));
+    const another = /\bwhat else\b/i.test(question);
+    if (previous?.roundup && !another) {
+      pages = prior;
+    } else {
+      const others = another ? pages.filter(page => !prior.includes(page)) : pages;
+      const candidates = others.length ? others : pages;
+      const today = agencyCalendar().today;
+      const distance = page => Math.min(Infinity, ...(page.content.match(/\b20\d{2}-\d{2}-\d{2}(?!\d)/g) || [])
+        .map(date => Math.abs(Date.parse(date) - Date.parse(today))).filter(Number.isFinite));
+      pages = candidates.sort((a,b) => distance(a) - distance(b)).slice(0,1);
+    }
+  }
+  const recentPages = pages.map(page => cite(indexed.length && !(wantsConfluence && page.content.length <= 4000)
+    ? require('./brain/evidence-excerpt').excerpt(page,productRanking ? question + ' best sellers' : question) : page));
+  if (roundup && previous?.roundup && recentPages.length && /\b(?:where did (?:you|that)|what(?:'s| is) (?:your |the )?source|how do (?:we|you) know)\b/i.test(question)) {
+    const sources = recentPages.map(page => references[page.citation - 1]);
+    await control?.verify(sources, signal);
+    check();
+    const labels = recentPages.map(page => {
+      const resource = scope.catalog[page.resource];
+      return resource.title + ' in ' + (resource.type === 'teamwork' ? 'Teamwork' : 'Fleet');
+    });
+    const text = 'I got that from ' + labels.join(' and ') + '.';
+    if (financial(text)) throw new Error('No shareable source title.');
+    return {text,sources};
+  }
   if (newsHit) for (const source of newsHit.sources) recentPages.push(cite({ resource:'public-ai-news',
     documentId:source.url, title:source.title, content:newsHit.evidence, updated:newsHit.published, url:source.url }));
   // A general update already has verified full pages. Repeated model-selected searches used
@@ -144,7 +170,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
       recentPages.some(p => p.resource === id && p.documentId === doc)))) return turn;
     return {question:turn.question,sources:turn.sources};
   }) : [];
-  const messages = [{ role: 'user', content: JSON.stringify({ priorConversation, catalog, question, recentPages }) }];
+  const messages = [{ role: 'user', content: JSON.stringify({ priorConversation, catalog: roundup ? catalog.filter(item => pages.some(page => page.resource === item.resource)) : catalog, question, recentPages }) }];
   const system = [
     roundup ? 'Give exactly one concrete fact in one short spoken sentence of at most 28 words from recentPages. Use a single supporting record and cite only that record. Start with the fact. Skip general characterizations, other projects and extra examples. Name the client or project covered. Pick one concrete recent development or upcoming item worth discussing. Use the agency date. Attribute agent work to Fleet, and task state to Teamwork. Never generalize a single project to the whole agency. On follow-ups, priorConversation identifies what you spoke about but never establishes a fact. Recheck the same item in recentPages. If ownership, timing or rationale is missing, say exactly that. Do not read URLs aloud.' : '',
     /\b(?:known for|sell(?:s)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|sales ranking)\b/i.test(question)

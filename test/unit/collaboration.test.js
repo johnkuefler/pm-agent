@@ -541,11 +541,31 @@ test('a spoken roundup rereads shared records for both follow-ups and forgets th
   }
   await ask("What's going on lately?"); await ask('Who owns that?'); await ask('Where did you see that?');
   assert.deepEqual(reads,['shared','shared','shared']);
-  assert.deepEqual(turns,[undefined,'Review due Friday.','Review due Friday.']);
+  assert.deepEqual(turns,[undefined,'Review due Friday.']);
+  assert.match(spoken.at(-1),/Shared work in Teamwork/);
   scope={revision:'second',resources:[],catalog};
   await ask("What's going on lately?");
   assert.match(spoken.at(-1),/topic/);
   assert.equal(reads.length,3);
+});
+
+test('Zoom roundup uses one current project and never substitutes a different page for a missing citation', async () => {
+  const today = require('../../src/lib/scheduling').agencyCalendar().today;
+  const scope = {revision:'v',resources:['old','fresh'],catalog:{old:{type:'teamwork',title:'Old'},fresh:{type:'teamwork',title:'Active'}}};
+  const base = {spoken:true,roundup:true,scopeNow:()=>scope,financial:()=>false,
+    lookup:async (_,args)=>({...args,title:args.resource,content:(args.resource==='fresh'?today:'2020-03-01')+'T12:00:00Z',url:'https://example.com/'+args.resource}),
+    post:async (_,body)=>{
+      const input=JSON.parse(body.messages[0].content);
+      assert.deepEqual(input.recentPages.map(page=>page.resource),['fresh']);
+      assert.deepEqual(input.catalog.map(item=>item.resource),['fresh']);
+      return {data:{content:[{type:'text',text:JSON.stringify({kind:'fact',answer:'The release is due today.',citations:[1]})}]}};
+    }};
+  const update = await answerKnowledge({...base,question:"What's going on lately?"});
+  assert.deepEqual(update.sources.map(s=>s.resource),['fresh']);
+  const follow = await answerKnowledge({...base,question:'Where did you see that?',history:[{roundup:true,sources:[['fresh','record']]}],
+    lookup:async (_,args)=>{if(args.resource==='fresh') throw new Error('Unavailable');return base.lookup(_,args);}});
+  assert.deepEqual(follow.sources,[]);
+  assert.match(follow.text,/couldn’t verify/);
 });
 
 test('Confluence process questions about client meetings only read the granted Confluence page', async () => {
