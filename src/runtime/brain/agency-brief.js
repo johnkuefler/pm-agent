@@ -3,7 +3,7 @@
 const { decode } = require('../../integrations/knowledge-mcp');
 const { keyFor } = require('../collaboration-store');
 const { directory, norm } = require('./agency-directory');
-const { fingerprint, summarize, selected } = require('./agency-summary');
+const { fingerprint, summarize, selected, taskDigest } = require('./agency-summary');
 const HOUR = 3600000;
 const registryKey = keyFor('agencyregistry','clients');
 const briefKey = id => keyFor('agencybrief',id);
@@ -57,12 +57,14 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       .filter(t=>!target || norm(t.name)===target || norm(t.name).endsWith(' '+target))
       .filter(t=>!deadlines || t.dueDate && t.dueDate.slice(0,10)>=today && t.status!=='completed')
       .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
-    const candidates=rows.slice(0,6).map(t=>{
+    // Formatting can put a due date next to a sensitive term even when the JSON passed.
+    const taskLine=t=>[t.name,t.status,t.owners,t.date&&'due '+t.date].filter(Boolean).join(' | ');
+    const candidates=rows.map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
       return {name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
-    }).filter(t=>safe(JSON.stringify(t)));
-    const lines=candidates.map(t=>[t.name,t.status,t.owners,t.date&&'due '+t.date].filter(Boolean).join(' | '));
+    }).filter(t=>safe(JSON.stringify(t)) && safe(taskLine(t))).slice(0,6);
+    const lines=candidates.map(taskLine);
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
       text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
       ...(deadlines && {nextDue:candidates[0] || null,more:Boolean(data.meta?.page?.hasMore)}),
@@ -80,13 +82,23 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     const eligible=idx.pages.filter(p=>/^[\w-]+(?:\/[\w-]+)*\.md$/i.test(p.path) && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path) && safe(p.title));
     eligible.sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
     await store.update(keyFor('agencywiki',vault),()=>({vault,updated:now(),pages:eligible.map(p=>({path:p.path,title:p.title,updated:p.updated_at}))}));
-    const pages=await Promise.all(eligible.slice(0,3).map(async p=>{
-      const page=await invoke('wiki','wiki_read',{vault,path:p.path},signal);
-      if(page.vault!==vault || page.path!==p.path || !safe(page.content) || page.edit_is_stale) return null;
-      return {type:'wiki',key:vault,title:p.title,url:'https://dashboard.tools.limelightmarketing.com/strategy/wiki/v/'+vault+'?path='+encodeURIComponent(p.path),
-        text:clean(page.content).slice(0,1400),at:now(),updated:p.updated_at};
-    }));
-    return pages.filter(Boolean);
+    // A recent edit can be stale or contain restricted material. Keep looking inside this vault.
+    for (let i=0; i<eligible.length; i+=3) {
+      signal?.throwIfAborted();
+      const batch=await Promise.allSettled(eligible.slice(i,i+3).map(async p=>{
+        const page=await invoke('wiki','wiki_read',{vault,path:p.path},signal);
+        if(page.vault!==vault || page.path!==p.path || page.edit_is_stale || !safe(page.content)) return null;
+        const text=clean(page.content).slice(0,1400);
+        if (!safe(text)) return null;
+        return {type:'wiki',key:vault,title:p.title,url:'https://dashboard.tools.limelightmarketing.com/strategy/wiki/v/'+vault+'?path='+encodeURIComponent(p.path),
+          text,at:now(),updated:p.updated_at};
+      }));
+      signal?.throwIfAborted();
+      const usable=batch.filter(r=>r.status==='fulfilled' && r.value).map(r=>r.value);
+      if (usable.length) return usable;
+      if (batch.every(r=>r.status==='rejected')) throw new Error('Wiki reads unavailable');
+    }
+    throw new Error('No shareable wiki page found');
   }
   async function history(all) {
     // Keep private evidence behind the original transcript grant. Never copy it to the general client brief.
@@ -113,16 +125,21 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     for(let i=0;i<jobs.length;i+=3) {
       signal?.throwIfAborted();
       for(const result of await Promise.allSettled(jobs.slice(i,i+3).map(fn=>fn()))) {
-        if(result.status==='fulfilled')sections.push(...[result.value].flat().filter(p=>safe(p.text)));
+        const shareable=result.status==='fulfilled' ? [result.value].flat().filter(p=>safe(p.text)) : [];
+        if (shareable.length) sections.push(...shareable);
         else failures++;
       }
     }
     signal?.throwIfAborted();
     const evidence=selected(sections), hash=fingerprint(evidence);
-    let summary=claim.value.hash===hash ? claim.value.summary : null;
+    let summary=claim.value.hash===hash && !claim.value.summary?.extractive ? claim.value.summary : null;
     if(!summary) {
       try { summary=await summarize(r.name,evidence,financial,signal); }
-      catch { failures++; }
+      catch {
+        signal?.throwIfAborted();
+        summary=taskDigest(evidence,financial);
+        if (!summary) failures++;
+      }
     }
     signal?.throwIfAborted();
     const outcome=affect?.outcome(claim.value.observation,claim.value.forecast,!failures,stamp);

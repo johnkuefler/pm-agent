@@ -21,6 +21,17 @@ async function summarize(name, sections, financial, signal, question, post=axios
     !answer.refs.every(n=>Number.isInteger(n)&&n>=1&&n<=sections.length)) throw new Error('Unverified brief');
   return {text:answer.text.slice(0,1800),refs:[...new Set(answer.refs.map(n=>n-1))]};
 }
+// A rejected synthesis must not erase a current, citable operational update.
+function taskDigest(sections,financial) {
+  for (const [i,section] of sections.entries()) {
+    if (section.type!=='teamwork' || financial(section.title) || financial(section.text)) continue;
+    const line=section.text.split('\n').find(row=>row.includes(' | ') && row.length<=400 && !/https?:\/\//i.test(row));
+    if (!line) continue;
+    const text=section.title+' lists this Teamwork task: '+line+'.';
+    if (!financial(text)) return {text,refs:[i],extractive:true};
+  }
+  return null;
+}
 function selected(sections) {
   // Keep representation from each source before adding more documents from one system.
   const groups=[...new Set(sections.map(s=>s.type))].map(type=>sections.filter(s=>s.type===type));
@@ -28,4 +39,4 @@ function selected(sections) {
   for(let i=0;result.length<12 && groups.some(group=>group[i]);i++) for(const group of groups) if(group[i] && result.length<12) result.push(group[i]);
   return result;
 }
-module.exports={fingerprint,summarize,selected};
+module.exports={fingerprint,summarize,selected,taskDigest};
