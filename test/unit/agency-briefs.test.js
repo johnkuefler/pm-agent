@@ -66,3 +66,39 @@ test('a scheduled brief keeps safe task lines, reads beyond rejected wiki pages,
   assert.equal((await briefs.read('store')).failures,1);
   assert.deepEqual((await briefs.read('store')).sections.map(s=>s.type),['teamwork']);
 });
+
+test('scheduled synthesis retries invalid citations against the same evidence and verifies the replacement',async t=>{
+  const axios=require('axios');
+  const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');
+  const requests=[];
+  t.mock.method(axios,'post',async(_url,body)=>{
+    requests.push(body);
+    const first=requests.length===1;
+    return {data:{content:[{type:'text',text:JSON.stringify({text:first?'Rejected draft':'Approved work is underway.',refs:first?[99]:[1]})}]}};
+  });
+  const issues=[];
+  const result=await scheduledSummary('Agency',[{type:'wiki',title:'Plans',text:'Work is underway.',at:Date.now()}],()=>false,undefined,issues);
+  assert.deepEqual(result,{text:'Approved work is underway.',refs:[0]});
+  assert.deepEqual(issues,['invalid_citations']);
+  assert.equal(requests.length,2);
+  assert.deepEqual(requests[0].messages,requests[1].messages);
+  assert.match(requests[1].system,/supplied integer ref values/);
+  assert.doesNotMatch(JSON.stringify(requests[1]),/Rejected draft/);
+});
+
+test('restricted retries and provider refusals cannot become generated briefs',async t=>{
+  const axios=require('axios');
+  const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');
+  const section={type:'wiki',title:'Brief',text:'Approved.',at:Date.now()};
+  let refusal=false;
+  const post=t.mock.method(axios,'post',async()=>({data:{stop_reason:refusal?'refusal':'end_turn',
+    content:[{type:'text',text:JSON.stringify({text:'private financial value',refs:[1]})}]}}));
+  const issues=[];
+  assert.equal(await scheduledSummary('Agency',[section],s=>s.includes('financial'),undefined,issues),null);
+  assert.deepEqual(issues,['restricted_text','restricted_text']);
+  refusal=true;
+  const refused=[];
+  assert.equal(await scheduledSummary('Agency',[section],()=>false,undefined,refused),null);
+  assert.deepEqual(refused,['provider_refusal']);
+  assert.equal(post.mock.callCount(),3);
+});
