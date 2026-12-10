@@ -103,3 +103,19 @@ test('deadline citations point to the visible tasks tied for next and revoke wit
   scope.resources=[];
   assert.deepEqual((await cite()).sources,[]);
 });
+
+test('conversational catch-ups use sampled brief rules after a client switch',async()=>{
+  const questions=[];
+  const svc=delivery({briefs:{read:async()=>({sections:[source]})},
+    synthesize:async(_client,_pages,_financial,_signal,question)=>{
+      questions.push(question);return {text:'A task is active.',refs:[0]};
+    }});
+  for(const q of ['Catch me up on Catholic Charities.','How about Miller’s Professional Imaging? Catch me up.'])
+    await svc.respond(q,client,async()=>({staff:true,users:['user']}));
+  assert.deepEqual(questions,[undefined,undefined]);
+  const {ranksDeadline,claimsSampleTotal}=require('../../src/runtime/brain/agency-summary');
+  assert.ok(ranksDeadline('The next immediate task is due December 18.'));
+  assert.ok(ranksDeadline('The next deployment window is December 28.'));
+  assert.ok(claimsSampleTotal('The queue is currently empty with no open assigned tasks.'));
+  assert.ok(claimsSampleTotal('Two active initiatives are underway.'));
+});

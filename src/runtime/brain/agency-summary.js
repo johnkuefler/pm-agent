@@ -10,11 +10,12 @@ function fingerprint(sections) {
 // Scheduled briefs sample recent tasks. Only the explicit deadline lookup reads in due-date order.
 function ranksDeadline(text) {
   return /\b(?:closest|nearest|earliest|soonest)\b/i.test(text || '') ||
-    /\b(?:first|next)\s+(?:(?:concrete|upcoming|known|scheduled|project|client|major|key|dated)\s+){0,2}(?:deadlines?|milestones?|dated tasks?|due(?: dates?)?)\b/i.test(text || '');
+    /\b(?:first|next)\s+(?:(?:concrete|immediate|upcoming|known|scheduled|project|client|major|key|dated)\s+){0,2}(?:deadlines?|milestones?|tasks?|deployment windows?|releases?|due(?: dates?)?)\b/i.test(text || '');
 }
 function claimsSampleTotal(text) {
   const words=(text||'').replace(/\b(?:phase|stage|level|tier|part|version|step)\s+\d+\b/gi,'');
-  return /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:active|current|open|scheduled|assigned|new|main|primary|distinct|separate|work)\s+){0,3}(?:tasks?|engagements?|streams?|workstreams?|projects?)\b/i.test(words);
+  if (/\b(?:queue is (?:currently )?empty|no (?:open |assigned |active )+tasks?)\b/i.test(words)) return true;
+  return /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:active|current|open|scheduled|assigned|new|main|primary|distinct|separate|work)\s+){0,3}(?:tasks?|engagements?|streams?|workstreams?|projects?|initiatives?)\b/i.test(words);
 }
 const corrections={
   unsupported_count:'Report individual named items. Omit totals and counts of tasks or workstreams.',
