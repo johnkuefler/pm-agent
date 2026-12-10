@@ -517,8 +517,9 @@ test('a spoken roundup rereads shared records for both follow-ups and forgets th
   const catalog = { shared:{type:'teamwork',title:'Shared work'}, private:{type:'teamwork',title:'Private work'} };
   let scope = {revision:'first',catalog,resources:['shared']};
   const spoken = [], reads = [], turns = [];
+  let finishTurn;
   const live = voiceLookup({bot:'roundup',store,direct:true,scopeNow:()=>scope,settleMs:5,available:()=>true,
-    send:e=>{if(e.type==='session.commentary.append') spoken.push(e.content);}, references:async()=>{},logger:{},
+    send:e=>{if(e.type==='session.commentary.append') spoken.push(e.content);}, references:async()=>{},logger:{info:()=>finishTurn?.()},
     answer: opts => answerKnowledge({...opts,financial:()=>false,
       lookup:async (_s,args)=>{reads.push(args.resource);return {...args,title:'Shared work',url:'https://example.com/shared',content:'Review due Friday. Casey owns it.'};},
       post:async (_u,body)=>{
@@ -530,9 +531,13 @@ test('a spoken roundup rereads shared records for both follow-ups and forgets th
   t.after(()=>live.cancel());
   let at=0;
   async function ask(text) {
+    const completed = new Promise(resolve => { finishTurn = resolve; });
+    const timeout = setTimeout(() => finishTurn(new Error('Lookup did not finish')), 1500);
     live.hear({type:'session.input_transcript.delta',delta:text,start_ms:at,end_ms:at+800});
     at+=5000;
-    await new Promise(resolve=>setTimeout(resolve,45));
+    const error = await completed;
+    clearTimeout(timeout);
+    if (error) throw error;
   }
   await ask("What's going on lately?"); await ask('Who owns that?'); await ask('Where did you see that?');
   assert.deepEqual(reads,['shared','shared','shared']);
