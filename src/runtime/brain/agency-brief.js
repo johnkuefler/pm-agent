@@ -3,7 +3,7 @@
 const { decode } = require('../../integrations/knowledge-mcp');
 const { keyFor } = require('../collaboration-store');
 const { directory, norm } = require('./agency-directory');
-const { fingerprint, summarize, selected, taskDigest } = require('./agency-summary');
+const { fingerprint, scheduledSummary, selected } = require('./agency-summary');
 const HOUR = 3600000;
 const registryKey = keyFor('agencyregistry','clients');
 const briefKey = id => keyFor('agencybrief',id);
@@ -133,17 +133,15 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     signal?.throwIfAborted();
     const evidence=selected(sections), hash=fingerprint(evidence);
     let summary=claim.value.hash===hash && !claim.value.summary?.extractive ? claim.value.summary : null;
+    const synthesisIssues=summary ? claim.value.synthesisIssues || [] : [];
     if(!summary) {
-      try { summary=await summarize(r.name,evidence,financial,signal); }
-      catch {
-        signal?.throwIfAborted();
-        summary=taskDigest(evidence,financial);
-        if (!summary) failures++;
-      }
+      summary=await scheduledSummary(r.name,evidence,financial,signal,synthesisIssues);
+      if (!summary) failures++;
     }
     signal?.throwIfAborted();
     const outcome=affect?.outcome(claim.value.observation,claim.value.forecast,!failures,stamp);
     const saved=await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections,hash,summary,meetings:historyIds,failures,updated:stamp,
+      ...(synthesisIssues.length && {synthesisIssues}),
       observation:outcome?.observation,next:stamp+(failures ? outcome?.retryMs || 5*60000 : HOUR)});
     return saved.changed && !failures;
   }
