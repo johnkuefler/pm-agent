@@ -206,7 +206,7 @@ test('agency brief worker records forecasts before source reads, preserves its c
   await store.update(keyFor('agencyregistry','clients'),()=>({format:2,updated:clock,historyAt:clock,clients,history:{}}));
   for(const client of clients) {
     const sections=await worker.currentSections([{type:'teamwork',key:client.projects[0].id}],client);
-    await store.update(keyFor('agencybrief',client.id),()=>({hash:fingerprint(sections),summary:{text:'No open tasks.',refs:[0]},next:clock-1}));
+    await store.update(keyFor('agencybrief',client.id),()=>({hash:fingerprint(sections),summary:{text:'No shareable tasks in the current task list.',refs:[0]},next:clock-1}));
   }
   running=true;
   await worker.tick();

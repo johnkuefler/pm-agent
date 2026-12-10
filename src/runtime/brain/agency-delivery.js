@@ -2,7 +2,7 @@
 
 const {audit}=require('../source-attestation');
 const {keyFor}=require('../collaboration-store');
-const {fingerprint,selected,summarize}=require('./agency-summary');
+const {fingerprint,selected,summarize,taskDigest,ranksDeadline,claimsSampleTotal}=require('./agency-summary');
 const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|(?:last|previous|yesterday.s) (?:[\w’'-]+ ){0,5}(?:meeting|call)|past meetings?|what did we (?:say|discuss|decide)|what was (?:discussed|decided)|discussed in)\b/i.test(q);
 const {asksNextDue,targetTaskName}=require('./agency-brief');
 const cleanFollow=q=>String(q).toLowerCase().replace(/’/g,"'").trim().replace(/^(?:(?:nora|so|and|okay|then)[, ]+)+/,'').replace(/[?!.]+$/,'').trim();
@@ -58,9 +58,14 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     const deadlines=pages.filter(s=>s.type==='teamwork' && Object.hasOwn(s,'nextDue'));
     const evidence=target ? pages : deadlines.length ? deadlines : selected(pages);
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
-    const topic = q.toLowerCase().replace(client.name.toLowerCase(),'').replace(/[?.!,]/g,'').replace(/\s+/g,' ').trim();
-    const broad = /^(?:(?:give me|show me|what is|whats|what's) (?:the )?(?:client )?(?:brief|status)|catch me up(?: on)?|(?:(?:client|current) )?brief|what(?:'?s| is) going on(?: with)?)$/.test(topic);
-    const canReuse=broad && !hist && fingerprint(evidence)===brief.hash && brief.summary;
+    // Colloquial overviews use the same evidence rules as the hourly snapshot.
+    // A recent-task sample cannot establish the client's next deadline or release date.
+    const overview= !hist && !target && !due && (
+      /^(?:(?:hey|nora|please|and|so)[,\s]+)*(?:catch me up|bring me up to speed|what(?:['’]s| is) going on|how are things|give me (?:the |a )?(?:current )?(?:brief|rundown))\s*(?:(?:on|with|at|for)\s+[^?!.]+)?[?!.]*$/i.test(q.trim()) ||
+      /^(?:how|what) about [^?!.]+[?!.]+\s*catch me up[?!.]*$/i.test(q.trim()) ||
+      /^(?:current |client )?brief[?!.]*$/i.test(q.trim()));
+    const canReuse=overview && fingerprint(evidence)===brief.hash && brief.summary &&
+      !ranksDeadline(brief.summary.text) && !claimsSampleTotal(brief.summary.text) && brief.summary;
     let summary, taskRefs;
     const taskRef=(s,t)=>/^\d+$/.test(t?.id) ? {...s,title:t.name,url:new URL('/app/tasks/'+t.id,s.url).href} : s;
     if(target && pages.some(s=>s.matches)) {
@@ -78,7 +83,18 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
       summary=nearest.length ? {text:nearest.map(({task})=>task.name+' is due '+task.date+(task.owners?' ('+task.owners+')':'')+'.').join(' '),refs:[]}
         : {text:'I found no upcoming dated task in the shared Teamwork records I checked.',refs:[0]};
     } else if(citing)summary={text:'',refs:evidence.map((_,i)=>i)};
-    else summary=canReuse || await synthesize(client.name,evidence,financial,signal,q);
+    else if(overview) {
+      try {
+        // Leave time to deliver a verified task when the model is slow.
+        const budget=AbortSignal.timeout(5500);
+        summary=canReuse || await synthesize(client.name,evidence,financial,signal ? AbortSignal.any([signal,budget]) : budget);
+      }
+      catch(error) {
+        signal?.throwIfAborted();
+        summary=taskDigest(evidence,financial);
+        if(!summary)throw error;
+      }
+    } else summary=await synthesize(client.name,evidence,financial,signal,q);
     const last=await audience();
     if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
