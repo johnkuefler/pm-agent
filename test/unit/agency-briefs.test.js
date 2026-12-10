@@ -102,3 +102,14 @@ test('restricted retries and provider refusals cannot become generated briefs',a
   assert.deepEqual(refused,['provider_refusal']);
   assert.equal(post.mock.callCount(),3);
 });
+
+test('a scheduled brief cannot rank deadlines from a sample of recently edited tasks',async t=>{
+  const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');
+  const answers=['Review is due Dec 31. The closest concrete deadline is connector auth on Jan 4.',
+    'Review is due Dec 31 and connector auth is due Jan 4.'];
+  t.mock.method(require('axios'),'post',async()=>({data:{content:[{type:'text',text:JSON.stringify({text:answers.shift(),refs:[1]})}]}}));
+  const issues=[];
+  const result=await scheduledSummary('Agency',[{type:'teamwork',title:'Project',text:'Review due Dec 31. Auth due Jan 4.',at:Date.now()}],()=>false,undefined,issues);
+  assert.deepEqual(issues,['unsupported_deadline_rank']);
+  assert.equal(result.text,'Review is due Dec 31 and connector auth is due Jan 4.');
+});

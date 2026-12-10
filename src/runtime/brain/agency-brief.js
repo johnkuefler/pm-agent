@@ -3,7 +3,7 @@
 const { decode } = require('../../integrations/knowledge-mcp');
 const { keyFor } = require('../collaboration-store');
 const { directory, norm } = require('./agency-directory');
-const { fingerprint, scheduledSummary, selected } = require('./agency-summary');
+const { fingerprint, scheduledSummary, selected, ranksDeadline } = require('./agency-summary');
 const HOUR = 3600000;
 const registryKey = keyFor('agencyregistry','clients');
 const briefKey = id => keyFor('agencybrief',id);
@@ -132,7 +132,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     }
     signal?.throwIfAborted();
     const evidence=selected(sections), hash=fingerprint(evidence);
-    let summary=claim.value.hash===hash && !claim.value.summary?.extractive ? claim.value.summary : null;
+    let summary=claim.value.hash===hash && !claim.value.summary?.extractive && !ranksDeadline(claim.value.summary?.text) ? claim.value.summary : null;
     const synthesisIssues=summary ? claim.value.synthesisIssues || [] : [];
     if(!summary) {
       summary=await scheduledSummary(r.name,evidence,financial,signal,synthesisIssues);
