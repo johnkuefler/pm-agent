@@ -116,3 +116,10 @@ test('a scheduled brief cannot rank deadlines from a sample of recently edited t
   assert.deepEqual(issues,['unsupported_deadline_rank']);
   assert.equal(result.text,'Review is due Dec 31 and connector auth is due Jan 4.');
 });
+
+test('scheduled snapshots omit workload totals inferred from sampled rows',()=>{
+  const {claimsSampleTotal}=require('../../src/runtime/brain/agency-summary');
+  assert.ok(claimsSampleTotal('There are six tasks assigned to Alex.'));
+  assert.ok(claimsSampleTotal('The client has two active work streams.'));
+  assert.equal(claimsSampleTotal('The Phase 2 project has a connector task due January 4.'),false);
+});
