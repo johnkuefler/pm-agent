@@ -16,11 +16,20 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   const localDate = q => require('../../lib/scheduling').localDateAnswer(q);
   function needsTopic(q) {
     const previous = historyRevision === scopeNow()?.revision ? history.at(-1) : undefined;
-    if (previous?.sources.length || previous?.discussion) return false;
+    if (!previous?.roundup && (previous?.sources.length || previous?.discussion)) return false;
     const text = q.trim().toLowerCase().replace(/’/g, "'").replace(/[?!.]+$/, '').trim()
       .replace(/^(?:(?:hey|nora|well|so|okay|i was just wondering|i'm just wondering|just wondering)[\s,!:.]+)+/, '');
-    return /^(?:what(?:'s| is| has been) (?:going on|happening|new)(?: (?:recently|lately|today|right now|these days))?|what updates (?:are there|do you have)|any (?:news|updates)(?: lately| today)?)$/.test(text)
+    return /^(?:what(?:'s| is| has been) (?:going on|happening|new)(?: (?:at limelight|at the agency|around the agency))?(?: (?:recently|lately|today|right now|these days))?|what updates (?:are there|do you have)|any (?:agency )?(?:news|updates)(?: lately| today)?)$/.test(text)
       || Boolean(previous?.needsTopic && /\b(?:what else|which project|what (?:big )?project|for who[m]?)$/.test(text));
+  }
+  function roundupTurn(q) {
+    const scope = scopeNow();
+    if (!canLookup() || !scope?.resources?.some(id => ['teamwork','fleet'].includes(scope.catalog?.[id]?.type))) return false;
+    if (needsTopic(q)) return true;
+    const previous = historyRevision === scope.revision && history.at(-1);
+    const follow = q.trim().replace(/’/g,"'").replace(/^(?:(?:okay|ok|well|and|so|then)[,\s]+)*/i,'');
+    return previous?.roundup && /^(?:what else|what(?:'s| is) (?:next|holding (?:that|it) up)|what about (?:that|the)|which (?:one|of|is)|who(?:'s| is| owns| handles| was)|when(?:'s| is| was)|why|where did (?:that|you)|tell me more|what(?:'s| is) (?:the |that )?(?:deadline|due|status|source)|is (?:that|it)|how (?:do (?:you|we) know|about))\b/i.test(follow)
+      && !/\b(?:wiki|confluence|calendar|this (?:meeting|call))\b/i.test(follow);
   }
   function cancel() {
     stopPending();
@@ -47,7 +56,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     words = (words + event.delta).slice(-2000);
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
-    const local = aboutCall(words) || localDate(words) || (direct && needsTopic(words));
+    const local = aboutCall(words) || localDate(words) || (direct && (needsTopic(words) || roundupTurn(words)));
     if ((local || (direct && (requestsDocumentRead(words) || knownBrief(words) || confirmation) && canLookup())) && available()) {
       const revision = scopeNow()?.revision;
       timer = setTimeout(() => {
@@ -82,7 +91,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const question = words.trim();
     const isDiscussion = aboutCall(question);
     const dateAnswer = localDate(question);
-    const clarifyTopic = !isDiscussion && !dateAnswer && needsTopic(question);
+    const roundup = !isDiscussion && !dateAnswer && roundupTurn(question);
+    const clarifyTopic = !roundup && !isDiscussion && !dateAnswer && needsTopic(question);
     const allowed = () => Boolean(scopeNow() && (isDiscussion || dateAnswer || clarifyTopic || canLookup()));
     const key = keyFor('lookup', [bot, id]);
     if (!allowed() || !question) {
@@ -118,7 +128,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
-        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true });
+        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true, roundup });
       if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
       if (isDiscussion) append('session.thinking.append',
@@ -130,6 +140,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         needsTopic: clarifyTopic,
+        ...(roundup && sources.length && {roundup:true, answer:result.text.slice(0,850)}),
         ...(resolved.confirmClient && { confirmClient: resolved.confirmClient, confirmedQuestion: resolved.confirmedQuestion }) }];
       if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());
     };

@@ -512,6 +512,37 @@ test('a direct open-ended update and its follow-up ask for a topic without asser
   assert.deepEqual(spoken, Array(2).fill('Is there a client, project, or topic you want an update on?'));
 });
 
+test('a spoken roundup rereads shared records for both follow-ups and forgets the thread when access changes', async t => {
+  const store = (await fixture(t))();
+  const catalog = { shared:{type:'teamwork',title:'Shared work'}, private:{type:'teamwork',title:'Private work'} };
+  let scope = {revision:'first',catalog,resources:['shared']};
+  const spoken = [], reads = [], turns = [];
+  const live = voiceLookup({bot:'roundup',store,direct:true,scopeNow:()=>scope,settleMs:5,available:()=>true,
+    send:e=>{if(e.type==='session.commentary.append') spoken.push(e.content);}, references:async()=>{},logger:{},
+    answer: opts => answerKnowledge({...opts,financial:()=>false,
+      lookup:async (_s,args)=>{reads.push(args.resource);return {...args,title:'Shared work',url:'https://example.com/shared',content:'Review due Friday. Casey owns it.'};},
+      post:async (_u,body)=>{
+        const input=JSON.parse(body.messages[0].content);
+        turns.push(input.priorConversation.at(-1)?.answer);
+        assert.equal(body.tools,undefined);
+        return {data:{content:[{type:'text',text:JSON.stringify({kind:'fact',answer:'Review due Friday.',citations:[1]})}]}};
+      }})});
+  t.after(()=>live.cancel());
+  let at=0;
+  async function ask(text) {
+    live.hear({type:'session.input_transcript.delta',delta:text,start_ms:at,end_ms:at+800});
+    at+=5000;
+    await new Promise(resolve=>setTimeout(resolve,45));
+  }
+  await ask("What's going on lately?"); await ask('Who owns that?'); await ask('Where did you see that?');
+  assert.deepEqual(reads,['shared','shared','shared']);
+  assert.deepEqual(turns,[undefined,'Review due Friday.','Review due Friday.']);
+  scope={revision:'second',resources:[],catalog};
+  await ask("What's going on lately?");
+  assert.match(spoken.at(-1),/topic/);
+  assert.equal(reads.length,3);
+});
+
 test('Confluence process questions about client meetings only read the granted Confluence page', async () => {
   const catalog = { doc:{type:'confluence',title:'Kickoff',pageId:'123'}, wiki:{type:'wiki'}, task:{type:'teamwork'} };
   const scope = {revision:'v',resources:Object.keys(catalog),catalog};

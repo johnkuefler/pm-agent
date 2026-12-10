@@ -86,7 +86,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       ]);
       if (String(project.project?.id) !== id) throw Object.assign(new Error('Project outside binding'), { code: 'NORA_SOURCE_IDENTITY_MISMATCH' });
       const taskrows = (tasks.tasks || []).filter(t => sharedTask(t,tasks.included?.tasklists,id)).map(t => ({
-        title: t.name, due: t.dueDate, status: t.status, assignees: (t.assignees || []).map(a => {
+        title: t.name, due: t.dueDate, updated: t.updatedAt, status: t.status, assignees: (t.assignees || []).map(a => {
           const u = tasks.included?.users?.[a.id];
           return u ? [u.firstName, u.lastName].filter(Boolean).join(' ') : String(a.id);
         }) })).filter(row => !financial(JSON.stringify(row)));
