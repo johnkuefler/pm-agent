@@ -118,4 +118,7 @@ test('conversational catch-ups use sampled brief rules after a client switch',as
   assert.ok(ranksDeadline('The next deployment window is December 28.'));
   assert.ok(claimsSampleTotal('The queue is currently empty with no open assigned tasks.'));
   assert.ok(claimsSampleTotal('Two active initiatives are underway.'));
+  const {inferredTiming}=require('../../src/runtime/brain/agency-summary');
+  assert.ok(inferredTiming('Meta ad creation and email campaigns are late.'));
+  assert.equal(inferredTiming('Late Season Sale email is due December 10.'),false);
 });
