@@ -116,6 +116,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const agencyClient = q => agencyRoom() && briefs.asksBrief(q) && agency.client(q);
     const agencyRequest = q => agencyRoom() && (agencyClient(q) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
     async function voiceAnswer(options) {
+      if (options.roundup) return answer(options);
       const client=agencyClient(options.question);
       if(!client)return agencyRequest(options.question) ? {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]} : answer(options);
       return briefs.respond(options.question,client,async()=>{

@@ -11,7 +11,7 @@ const format = { type: 'json_schema', schema: { type: 'object', additionalProper
     kind: { type: 'string', enum: ['fact','clarification','advice','unavailable','greeting','teamwork'] } },
   required: ['answer','citations','kind'] } };
 
-async function answerKnowledge({ affect, extraChecks, expression, publicNews, internalContext, question, history = [], allowOperationalHandoff = false, spoken = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
+async function answerKnowledge({ affect, extraChecks, expression, publicNews, internalContext, question, history = [], allowOperationalHandoff = false, spoken = false, roundup = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
   const scope = scopeNow();
   const check = () => {
     signal?.throwIfAborted();
@@ -60,7 +60,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const requestedType = wantsConfluence ? 'confluence' : wantsWiki ? 'wiki' : null;
   const internalQuestion = /\b(?:our|fleet|project|client|task|confluence|wiki|teamwork)\b/i.test(question)
     || scope.resources.some(id=>{ const name=scope.catalog[id]?.clientName || scope.catalog[id]?.vault?.replaceAll('-',' '); return name && normalize(question).includes(normalize(name)); });
-  const newsHit = !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
+  const newsHit = !roundup && !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
   // A named wiki request in a staff DM can otherwise send every agency vault to tool selection.
   const namedWikis = wantsWiki ? scope.resources.filter(id => {
     const resource = scope.catalog[id];
@@ -76,7 +76,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   const catalog = resources.map(id => ({ resource: id, source: scope.catalog[id].type, title: scope.catalog[id].title,
     searchFirst: scope.catalog[id].type === 'wiki' || (scope.catalog[id].type === 'confluence' && !scope.catalog[id].pageId) })).filter(row => !financial(JSON.stringify(row)));
   const followup = samePage || /^(?:and\b|why\b|even\b|which (?:part|one|of)|what about|so\b|does that|what would|can we still|who else)/i.test(question.trim());
-  const priorIds = followup && Array.isArray(previous?.sources) ? previous.sources.slice(0, 3) : [];
+  const priorIds = (followup || roundup) && Array.isArray(previous?.sources) ? previous.sources.slice(0, 3) : [];
   // Conversation state holds identifiers only. Fetch each cited page again under the current grant.
   // A spoken client update can span several projects. Read matching grants together before
   // the first model round trip so tool selection does not consume the voice deadline.
@@ -97,7 +97,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   // grants use normal tool selection and search within the authorized catalog.
   const fixedGrants = wantsConfluence ? resources.filter(id => scope.catalog[id].pageId) : [];
   const fixedPages = fixedGrants.length <= 3 ? fixedGrants.map(id => [id, 'record']) : [];
-  const indexed = newsHit ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
+  const indexed = newsHit || roundup ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
   // Wiki search is literal. A customer asking what sells the most rarely says "best sellers".
   const productRanking = /\b(?:sell(?:s|ing)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|top[ -]selling)\b/i.test(question);
   let productPages = [];
@@ -107,7 +107,9 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
       productPages = matches.slice(0, 3).map(hit => [wikiIds[0], hit.documentId]);
     } catch { check(); }
   }
-  const selected = [...productPages,...fixedPages,...briefs,...priorIds,...indexed,...projectIds].filter(pair=>Array.isArray(pair) && resources.includes(pair[0]));
+  const operations = roundup ? ['teamwork','fleet'].flatMap(type => resources.filter(id => scope.catalog[id].type === type)
+    .slice(0,3).map(id => [id,'record'])) : [];
+  const selected = [...productPages,...fixedPages,...briefs,...priorIds,...operations,...indexed,...projectIds].filter(pair=>Array.isArray(pair) && resources.includes(pair[0]));
   const unique = [...new Map(selected.map(pair=>[JSON.stringify(pair),pair])).values()].slice(0,9);
   const refreshed = await Promise.allSettled(unique
     .map(([resource, documentId]) => lookup(scopeNow, { resource, documentId }, signal)));
@@ -133,11 +135,18 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
     check();
     return { text: 'I couldn’t verify a top seller by sales volume. The wiki says “' + tentative.phrase + '” when discussing possible best sellers.', sources };
   }
-  const needsTools = !rankingEvidence && !readyForSynthesis && !summarizeBriefs && !fixedOnly && !(broadUpdate && covered(projectIds));
+  if (roundup && !recentPages.length) return {text:'I couldn’t verify a current update from the records shared with this call.',sources:[]};
+  const needsTools = !roundup && !rankingEvidence && !readyForSynthesis && !summarizeBriefs && !fixedOnly && !(broadUpdate && covered(projectIds));
   const compatible = history.every(turn => !Array.isArray(turn?.sources) || turn.sources.every(pair =>
     Array.isArray(pair) && (pair[0] === 'public-ai-news' || scope.resources.includes(pair[0]))));
-  const messages = [{ role: 'user', content: JSON.stringify({ priorConversation: compatible ? history : [], catalog, question, recentPages }) }];
+  const priorConversation = compatible ? history.map(turn => {
+    if (!turn.roundup || (roundup && turn.sources.every(([id,doc]) =>
+      recentPages.some(p => p.resource === id && p.documentId === doc)))) return turn;
+    return {question:turn.question,sources:turn.sources};
+  }) : [];
+  const messages = [{ role: 'user', content: JSON.stringify({ priorConversation, catalog, question, recentPages }) }];
   const system = [
+    roundup ? 'Give a spoken update in one or two short sentences, using only the current records in recentPages. Name the client or project covered. Pick one concrete recent development or upcoming item worth discussing. Use the agency date. Attribute agent work to Fleet, and task state to Teamwork. Never generalize a single project to the whole agency. On follow-ups, priorConversation identifies what you spoke about but never establishes a fact. Recheck the same item in recentPages. If ownership, timing or rationale is missing, say exactly that. Do not read URLs aloud.' : '',
     /\b(?:known for|sell(?:s)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|sales ranking)\b/i.test(question)
       ? 'Answer in one or two sentences. Lead with whether the source establishes the requested reputation or ranking. A question, proposal, or guess in a planning document is not evidence of an actual ranking. Preserve that uncertainty in the first sentence. Include a candidate only as a possibility attributed to the source. Do not infer sales from search popularity or campaign priority.' : '',
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet runs for reported agent activity, Teamwork for task ownership and deadlines, and documents for process or history. Attribute each part. Only claim coverage of the records supplied and identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
@@ -158,7 +167,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
   for (let step = 0; step < 4; step++) {
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
-      model: indexed.length && recentPages.length && !productRanking ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format },
+      model: (roundup || indexed.length) && recentPages.length && !productRanking ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format },
       ...(step < 3 && catalog.length && needsTools && !control?.cooldown() ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
@@ -170,6 +179,7 @@ async function answerKnowledge({ affect, extraChecks, expression, publicNews, in
       if (allowOperationalHandoff && result.kind === 'teamwork') return { handoff: 'teamwork', text: '', sources: [] };
       if (typeof result.answer !== 'string' || !result.answer.trim() || financial(result.answer)) throw new Error('No shareable answer.');
       const ids = Array.isArray(result.citations) ? [...new Set(result.citations)] : [];
+      if (roundup && !ids.length) return {text:'I couldn’t verify that detail from the records shared with this call.',sources:[]};
       if (rankingEvidence && (!ids.length || /\b(?:I(?:['’]ll| will)|let me) (?:search|look|check|read)\b/i.test(result.answer))) {
         if (step < 3) {
           messages.push({ role: 'assistant', content: data.content }, { role: 'user',
