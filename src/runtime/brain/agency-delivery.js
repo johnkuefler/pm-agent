@@ -2,7 +2,7 @@
 
 const {audit}=require('../source-attestation');
 const {keyFor}=require('../collaboration-store');
-const {fingerprint,selected,summarize,taskDigest,ranksDeadline,claimsSampleTotal}=require('./agency-summary');
+const {fingerprint,selected,summarize,taskDigest,ranksDeadline,claimsSampleTotal,inferredTiming}=require('./agency-summary');
 const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|(?:last|previous|yesterday.s) (?:[\w’'-]+ ){0,5}(?:meeting|call)|past meetings?|what did we (?:say|discuss|decide)|what was (?:discussed|decided)|discussed in)\b/i.test(q);
 const {asksNextDue,targetTaskName}=require('./agency-brief');
 const cleanFollow=q=>String(q).toLowerCase().replace(/’/g,"'").trim().replace(/^(?:(?:nora|so|and|okay|then)[, ]+)+/,'').replace(/[?!.]+$/,'').trim();
@@ -65,7 +65,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
       /^(?:how|what) about [^?!.]+[?!.]+\s*catch me up[?!.]*$/i.test(q.trim()) ||
       /^(?:current |client )?brief[?!.]*$/i.test(q.trim()));
     const canReuse=overview && fingerprint(evidence)===brief.hash && brief.summary &&
-      !ranksDeadline(brief.summary.text) && !claimsSampleTotal(brief.summary.text) && brief.summary;
+      !inferredTiming(brief.summary.text) && !ranksDeadline(brief.summary.text) && !claimsSampleTotal(brief.summary.text) && brief.summary;
     let summary, taskRefs;
     const taskRef=(s,t)=>/^\d+$/.test(t?.id) ? {...s,title:t.name,url:new URL('/app/tasks/'+t.id,s.url).href} : s;
     if(target && pages.some(s=>s.matches)) {

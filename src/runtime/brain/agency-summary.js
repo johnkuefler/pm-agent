@@ -12,12 +12,15 @@ function ranksDeadline(text) {
   return /\b(?:closest|nearest|earliest|soonest)\b/i.test(text || '') ||
     /\b(?:first|next)\s+(?:(?:concrete|immediate|upcoming|known|scheduled|project|client|major|key|dated)\s+){0,2}(?:deadlines?|milestones?|tasks?|deployment windows?|releases?|due(?: dates?)?)\b/i.test(text || '');
 }
+// Task samples carry dates and workflow states, but cannot establish urgency across the account.
+const inferredTiming=text=>/\b(?:is late|are late|running late|already late|marked late|overdue|past due|behind schedule|urgent|next big step)\b/i.test(text || '');
 function claimsSampleTotal(text) {
   const words=(text||'').replace(/\b(?:phase|stage|level|tier|part|version|step)\s+\d+\b/gi,'');
   if (/\b(?:queue is (?:currently )?empty|no (?:open |assigned |active )+tasks?)\b/i.test(words)) return true;
   return /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:active|current|open|scheduled|assigned|new|main|primary|distinct|separate|work)\s+){0,3}(?:tasks?|engagements?|streams?|workstreams?|projects?|initiatives?)\b/i.test(words);
 }
 const corrections={
+  inferred_timing:'Report the named task, its recorded workflow state, and its absolute due date. Omit urgency and lateness labels.',
   unsupported_count:'Report individual named items. Omit totals and counts of tasks or workstreams.',
   unsupported_deadline_rank:'State the dates as individual task dates. Omit all deadline rankings.',
   incomplete:'Return a complete JSON object in two short sentences.',
@@ -79,6 +82,7 @@ async function summarize(name, sections, financial, signal, question, post=axios
   if (/https?:\/\//i.test(answer.text)) throw new BriefValidationError('embedded_link');
   if (!Array.isArray(answer.refs) || !answer.refs.length || new Set(answer.refs).size>3 ||
     !answer.refs.every(n=>Number.isInteger(n)&&n>=1&&n<=sections.length)) throw new BriefValidationError('invalid_citations');
+  if (!question && inferredTiming(answer.text)) throw new BriefValidationError('inferred_timing');
   if (!question && claimsSampleTotal(answer.text)) throw new BriefValidationError('unsupported_count');
   if (!question && ranksDeadline(answer.text)) throw new BriefValidationError('unsupported_deadline_rank');
   if (answer.text.length>1800) throw new BriefValidationError('incomplete');
@@ -118,4 +122,4 @@ function selected(sections) {
   for(let i=0;result.length<12 && groups.some(group=>group[i]);i++) for(const group of groups) if(group[i] && result.length<12) result.push(group[i]);
   return result;
 }
-module.exports={fingerprint,summarize,selected,taskDigest,scheduledSummary,ranksDeadline,claimsSampleTotal};
+module.exports={fingerprint,summarize,selected,taskDigest,scheduledSummary,ranksDeadline,claimsSampleTotal,inferredTiming};
