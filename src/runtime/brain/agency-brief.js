@@ -29,7 +29,10 @@ function matchClient(text, clients, short=false) {
   const identifiable=name=>norm(name).length>=4 || tokens.includes(name) ||
     phrase===norm(name) || (norm(name).length>=2 && new RegExp('(?:^| )(?:for|on|about|with|from|at) '+norm(name)+'(?: |$)').test(phrase)) ||
     (short && tokens.includes(name.toUpperCase()));
-  const matches=clients.flatMap(r=>r.aliases.filter(name=>name && identifiable(name) && wordMatch(text,name))
+  // A spoken regional name can omit "of KC". Ambiguous shortened names still require clarification.
+  const aliases=r=>r.aliases.flatMap(name=>/^.+\s+.+\s+of\s+[A-Z]{2,3}$/.test(name)
+    ? [name,name.replace(/\s+of\s+[A-Z]{2,3}$/,'')] : [name]);
+  const matches=clients.flatMap(r=>aliases(r).filter(name=>name && identifiable(name) && wordMatch(text,name))
     .map(name=>({r,size:norm(name).length}))).sort((a,b)=>b.size-a.size);
   if (!matches.length || matches.some(m=>m.size===matches[0].size && m.r.id!==matches[0].r.id)) return null;
   return matches[0].r;
@@ -62,12 +65,12 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     const candidates=rows.map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
-      return {name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
+      return {id:String(t.id),name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
     }).filter(t=>safe(JSON.stringify(t)) && safe(taskLine(t))).slice(0,6);
     const lines=candidates.map(taskLine);
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
       text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
-      ...(deadlines && {nextDue:candidates[0] || null,more:Boolean(data.meta?.page?.hasMore)}),
+      ...(deadlines && {nextDue:candidates[0] || null,upcoming:candidates,more:Boolean(data.meta?.page?.hasMore)}),
       ...(target && {matches:candidates,more:Boolean(data.meta?.page?.hasMore)})};
   }
   async function fleet(r,a,signal) {

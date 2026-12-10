@@ -14,6 +14,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   const aboutCall = q => Boolean(discussion && recap && require('./discussion-answer').asksDiscussion(q,
     historyRevision === scopeNow()?.revision && history.at(-1)?.discussion === true));
   const localDate = q => require('../../lib/scheduling').localDateAnswer(q);
+  const briefRequest=q=>knownBrief(q,historyRevision===scopeNow()?.revision && history.at(-1)?.briefTurn);
   function needsTopic(q) {
     const previous = historyRevision === scopeNow()?.revision ? history.at(-1) : undefined;
     if (!previous?.roundup && (previous?.sources.length || previous?.discussion)) return false;
@@ -57,7 +58,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
     const local = aboutCall(words) || localDate(words) || (direct && (needsTopic(words) || roundupTurn(words)));
-    if ((local || (direct && (requestsDocumentRead(words) || knownBrief(words) || confirmation) && canLookup())) && available()) {
+    if ((local || (direct && (requestsDocumentRead(words) || briefRequest(words) || confirmation) && canLookup())) && available()) {
       const revision = scopeNow()?.revision;
       timer = setTimeout(() => {
         if (!available() || (!local && !canLookup()) || scopeNow()?.revision !== revision) return;
@@ -115,7 +116,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (!claimed || signal.aborted || !current() || !allowed()) return;
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
-      const resolved = isDiscussion || dateAnswer || knownBrief(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
+      const resolved = isDiscussion || dateAnswer || briefRequest(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         const source = /\bconfluence\b/i.test(question) ? 'Confluence' : /\bwiki\b/i.test(question) ? 'the client wiki'
@@ -139,7 +140,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       status = 'submitted';
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
-        needsTopic: clarifyTopic,
+        needsTopic: clarifyTopic, briefTurn:result.briefTurn,
         ...(roundup && sources.length && {roundup:true, answer:result.text.slice(0,850)}),
         ...(resolved.confirmClient && { confirmClient: resolved.confirmClient, confirmedQuestion: resolved.confirmedQuestion }) }];
       if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());
