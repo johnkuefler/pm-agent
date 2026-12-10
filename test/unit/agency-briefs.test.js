@@ -74,7 +74,7 @@ test('scheduled synthesis retries invalid citations against the same evidence an
   t.mock.method(axios,'post',async(_url,body)=>{
     requests.push(body);
     const first=requests.length===1;
-    return {data:{content:[{type:'text',text:JSON.stringify({text:first?'Rejected draft':'Approved work is underway.',refs:first?[99]:[1]})}]}};
+    return {data:{content:[{type:'text',text:JSON.stringify(first?{text:'Rejected draft',refs:[99]}:{facts:[{text:'Approved work is underway.',ref:1,quote:'Work is underway.'}]})}]}};
   });
   const issues=[];
   const result=await scheduledSummary('Agency',[{type:'wiki',title:'Plans',text:'Work is underway.',at:Date.now()}],()=>false,undefined,issues);
@@ -92,7 +92,7 @@ test('restricted retries and provider refusals cannot become generated briefs',a
   const section={type:'wiki',title:'Brief',text:'Approved.',at:Date.now()};
   let refusal=false;
   const post=t.mock.method(axios,'post',async()=>({data:{stop_reason:refusal?'refusal':'end_turn',
-    content:[{type:'text',text:JSON.stringify({text:'private financial value',refs:[1]})}]}}));
+    content:[{type:'text',text:JSON.stringify({text:'private financial value',refs:[1],facts:[{ref:1,text:'private financial value',quote:'Approved.'}]})}]}}));
   const issues=[];
   assert.equal(await scheduledSummary('Agency',[section],s=>s.includes('financial'),undefined,issues),null);
   assert.deepEqual(issues,['restricted_text','restricted_text']);
@@ -110,7 +110,7 @@ test('a scheduled brief cannot rank deadlines from a sample of recently edited t
   assert.ok(ranksDeadline('Connector authentication is the first milestone.'));
   const answers=['Review is due Dec 31. The closest concrete deadline is connector auth on Jan 4.',
     'Review is due Dec 31 and connector auth is due Jan 4.'];
-  t.mock.method(require('axios'),'post',async()=>({data:{content:[{type:'text',text:JSON.stringify({text:answers.shift(),refs:[1]})}]}}));
+  t.mock.method(require('axios'),'post',async()=>({data:{content:[{type:'text',text:JSON.stringify({text:answers[0],refs:[1],facts:[{text:answers.shift(),ref:1,quote:'Review due Dec 31. Auth due Jan 4.'}]})}]}}));
   const issues=[];
   const result=await scheduledSummary('Agency',[{type:'teamwork',title:'Project',text:'Review due Dec 31. Auth due Jan 4.',at:Date.now()}],()=>false,undefined,issues);
   assert.deepEqual(issues,['unsupported_deadline_rank']);
@@ -122,4 +122,15 @@ test('scheduled snapshots omit workload totals inferred from sampled rows',()=>{
   assert.ok(claimsSampleTotal('There are six tasks assigned to Alex.'));
   assert.ok(claimsSampleTotal('The client has two active work streams.'));
   assert.equal(claimsSampleTotal('The Phase 2 project has a connector task due January 4.'),false);
+});
+
+test('a repair sentence requires a quote from its own cited record',async t=>{
+  const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');
+  const docs=['Work approved.','Review pending.'].map(text=>({type:'wiki',title:'Work',text,at:0}));
+  t.mock.method(require('axios'),'post',async()=>({data:{content:[{type:'text',text:JSON.stringify({
+    text:'',refs:[],facts:[{text:'Work approved.',ref:2,quote:'Work approved.'},{text:'Review pending.',ref:1,quote:'Review pending.'}]
+  })}]}}));
+  const issues=[];
+  assert.equal(await scheduledSummary('Agency',docs,()=>false,undefined,issues),null);
+  assert.deepEqual(issues,['empty_text','invalid_citations']);
 });
