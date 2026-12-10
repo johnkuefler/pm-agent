@@ -105,6 +105,9 @@ test('restricted retries and provider refusals cannot become generated briefs',a
 
 test('a scheduled brief cannot rank deadlines from a sample of recently edited tasks',async t=>{
   const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');
+  const {ranksDeadline}=require('../../src/runtime/brain/agency-summary');
+  assert.ok(ranksDeadline('The nearest dated task is a PM review.'));
+  assert.ok(ranksDeadline('Connector authentication is the first milestone.'));
   const answers=['Review is due Dec 31. The closest concrete deadline is connector auth on Jan 4.',
     'Review is due Dec 31 and connector auth is due Jan 4.'];
   t.mock.method(require('axios'),'post',async()=>({data:{content:[{type:'text',text:JSON.stringify({text:answers.shift(),refs:[1]})}]}}));
