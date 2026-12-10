@@ -75,3 +75,31 @@ test('an older meeting is available to both linked attendees and withheld from a
   assert.deepEqual(await history.pages([{id:'discussion'}],['user0','absent']),[]);
   assert.equal(reads,1);
 });
+
+test('short client names resolve uniquely and unnamed follow-ups do not capture a different client',()=>{
+  const {matchClient}=require('../../src/runtime/brain/agency-brief');
+  const {deadlineFollow,sourceFollow}=require('../../src/runtime/brain/agency-delivery');
+  const kc={id:'kc',aliases:['Catholic Charities of KC']};
+  assert.equal(matchClient('Catch me up on Catholic Charities.',[kc]),kc);
+  assert.equal(matchClient('Catholic Charities',[kc,{id:'fl',aliases:['Catholic Charities of FL']}]),null);
+  assert.equal(deadlineFollow("what's do next?"),true);
+  assert.equal(deadlineFollow("What's due next for a different client?"),false);
+  assert.equal(sourceFollow('Where did you see that?'),true);
+});
+test('deadline citations point to the visible tasks tied for next and revoke with the audience',async()=>{
+  const tasks=['11','12','13'].map((id,i)=>({id,name:'Work '+id,date:i===2?'2026-12-12':'2026-12-10'}));
+  const pages=[{...source,nextDue:tasks[0],upcoming:tasks}];
+  const service=delivery({briefs:{read:async()=>({sections:pages})}});
+  const scope={resources:['p'],catalog:{p:{type:'teamwork',projectId:'12'}}};
+  const audience=async()=>({scope});
+  const question="What's due next?";
+  const result=await service.respond(question,client,audience);
+  const urls=result.sources.map(s=>s.url);
+  assert.deepEqual(urls,['https://example.org/app/tasks/11','https://example.org/app/tasks/12']);
+  const cite=()=>service.respond('Where did you see that?',client,audience,undefined,{question,urls});
+  assert.deepEqual((await cite()).sources,result.sources);
+  pages[0].upcoming=tasks.slice(1);
+  assert.deepEqual((await cite()).sources.map(s=>s.url),urls.slice(1));
+  scope.resources=[];
+  assert.deepEqual((await cite()).sources,[]);
+});

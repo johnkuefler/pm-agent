@@ -623,3 +623,34 @@ test('a spoken source preface survives a short pause only in the same active sco
     live.cancel();
   }
 });
+
+test('a direct call handles the recognized deadline and source follow-ups without a provider delegation',async t=>{
+  const store=(await fixture(t))();
+  const {deadlineFollow,sourceFollow}=require('../../src/runtime/brain/agency-delivery');
+  let revision='initial', done;
+  const seen=[];
+  const bridge=voiceLookup({bot:'brief',direct:true,available:()=>true,store,settleMs:5,
+    scopeNow:()=>({revision}),send:()=>{},references:async()=>{},logger:{info:()=>done()},
+    knownBrief:(q,last)=>q.includes('Client A') || (last?.client==='Client A' && (deadlineFollow(q)||sourceFollow(q))),
+    answer:async({question,history})=>{
+      seen.push([question,history.at(-1)?.briefTurn?.client]);
+      return {text:'Answer',sources:[],briefTurn:{client:'Client A'}};
+    }});
+  t.after(()=>bridge.cancel());
+  let start=0;
+  function hear(delta){
+    bridge.hear({type:'session.input_transcript.delta',delta,start_ms:start,end_ms:start+500});
+    start+=3000;
+  }
+  for(const q of ['Catch me up on Client A.',"What’s do next?",'Where did you see that?']){
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('No spoken lookup')),800);
+      done=()=>{clearTimeout(timer);resolve();};
+      hear(q);
+    });
+  }
+  revision='changed';
+  hear('Where did you see that?');
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.deepEqual(seen,[['Catch me up on Client A.',undefined],["What’s do next?",'Client A'],['Where did you see that?','Client A']]);
+});
