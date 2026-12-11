@@ -23,11 +23,12 @@ function pauseFor(words, fallback) {
 function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
-  let words, holding;
+  let words, holding, extended;
   const stats = {turns:0, yields:0, extendedPauses:0};
   function reset() {
     words = '';
     holding = false;
+    extended = false;
     quietMs = outputQuiet = windowMin = Infinity;
     lastDelivery = lastVoicedOutput = -Infinity;
     inputMs = noise = windowMs = speechMs = 0;
@@ -80,10 +81,16 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
     // The two streams aren't frame-aligned. A candidate beginning on the
     // caller's final syllable is intact. Continuing human speech supersedes it.
     if (voiced && onset !== null && inputMs - quietMs - onset > 220) discard();
-    if (holding && quietMs >= pauseFor(words, pauseMs)) {
+    const threshold = holding ? pauseFor(words, pauseMs) : pauseMs;
+    if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
+      // Count the pause even if the caller continues and finishes with a question.
+      stats.extendedPauses++;
+      extended = true;
+    }
+    if (holding && quietMs >= threshold) {
       stats.turns++;
-      if (pauseFor(words,pauseMs) > pauseMs) stats.extendedPauses++;
       holding = false;
+      extended = false;
       words = '';
       endTurn?.(warned && !pending.length);
       for (const [event, audible] of pending) deliver(event, audible);

@@ -1,7 +1,7 @@
 'use strict';
 
 const { keyFor } = require('../../runtime/collaboration-store');
-const { calendarOpenings } = require('../../integrations/calendar-openings');
+const { calendarOpenings, revisedWindow } = require('../../integrations/calendar-openings');
 const { signedActor } = require('./drive-pdfs');
 const { staffCalendar } = require('../../integrations/staff-calendar');
 const { isCalendarEdit } = require('./conversation-policy');
@@ -34,7 +34,8 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
     // A fresh task or document request owns its corrections. Do not let a
     // previous calendar proposal take 'actually, move that task' or its next yes.
     const switched = /\b(?:teamwork|tasks?|wiki|confluence|pdf|client brief|project update)\b/i.test(text);
-    if (!explicit && (switched || !(active && (continuation.test(text) || confirm.test(text) || seriesEdit)))) {
+    const correction = active && !state.pending && revisedWindow(text,state.search);
+    if (!explicit && (switched || !(active && (correction || continuation.test(text) || confirm.test(text) || seriesEdit)))) {
       if (active) await store.update(stateKey, () => ({ expires: 1 }));
       return null;
     }
@@ -76,7 +77,7 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
       await session({ turns: [{ role: 'user', content: text }, { role: 'assistant', content: receipt }] });
       return receipt;
     }
-    let proposed, openingReply, offered;
+    let proposed, openingReply, offered, search;
     const priorOffer = active && hash === state.hash && state.offered;
     const booking = /\b(?:book|reserve|hold|block off|set up)\b|(?:^|\bplease |\byou |\bto )schedule\s/i.test(text);
     const seen = new Set();
@@ -117,7 +118,10 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
         const { duration, slots } = calendarOpenings(result, input);
         // A broad search window can contain busy time while the offered opening is verified free.
         for (const candidate of slots) availability.add(slot(candidate.start, candidate.end, input.attendee_emails));
-        if (slots.length) offered = { ...slots[0], guests: input.attendee_emails || [] };
+        search = {time_min:input.time_min, time_max:input.time_max, duration_minutes:duration,
+          time_zone:input.time_zone, attendee_emails:input.attendee_emails || [],
+          include_outside_business_hours:input.include_outside_business_hours};
+        offered = slots.length ? { ...slots[0], guests: search.attendee_emails } : undefined;
         const who = ['you', ...(input.attendee_emails || [])].join(' and ');
         openingReply = slots.length ? 'I found ' + duration + ' minutes free for ' + who + ' on ' + slots[0].label + '.' :
           'I found no shared ' + duration + '-minute opening for ' + who + ' in that window.';
@@ -138,11 +142,11 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
       (priorOffer && booking ? ' Previously offered opening for this requester: ' + JSON.stringify(priorOffer) : '');
     const request = { model: model(text), max_tokens: 900, system, tools: tools.map(t => t.definition),
       messages: history.concat({ role: 'user', content: text }) };
-    const { response } = await loop(request, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01' } }, executors, 8, { deadlineMs: 55000, terminalToolNames: ['calendar_propose'], origin: { kind: 'slack', channel: e.channel, requester: user } });
+    if (correction && hash === state.hash) await executors[freeBusy.definition.name](correction);
+    const response = openingReply ? null : (await loop(request, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01' } }, executors, 8, { deadlineMs: 55000, terminalToolNames: ['calendar_propose'], origin: { kind: 'slack', channel: e.channel, requester: user } })).response;
     let reply = proposed ? proposed.description + '? Reply “yes” to confirm.' :
-      response.data.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Which meeting or time should I check?';
-    if (!proposed && openingReply && !booking) reply = openingReply;
+      openingReply && !booking ? openingReply : response.data.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Which meeting or time should I check?';
     if (!proposed && booking && !reply.trim().endsWith('?')) reply = openingReply && !offered ? openingReply :
       'I haven’t prepared a booking yet. Which time, title, and guests should I use?';
     if (!financialApproved(user) && financial(reply)) {
@@ -150,7 +154,7 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
       offered = undefined;
       reply = 'That calendar result includes restricted financial information. Try a narrower request.';
     }
-    await session({ pending: proposed, offered,
+    await session({ pending: proposed, offered, search: !booking && !proposed && openingReply === reply ? search : undefined,
       turns: history.concat({ role:'user', content:text }, { role:'assistant', content:reply }).slice(-8) });
     return reply;
   }

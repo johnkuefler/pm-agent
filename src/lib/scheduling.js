@@ -175,6 +175,7 @@ function isTaskEligibleNow(task, now = new Date()) {
 
 module.exports = {
   SCHEDULE_TZ,
+  tzDateToUtc,
   agencyCalendar,
   agencyDateLabel,
   localDateAnswer,

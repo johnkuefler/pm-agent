@@ -92,7 +92,13 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
       if(matches.length===1 && !evidence.some(s=>s.more)) {
         const {task,i}=matches[0];
         taskRefs=[taskRef(evidence[i],task)];
-        summary={text:task.name+': '+(task.status||'status unspecified')+'. '+(task.owners?'Assigned to '+task.owners+'.':'No named assignee is listed.')+(task.date?' Due '+task.date+'.':''),refs:[i]};
+        const owner=task.owners?'Assigned to '+task.owners+'.':'No named assignee is listed.';
+        const due=task.date?'Due '+task.date+'.':'No due date is listed.';
+        const status=task.name+': '+(task.status||'status unspecified')+'.';
+        let text=status+' '+owner+(task.date?' '+due:'');
+        if(pointer && /^who\b/i.test(cleanFollow(q)))text=owner;
+        if(pointer && /^when\b|due date/i.test(cleanFollow(q)))text=due;
+        summary={text,refs:[i]};
       } else summary={text:matches.length?'Which Teamwork task did you mean? Send its link so I can identify it exactly.':'I couldn’t match that title in the shared Teamwork results. What is the task link?',refs:[]};
     } else if(deadlines.length) {
       const upcoming=deadlines.flatMap(s=>(s.upcoming || [s.nextDue]).filter(Boolean).map(task=>({task,s})))

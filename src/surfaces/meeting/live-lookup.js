@@ -135,7 +135,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (isDiscussion) append('session.thinking.append',
         'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
       if (result.briefTurn) append('session.thinking.append',
-        'The following is the complete audience-checked client answer. Speak its facts once. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. When sharing a restriction, explain it directly.');
+        'The following is the complete audience-checked client answer. Speak its facts once. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
