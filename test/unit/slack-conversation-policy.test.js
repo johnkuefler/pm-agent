@@ -7,7 +7,18 @@ const {
   slackEmptyReplyFallback,
   slackDeliverySegments,
   slackReplyRequestsSilence,
+  slackCommunicationRule,
 } = require('../../src/surfaces/slack/conversation-policy');
+
+test('a mention respects the global expression setting without changing ambient replies', () => {
+  const {profiles} = require('../../src/runtime/brain/emotion');
+  for (const profile of profiles) {
+    const direct = slackCommunicationRule(true, profile);
+    assert.equal(direct.includes('one witty line'), profile.allowBanter);
+    assert.equal(direct.includes('plain, neutral acknowledgment'), !profile.allowBanter);
+    assert.equal(slackCommunicationRule(false, profile), slackCommunicationRule(false));
+  }
+});
 
 test('a verified live write fallback is provider-neutral', () => {
   assert.equal(slackEmptyReplyFallback('book it', {}, { wroteLive: true }),

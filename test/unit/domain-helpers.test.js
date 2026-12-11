@@ -155,6 +155,24 @@ test('the request-driven prompt preserves Nora concise PM voice', () => {
   assert.match(prompt, /current provider state/i);
 });
 
+test('only a direct Slack mention invites a social reply without a question or work result', () => {
+  const text = 'I got you a special shooter for the Christmas party tomorrow so you can really get in the spirit!';
+  const build = (directMention, conversationText = text) => helpers.buildSystemPrompt(null,
+    { directMention, conversationText, cacheSplit: true });
+  const direct = build(true);
+  assert.match(direct.volatile, /explicitly tagged you/);
+  assert.match(direct.volatile, /short reply in words, even without a question/);
+  assert.match(direct.volatile, /Never turn banter into tools/);
+  assert.match(direct.volatile, /bare acknowledgment, a request for no reply/);
+  assert.match(direct.volatile, /Emotional expression/);
+  assert.doesNotMatch(direct.volatile, /Otherwise return \[silence\]/);
+  for (const other of [build(false), build(undefined, '<@UNORA> ' + text), build('true')]) {
+    assert.equal(direct.stable, other.stable);
+    assert.doesNotMatch(other.volatile, /explicitly tagged you/);
+    assert.match(other.volatile, /Otherwise return \[silence\]/);
+  }
+});
+
 test('run-bound cycle detection covers durable and pre-durability holder forms', () => {
   assert.equal(helpers.isRunBoundCycle({ kind: 'hourly', holder: 'nora-cowork', run_lock_holder: 'run-123' }), true);
   assert.equal(helpers.isRunBoundCycle({ kind: 'fallback_hourly', holder: 'nora-railway-fallback',
