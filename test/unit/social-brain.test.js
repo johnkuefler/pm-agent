@@ -115,6 +115,37 @@ test('Zoom closes discard early and late audio, next real turn speaks normally',
   floor.input(audio);floor.hear('What is left?');floor.output(out);floor.input(pause);
   assert.deepEqual(sent,[out]);assert.equal(floor.stats.quietTurns,1);
 });
+test('late transcript can close only its own turn without reopening a reply',()=>{
+  const {explicitClose}=require('../../src/runtime/brain/social/voice');
+  for(const s of ['Thanks, that’s all. No reply needed.',"That's all, no repl","Thanks, that's all. No reply is needed.",'No need to answer.'])
+    assert.ok(explicitClose(s),s);
+  for(const s of ['I got no reply','No reply needed?','Thanks, what about the other one?', 'No response from design.'])
+    assert.equal(explicitClose(s),false,s);
+  const sent=[];
+  const floor=createVoiceFloor({current:()=>true,send:e=>sent.push(e),lateClose:explicitClose});
+  const audio=Buffer.alloc(48*160,8).toString('base64'),pause=Buffer.alloc(48*1200).toString('base64');
+  const out={type:'session.output_audio.delta',delta:audio};
+  floor.input(audio);floor.hear('Thanks, that’s all. No');floor.input(pause);floor.hear(' reply needed.');floor.output(out);
+  assert.equal(sent.length,0);
+  floor.input(audio);floor.hear('Please answer this.');floor.input(pause);floor.output(out);
+  assert.deepEqual(sent,[out]);
+  assert.equal(floor.stats.turns,2);
+  assert.equal(floor.stats.quietTurns,1);
+});
+test('scoped restatements exclude prior clients, source names and searches',async()=>{
+  const question="Actually it's the copy. The design is still on hold. What is on hold?";
+  const {answerKnowledge}=require('../../src/runtime/knowledge-answer');
+  const result=await answerKnowledge({question,history:[{question:'old client',sources:[]}],
+    scopeNow:()=>({revision:'1',resources:['old'],catalog:{old:{type:'teamwork',title:'old client'}}}),
+    financial:()=>false,affect:{turn:()=>null,social:{plan}},
+    lookup:()=>assert.fail('no reads'),internalContext:{find:()=>assert.fail('no index')},
+    post:async(_,body)=>{
+      assert.doesNotMatch(JSON.stringify(body.messages),/old client/);
+      assert.equal(body.tools,undefined);
+      return {data:{content:[{type:'text',text:JSON.stringify({answer:'You said design is on hold.',citations:[],kind:'clarification'})}]}};
+    }});
+  assert.match(result.text,/design/);
+});
 test('aggregate reviews measure social outcomes with no private text and old scores stay unknown',()=>{
   const rows=['we got approval','thanks','that’s wrong','I meant the other project'].map((inbound_text,i)=>({
     inbound_text,received_at:new Date(1000*i).toISOString(),response_text:i===0?'Want me to create a task?':'private detail',
@@ -165,6 +196,7 @@ test('a corrected detail already supplied needs no new lookup or project questio
   const question="Actually it’s just the copy. The design’s still on hold. What’s still on hold?";
   assert.equal(plan(question).conversational,true);
   assert.equal(finish(question,'The design is on hold. Can you point me to the project?',plan(question),false),'The design is on hold.');
+  assert.equal(finish(question,'The hold is design. I’d need to pull records.',plan(question),false),'The hold is design.');
   for(const q of ['Actually check what is on hold. What is on hold?', 'Actually the design is on hold. What is approved?', 'Actually what is on hold?'])
     assert.equal(plan(q).conversational,false);
 });

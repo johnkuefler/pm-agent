@@ -176,6 +176,7 @@ function createGptLiveMeetingRelay({
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),
     }) : null;
     const floor = createVoiceFloor({ current, send: event => client.send(JSON.stringify(event)),
+      lateClose: socialVoice.explicitClose,
       interrupt: () => updateDelivery('Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
       endTurn: (withheld,words,alreadySpeaking) => {
         const social=socialVoice.voiceTurn(words,transport.expression?.level,floor.stats);

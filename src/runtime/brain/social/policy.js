@@ -50,7 +50,7 @@ function plan(text, profile={}, recent=[]) {
   // Preserve tools for requests to verify, search, or change anything.
   const recap=kind==='repair' && words(text).match(/^([^?]{1,230})[.!] +what(?:'s| is| did i say (?:is|was)) (?:still )?(on hold|approved|blocked|pending|paused)\??$/);
   const restate=Boolean(recap && !requests.test(recap[1]) && recap[1].includes(recap[2]) && !/[<>]|https?:/.test(recap[1]));
-  if(restate)hints.push('Restate only the answer the person supplied in this message, in one sentence. No lookup, disclaimer, question or offer.');
+  if(restate)hints.push('Restate only the answer the person supplied in this message, in one sentence. Do not infer a project or client. No lookup, disclaimer, question or offer.');
   if (!optional) hints.push('Do not volunteer additional work or advice.');
   if (profile.humor==='off' || profile.tone==='direct') hints.push('Use plain, kind language. No jokes, teasing, GIFs or emoji.');
   if (profile.humor==='welcome') hints.push('Light humor only if invited and the expression setting allows it.');
@@ -70,7 +70,7 @@ function finish(text, reply, decision, wrote) {
   if (/^\[/.test(reply)) return reply;
   if (decision.restate) {
     const first=reply.split(/(?<=[.!])\s+|\n/)[0];
-    if (/\b(?:on hold|approved|blocked|pending|paused)\b/i.test(first))return first;
+    if (/\b(?:hold|approved|blocked|pending|paused)\b/i.test(first))return first;
   }
   if (decision.kind==='win' && decision.conversational) {
     // A celebration must never turn into a confirmation prompt.

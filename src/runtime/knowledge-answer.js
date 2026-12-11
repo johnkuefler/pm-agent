@@ -21,6 +21,8 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   const { agencyCalendar, localDateAnswer } = require('../lib/scheduling');
   const dateAnswer = localDateAnswer(question);
   if (dateAnswer) return { text: dateAnswer, sources: [] };
+  const social = affect?.social?.plan(question);
+  if (social?.restate) history = [];
   const control = affect?.turn(question, scopeNow, readSource, extraChecks);
   async function lookup(access, args, abortSignal) {
     const spokenWiki = spoken && scope.catalog[args.resource]?.type === 'wiki';
@@ -60,14 +62,14 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   const requestedType = wantsConfluence ? 'confluence' : wantsWiki ? 'wiki' : null;
   const internalQuestion = /\b(?:our|fleet|project|client|task|confluence|wiki|teamwork)\b/i.test(question)
     || scope.resources.some(id=>{ const name=scope.catalog[id]?.clientName || scope.catalog[id]?.vault?.replaceAll('-',' '); return name && normalize(question).includes(normalize(name)); });
-  const newsHit = !roundup && !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
+  const newsHit = !social?.restate && !roundup && !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
   // A named wiki request in a staff DM can otherwise send every agency vault to tool selection.
   const namedWikis = wantsWiki ? scope.resources.filter(id => {
     const resource = scope.catalog[id];
     const name = resource.clientName || resource.vault?.replaceAll('-', ' ');
     return resource.type === 'wiki' && name && normalize(question).includes(normalize(name));
   }) : [];
-  const resources = newsHit ? [] : namedWikis.length ? namedWikis : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
+  const resources = newsHit || social?.restate ? [] : namedWikis.length ? namedWikis : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
     !wantsMeeting || ['wiki','meeting'].includes(scope.catalog[id].type));
   if (!resources.length && wantsConfluence) return { text: spoken ? 'There are no Confluence pages shared with this call.' : 'There are no Confluence pages shared with this conversation.', sources: [] };
   if (!resources.length && (wantsWiki || wantsMeeting)) return { text: wantsWiki
@@ -97,7 +99,7 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   // grants use normal tool selection and search within the authorized catalog.
   const fixedGrants = wantsConfluence ? resources.filter(id => scope.catalog[id].pageId) : [];
   const fixedPages = fixedGrants.length <= 3 ? fixedGrants.map(id => [id, 'record']) : [];
-  const indexed = newsHit || roundup ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
+  const indexed = newsHit || roundup || social?.restate ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
   // Wiki search is literal. A customer asking what sells the most rarely says "best sellers".
   const productRanking = /\b(?:sell(?:s|ing)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|top[ -]selling)\b/i.test(question);
   let productPages = [];
@@ -178,7 +180,8 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet runs for reported agent activity, Teamwork for task ownership and deadlines, and documents for process or history. Attribute each part. Only claim coverage of the records supplied and identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : style || '',
-    affect?.social?.plan(question).hint || '',
+    social?.hint || '',
+    social?.restate ? 'Return kind clarification, with the status the speaker supplied. This is a conversational restatement, never a verified company fact.' : '',
     spoken ? '' : expression?.().instruction || '',
     wantsWiki || wantsMeeting ? 'Resolve the client and subject from prior questions. For a broad wiki update, answer directly from relevant pages already in recentPages. State what those pages document and when. They are a partial selection: never claim the vault lacks a status page, recap, or other record. A wiki summary is not a direct meeting transcript. Say when you cannot verify a more recent decision. Never substitute a task report.' : '',
     'Today in America/Chicago is ' + agencyCalendar().today + '. Interpret relative source dates against the dated entry. If documentation omits the requested fact, identify that gap and stop. Never suggest a likely owner or department unless asked for a recommendation.',
