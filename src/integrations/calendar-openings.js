@@ -33,4 +33,26 @@ function calendarOpenings(result, { duration_minutes = 30, time_zone = 'America/
   }
   return { duration, slots };
 }
-module.exports = { calendarOpenings };
+// Carry the verified calendars and duration across date corrections, even
+// when there were no openings. This never prepares or approves a write.
+function revisedWindow(text, search, now = new Date()) {
+  if (!search) return null;
+  const match = /^(?:(?:no|actually|sorry|instead|i meant|what about|how about|try|make (?:that|it))[, ]+)*(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?: (morning|afternoon))?(?: instead)?[?!. ]*$/i.exec(text);
+  if (!match) return null;
+  const {getDatePartsInTz, tzDateToUtc, SCHEDULE_TZ} = require('../lib/scheduling');
+  const zone = search.time_zone || SCHEDULE_TZ;
+  const {year,month,day} = getDatePartsInTz(now, zone);
+  const weekday = match[1].toLowerCase();
+  const days = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+  const currentDay = new Date(Date.UTC(year,month-1,day)).getUTCDay();
+  const offset = weekday === 'today' ? 0 : weekday === 'tomorrow' ? 1 : (days.indexOf(weekday)-currentDay+7)%7;
+  const at = (hour,minute=0) => tzDateToUtc(year,month,day+offset,hour,minute,zone).toISOString();
+  const priorStart = getDatePartsInTz(new Date(search.time_min), zone);
+  const priorEnd = getDatePartsInTz(new Date(search.time_max), zone);
+  const period = match[2]?.toLowerCase();
+  if (!period && (priorStart.day !== priorEnd.day || priorStart.month !== priorEnd.month)) return null;
+  return {...search, time_min:period ? at(period === 'morning' ? 9 : 12) : at(priorStart.hour,priorStart.minute),
+    time_max:period ? at(period === 'morning' ? 12 : 17) : at(priorEnd.hour,priorEnd.minute)};
+}
+
+module.exports = { calendarOpenings, revisedWindow };

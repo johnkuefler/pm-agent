@@ -230,3 +230,35 @@ test('shared openings intersect both Google busy calendars before formatting in 
   data.calendars.guest.errors.push({reason:'forbidden'});
   assert.throws(()=>calendarOpenings(data,{},0),/incomplete/);
 });
+
+test('a corrected calendar window preserves duration and guests across a busy first result and DST', async () => {
+  const {revisedWindow} = require('../../src/integrations/calendar-openings');
+  const search = {time_min:'2027-03-12T15:00:00Z',time_max:'2027-03-12T18:00:00Z',
+    duration_minutes:15,attendee_emails:['person@example.test']};
+  const now = new Date('2027-03-12T16:00:00Z');
+  assert.deepEqual(revisedWindow('Actually, I meant Tuesday afternoon', search, now),
+    {...search,time_min:'2027-03-16T17:00:00.000Z',time_max:'2027-03-16T22:00:00.000Z'});
+  assert.equal(revisedWindow('How about Monday?', search, now).time_min,'2027-03-15T14:00:00.000Z');
+  assert.equal(revisedWindow('Actually, move that task to Monday', search, now),null);
+  const reads=[];
+  const service = createStaffScheduling({store:memory(), access:{calendarAttendee:async u=>u},
+    serialize:(_,fn)=>fn(), financial:()=>false, financialApproved:()=>false, model:()=>'', actorFor:e=>'T/'+e.user,
+    calendar:()=>({listTool:{definition:{name:'list'}},busyTool:{definition:{name:'busy',input_schema:{properties:{}}},
+      execute:async input=>{
+        reads.push(input);
+        const busy=[{start:input.time_min,end:input.time_max}];
+        return {...input,calendars:{primary:{busy,errors:[]},guest:{busy:[],errors:[]}}};
+      }}}),
+    auth:{token:async()=>'personal'},loop:async(_,__,tools)=>{
+      assert.equal(reads.length,0);
+      await tools.busy(search);
+      return {response:{data:{content:[]}}};
+    }});
+  const msg=(text,ts,user='A')=>service.handle({text,ts,user,type:'message',channel:'D',channel_type:'im'},{});
+  assert.match(await msg('Find me 15 minutes free Monday morning','1'),/15-minute/);
+  assert.equal(await msg('Actually I meant Tuesday afternoon','2','B'),null);
+  assert.match(await msg('Actually I meant Tuesday afternoon','3'),/15-minute/);
+  assert.equal(reads.length,2);
+  assert.deepEqual(reads[1].attendee_emails,search.attendee_emails);
+  assert.notEqual(reads[1].time_min,search.time_min);
+});

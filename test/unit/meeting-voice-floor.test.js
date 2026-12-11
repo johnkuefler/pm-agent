@@ -40,6 +40,8 @@ test('a caller resuming after a thinking pause invalidates the tentative opening
   floor.hear(' actually, Friday?');
   floor.input(packet(0,1200));
   assert.deepEqual(sent, []);
+  assert.equal(floor.stats.extendedPauses,1);
+  assert.equal(floor.stats.turns,1);
 });
 
 test('playback waits for measured quiet, discards an interrupted opening, and releases the next sentence intact', () => {
