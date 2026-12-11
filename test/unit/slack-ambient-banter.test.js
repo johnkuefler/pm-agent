@@ -36,7 +36,7 @@ function fixture(overrides = {}) {
 
 test('ambient routing is additive, after the normal DM, mention, and active work thread gate', () => {
   const source = sourceRegion('async function processSlackWebhookEvent', 'async function handleSlack');
-  assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{\s*await ambientBanter.handle\(event, noraBotUserId\)/);
+  assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{\s*await ambientBanter.handle\(event, noraBotUserId, body.team_id\)/);
   assert.ok(source.indexOf('await ambientBanter.handle') > source.indexOf('if (hasFiles)'));
   assert.match(source, /await handleSlack\(channel, user, query/);
 });

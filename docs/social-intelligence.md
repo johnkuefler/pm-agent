@@ -1,0 +1,32 @@
+# How Nora helps in a conversation
+
+The existing emotion system owns the 0 to 10 control. `src/runtime/brain/affect/social.js` exposes the turn decision on the same affect layer. The decision helpers in `src/runtime/brain/social/` have no scheduler, independent assistant, voice track or private conversation store. Adjust social judgment there. The Zoom relay uses the live operator setting, the existing appraisal and the human speech clock. Slack uses the existing thread decision call and signed DM preferences.
+
+At 0 the voice stays neutral, optional jokes and emoji are off, and practical help is still available. A higher setting can give a win more energy. It never gives Nora more permissions or more turns. The thread limiter counts up to three recent untagged contributions in 90 seconds. A quiet request in an active thread suppresses optional conversation there for an hour. “No reply needed” closes just that turn. A closing in Zoom can drop an early, queued reply. The next speaker can still ask a question.
+
+## Try in a private DM
+
+- “I prefer morning meetings” or “I prefer afternoons”
+- “I prefer options” or “I prefer one recommendation”
+- “I prefer a warm tone” or “Keep it direct”
+- “No more jokes” or “Jokes are fine”
+- “Just answer what I ask” or “Be more proactive”
+- “My role is project manager”
+- “Remember my launch checklist: Review copy, Check links, Verify tracking”
+- “Show my preferences” or “Reset my preferences”
+
+Explicit settings belong to the verified Slack user. They are defaults only. A no-humor veto can suppress channel jokes directed at that person. Slack role, checklist, preference and calendar data stay out of Zoom. The voice session honors a request for less humor in that call. A display name cannot retrieve a private profile.
+
+## Evidence and limits
+
+- A request for personal priorities in a signed DM can read up to 100 open Teamwork records. Results must be assigned to the verified person, project visible, nonfinancial and dated. Nora checks membership and staff identity. She makes a recommendation without changing work.
+- A single verified DM task write can include one note about a directly linked prerequisite. The check uses the [Teamwork predecessor endpoint](https://apidocs.teamwork.com/docs/teamwork/v1/tasks/get-tasks-id-predecessors-json), checks up to three same-project predecessors, and yields to the task receipt after 1.8 seconds. Missing or inaccessible dependencies are never proof that the schedule is clear.
+- A brief can highlight an explicit blocker. Meeting prep can use dated, authorized notes. Eligibility is checked again before delivery. Slack channels do not receive private meeting notes.
+- Calendar suggestions rank verified openings within the requested window, favoring the preferred period and a ten-minute gap from known busy time where possible. An explicit earliest request wins. Booking still needs confirmation.
+- No extra pings, background sweeps or follow-up promises. Optional advice belongs in the answer to the current request.
+
+## Operations
+
+Check the existing authenticated `/slack/conversations?quality=1` report. The rolling window is 24 hours, up to 250 Slack rows. Counters are diagnostic signals. Repeated corrections and potential over-replies deserve human review. Only eligible samples have model judgments for tone, initiative, recovery and endings. Unknown ratings are not successes. Voice counts cover observed turns, pauses, yields and quiet decisions, without transcripts. They cannot establish human satisfaction.
+
+Use `NORA_SOCIAL_ENABLED=0` to disable the new optional decisions while investigating a regression. The independent private delivery guard remains active. Review the unit suites for social-brain, private-delivery, slack-thread-turns and meeting-voice-floor, then run the full suite before release.

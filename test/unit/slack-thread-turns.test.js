@@ -139,3 +139,23 @@ test('the thread decision model has no tools and rejects incomplete generations'
   });
   assert.equal(decision,'SKIP');
 });
+
+test('a relevant win gets at most one reaction and never an emoji message fallback',async()=>{
+  for(const reacted of [true,false]){
+    const reactions=[];
+    const f=setup({...base,text:'We finally got the approval!'},{
+      decide:async()=> 'REACT tada',react:async(...args)=>{reactions.push(args);return {reacted};}});
+    await f.run();await f.run();
+    assert.equal(f.sent.length,0);
+    assert.deepEqual(reactions,[['G1',ts,'tada']]);
+  }
+});
+test('care is brief and tool free, a quiet request leaves work available',async()=>{
+  const f=setup({...base,text:'I am overwhelmed'},{decide:async()=> 'CARE That sounds like a lot at once.'});
+  await f.run();assert.equal(f.sent.length,1);
+  const limited={limited:async()=>true,mayRespond:()=>true};
+  const work=setup({...base,text:'Can you check that date?'},{participation:limited,decide:async()=> 'WORK'});
+  assert.equal(await work.run(),true);
+  const quiet=setup(base,{participation:limited});
+  await quiet.run();assert.equal(quiet.sent.length,0);
+});

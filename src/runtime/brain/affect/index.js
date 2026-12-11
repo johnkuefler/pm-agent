@@ -135,7 +135,8 @@ function createAffectLayer({ expression, store, now = Date.now, disabled, warn =
     },
     extraChecks: (origin, question) => feedback.extraChecks(origin, question).catch(() => 0),
   };
-  return { turn, schedule, consolidated, reviews, forecast: (prev, at) => policy().forecast(prev, at),
+  const social=require('./social').socialControl({expression,policy});
+  return { social, turn, schedule, consolidated, reviews, forecast: (prev, at) => policy().forecast(prev, at),
     outcome(previous, prediction, success, at) {
       const rules = policy(), observation = rules.observed(previous, prediction, success, at);
       return { observation, retryMs: rules.retryMinutes(observation) * 60000 };

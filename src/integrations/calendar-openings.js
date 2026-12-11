@@ -3,7 +3,7 @@
 const MINUTE = 60000;
 
 function calendarOpenings(result, { duration_minutes = 30, time_zone = 'America/Chicago',
-  include_outside_business_hours = false }, now = Date.now()) {
+  include_outside_business_hours = false }, now = Date.now(), ranking) {
   const duration = Number(duration_minutes);
   const from = Date.parse(result.time_min), until = Date.parse(result.time_max);
   if (!Number.isInteger(duration) || duration < 1 || duration > 1440 ||
@@ -24,14 +24,14 @@ function calendarOpenings(result, { duration_minutes = 30, time_zone = 'America/
   const step = 5 * MINUTE;
   // Free/busy intervals use an inclusive start and exclusive end. Compare absolute
   // instants before formatting a candidate in the requester's chosen time zone.
-  for (let s = Math.max(from, Math.ceil(now / step) * step); s + duration * MINUTE <= until && slots.length < 3; s += step) {
+  for (let s = Math.max(from, Math.ceil(now / step) * step); s + duration * MINUTE <= until && slots.length < (ranking ? 256 : 3); s += step) {
     const e = s + duration * MINUTE;
     if (!include_outside_business_hours && (duration > 480 || !workTime(s) || !workTime(e - 1))) continue;
     if (busy.some(([a,b]) => a < e && b > s)) continue;
     slots.push({ start:new Date(s).toISOString(), end:new Date(e).toISOString(), label:format.format(s) });
     s += (Math.ceil(duration / 5) - 1) * step;
   }
-  return { duration, slots };
+  return { duration, slots:ranking ? require('../runtime/brain/social/openings').recommend({...ranking,slots,busy,zone:time_zone}) : slots };
 }
 // Carry the verified calendars and duration across date corrections, even
 // when there were no openings. This never prepares or approves a write.

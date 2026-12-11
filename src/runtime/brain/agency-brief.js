@@ -70,6 +70,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     const lines=candidates.map(taskLine);
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
       text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
+      ...(candidates.some(t=>t.status==='blocked') && {blocked:true}),
       ...(deadlines && {nextDue:candidates[0] || null,upcoming:candidates,more:Boolean(data.meta?.page?.hasMore)}),
       ...(target && {matches:candidates,more:Boolean(data.meta?.page?.hasMore)})};
   }

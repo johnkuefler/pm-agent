@@ -79,6 +79,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
+  const participation = require('./brain/social/participation').participation({store,avoidHumor:personal.avoidHumor});
+  const prioritize = require('./brain/social/triage').triage({access,twGet,financial,legacyTurn,expression});
   const history = require('./brain/agency-history').agencyHistory({db,store,financial});
   const briefs = require('./brain/agency-delivery').agencyDelivery({personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
@@ -217,6 +219,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
   const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
-  return { quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
+  return { social:affect.social, prioritize, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

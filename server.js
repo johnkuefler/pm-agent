@@ -2953,7 +2953,7 @@ function verifySlackRequest(req) {
 
 const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
   botId: () => noraBotUserId, active: isThreadActive, joined: markThreadJoined,
-  revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent,
+  revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent, participation:collaboration.participation,
   store: collaboration.store, historyRows: db.listSlackConversationAudit, auditLog: slackConversationAudit,
 });
 function shouldEngageInThread(...args) { return decideThreadTurn(...args); }
@@ -3528,6 +3528,7 @@ async function drainSlackWebhookEvents({ timeoutMs = 20000 } = {}) {
 }
 
 const ambientBanter = createAmbientBanter({ expression:emotionControl.current, loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
+  participation:collaboration.participation,
   enabled: () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false' && (!process.env.DATABASE_URL || _dbReady) });
 
 app.post('/webhook/slack', async (req, res) => {
@@ -3613,7 +3614,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     });
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
-    ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
+    ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation)
+    ?? await collaboration.prioritize(event,sourceAttestation,collaboration.personal.profile(sourceAttestation));
   if (privateReply != null) {
     if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, privateReply);
     return;
@@ -3663,7 +3665,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   // Decide whether to respond at the routing level (DM, mention, or active thread).
   if (!shouldRespond(event)) {
     if (externalSourceAttestation.audit(sourceAttestation).complete_chain_verified) {
-      await ambientBanter.handle(event, noraBotUserId);
+      await ambientBanter.handle(event, noraBotUserId, body.team_id);
     }
     await slackConversationAudit.mark(auditInteractionId, {
       handling_status: 'intentionally_skipped', metadata: { reason: 'routing_gate' },
@@ -3895,7 +3897,13 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const convText = claudeMessages.slice(-12).map(m => typeof m.content === 'string' ? m.content : '').join(' ');
     const isDirect = true;
     const financialApproved = channelType === 'im' && isFinancialApproved(user);
-    const attachLiveTools = conversationPolicy.attachLiveTools;
+    const social = collaboration.social;
+    const team = sourceAttestation?.source_snapshot?.team_id;
+    const profile = channelType === 'im' ? collaboration.personal.profile(sourceAttestation)
+      : await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {};
+    const decision = social.plan(text, profile, history);
+    if (decision.kind==='pause' && directMention) await collaboration.participation.pause(team,channel,threadTs);
+    const attachLiveTools = conversationPolicy.attachLiveTools && !decision.conversational;
     // Absolute end-to-end deadline. Context enrichment above already spent part of this budget;
     // preflights, tool calls, fallback retries, and delivery must share what remains.
     slackTerminalAt = boundedTerminalAt(
@@ -4045,7 +4053,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         });
         note += ` • ${caps.join('; ')}: use the attached MCP tools; writes appear only on explicitly write-enabled connections in direct replies.`;
       }
-      note += ' If a capability is NOT in this list, you do not have it this turn, so say you\'ll check and follow up, don\'t claim you pulled it. Keep it to a couple of tool calls, then answer in your own voice; don\'t narrate the calls.';
+      note += ' If a capability is missing, state the specific gap and a useful alternative. Never promise an unqueued follow-up. Answer in your own voice without narrating calls.';
       tail += note;
     } else if (hasWebSearch) {
       tail += '\n\nLIVE TOOLS attached to THIS reply: WEB_SEARCH only. Use it when the question genuinely needs current external information. Anything else, including live Teamwork, is not attached this turn. Do not claim you checked it.';
@@ -4057,6 +4065,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     tail += SLACK_TABLE_FORMATTING_INSTRUCTION;
     if (calendarEdit) tail += '\nThe current request targets a calendar event. Use the connected calendar to find that event before reporting its status or changing it. Match any title constraint the requester gave. If calendar access is unavailable, say so. A prior task search cannot establish anything about the calendar.';
     if (attendeeHash) tail += '\nCalendar access is read-only. Use calendar_list_events now to search the events shared with this requester. Report the search result. If a matching event needs changing, ask the requester to DM “connect calendar” to schedule using their own account.';
+    tail += '\n' + decision.hint;
     const fittedSlackPrompt = fitSlackSystemPrompt(slackStable, tail, urlBlock);
     tail = fittedSlackPrompt.tail;
     if (fittedSlackPrompt.context_compacted || fittedSlackPrompt.linked_content_truncated
@@ -4153,6 +4162,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const wroteLive = taskResults.size > 0 || firedTools.some(n => LIVE_WRITE.has(n));
     const sentSlack = firedTools.includes('slack_send_message');
     const queuedSelf = firedTools.includes('nora_queue_recurring_task');
+    reply = social.finish(text,reply,decision,wroteLive || sentSlack || queuedSelf);
 
     // Direct path must NEVER post a blank message. A tool-only turn or a cut-off chain can
     // come back empty; give an honest fallback rather than an empty Slack bubble.
@@ -4232,7 +4242,10 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       { boundedConversation: conversationPolicy.boundedConversation });
     const candidateForGuard = candidateSegments.join('\n');
     const actionExecutionRecords = operationStore.actionExecutionsById(actionExecutionIds);
-    reply = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, taskResults) || candidateForGuard;
+    const taskReceipt = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, taskResults);
+    reply = taskReceipt || candidateForGuard;
+    if (taskReceipt && channelType==='im') reply += await require('./src/runtime/brain/social/deadlines').deadlineNote({
+      source:sourceAttestation,text,access:collaboration.access,get:twApiGet,history,decision,results:taskResults });
     if (!financialApproved && containsFinancialContent(reply)) {
       console.warn(`Post-monitor financial scrubber blocked a leak to unapproved user ${user}`);
       reply = "I can't share financial details over Slack, reach out to John or Mallory and they can help.";
