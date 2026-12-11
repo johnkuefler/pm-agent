@@ -1,6 +1,6 @@
 // Small WebGL renderer for Nora's packaged glTF 2.0 mesh. All attributes, textures and
 // expression targets live inside the GLB, which can also be opened in a standard 3D editor.
-const MODEL = new URL('./nora.glb?v=8', import.meta.url);
+const MODEL = new URL('./nora.glb?v=holiday1', import.meta.url);
 const vertex = `
 attribute vec3 position;
 attribute vec3 normal;
@@ -80,7 +80,7 @@ function link(gl, resources) {
 // Hosted meeting cameras may have no GPU. These six poses come from this exact model.
 async function createPoseRenderer(layer, signal) {
   const image = new Image();
-  image.src = new URL('./poses.webp?v=8', import.meta.url).href;
+  image.src = new URL('./poses.webp?v=holiday1', import.meta.url).href;
   await image.decode();
   signal?.throwIfAborted();
   const face = document.createElement('div');
@@ -107,7 +107,7 @@ async function createSoftwareRenderer(layer, signal, onFailure) {
   const canvas = document.createElement('canvas');
   canvas.className = 'nora-model';
   const surface = canvas.transferControlToOffscreen();
-  const worker = new Worker(new URL('./software-renderer.js?v=8', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./software-renderer.js?v=holiday1', import.meta.url), { type: 'module' });
   let settled = false, disposed = false, timer, rejectInit;
   function dispose() {
     if (disposed) return;
@@ -261,7 +261,7 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
       for (const p of parts) {
         const moving = p.head ? idle : 0;
         gl.uniform3f(u.pivot,0,.355,-.025);
-        gl.uniform1f(u.yaw, -.105 + moving*(.045*Math.sin(t*.75) + (state === 'thinking' ? -.085 : 0)));
+        gl.uniform1f(u.yaw, moving*(.045*Math.sin(t*.75) + (state === 'thinking' ? -.085 : 0)));
         gl.uniform1f(u.pitch, moving*(.016*Math.cos(t*.8) + (state === 'listening' ? -.012 : 0)));
         gl.uniform1f(u.roll, moving*.012*Math.sin(t*.6));
         gl.uniform1f(u.breath, idle*.0018*Math.sin(t*1.45));

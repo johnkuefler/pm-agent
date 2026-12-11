@@ -1,5 +1,5 @@
 // Rasterize the packaged Nora mesh on a worker so camera rendering cannot stall meeting audio.
-import { unpack, expressionPosition } from './renderer.js?v=8';
+import { unpack, expressionPosition } from './renderer.js?v=holiday1';
 
 const width = 400, height = 400;
 let frame, depth, paint, texture, ctx, parts, still, state = 'listening', level = 0;
@@ -14,7 +14,7 @@ function attribute(model, raw, index) {
 }
 
 async function prepare(canvas) {
-  const response = await fetch(new URL('./nora.glb?v=8', import.meta.url));
+  const response = await fetch(new URL('./nora.glb?v=holiday1', import.meta.url));
   if (!response.ok) throw new Error('Avatar mesh unavailable');
   const { model, raw } = unpack(await response.arrayBuffer());
   const image = model.images[0];
@@ -46,7 +46,7 @@ async function prepare(canvas) {
 
 function project(part, seconds) {
   const move = !still && state !== 'disconnected' && part.head;
-  const yaw = -.105 + (move ? .045*Math.sin(seconds*.75) - (state==='thinking' ? .085 : 0) : 0);
+  const yaw = (move ? .045*Math.sin(seconds*.75) - (state==='thinking' ? .085 : 0) : 0);
   const pitch = move ? .016*Math.cos(seconds*.8) - (state==='listening' ? .012 : 0) : 0;
   const roll = move ? .012*Math.sin(seconds*.6) : 0;
   const cy=Math.cos(yaw), sy=Math.sin(yaw), cx=Math.cos(pitch), sx=Math.sin(pitch), cz=Math.cos(roll), sz=Math.sin(roll);
