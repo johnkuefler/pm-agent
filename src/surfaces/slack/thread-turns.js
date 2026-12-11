@@ -5,6 +5,8 @@ const { audit } = require('../../runtime/source-attestation');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { requestedFamilies } = require('../../runtime/execution-claim-guard');
 const { safeReply } = require('./ambient-banter');
+const social = require('../../runtime/brain/social/policy');
+const {socialReply} = require('../../runtime/brain/social/participation');
 const { fetchSlackThread, getSlackUserIdentity, postSlackMessageReceipt } = require('./web-api');
 const { slackAuditInteractionId } = require('./conversation-audit');
 
@@ -17,7 +19,7 @@ SKIP for a simple acknowledgment, emoji, closing, human side conversation, unrel
 async function chooseTurn(packet, post = axios.post) {
   const { data } = await post('https://api.anthropic.com/v1/messages', {
     model: packet.allowBanter ? 'claude-sonnet-4-6' : 'claude-haiku-4-5-20251001',
-    system: SYSTEM, max_tokens: 120,
+    system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+social.threadPolicy : ''), max_tokens: 120,
     messages: [{ role: 'user', content: JSON.stringify(packet) }],
   }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 6000 });
   return data.stop_reason === 'end_turn' && data.content?.[0]?.type === 'text'
@@ -34,6 +36,7 @@ function freshEdit(event, now) {
 }
 
 function threadTurns({ botId, active, joined, revision, expression, financial, store, historyRows, auditLog,
+  participation, react=require('./web-api').trySlackReaction,
   read = fetchSlackThread, identity = getSlackUserIdentity, send = postSlackMessageReceipt, decide = chooseTurn, clock = Date.now }) {
   // True hands an ordinary request to the existing, permission-checked work path.
   // Edited messages can never take that path or authorize an action.
@@ -55,6 +58,12 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
     if (/^(?:thanks|thank you|ty|ok(?:ay)?|got it|lol|haha+|cool|:[:\w+-]+:)[.!\s]*$/i.test(text.trim())
       || /\b(?:no (?:reply|response) (?:needed|required)|(?:do not|don['’]t) (?:respond|reply))\b/i.test(text)) return false;
     const id = slackAuditInteractionId(e.channel, ts);
+    const kind=social.enabled() && social.classify(text);
+    if (kind==='pause' || kind==='close') {
+      if (kind==='pause' && !edit && trusted && grant && signed.event.user===user && signed.event.thread_ts===thread)
+        await participation?.pause(origin.team,e.channel,thread);
+      return false;
+    }
     const age = now - Number(ts) * 1000;
     const style = expression();
     const eligible = trusted && grant && bot && style.allowBanter && age >= -5000 && age < 120000
@@ -111,10 +120,14 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
       }
     }
     if (edit && !allowBanter) return false;
+    const limited=()=>participation?.limited(origin.team,user,e.channel,thread);
+    if (allowBanter && participation && (!participation.mayRespond(prior,bot,ts) || await limited())) allowBanter=false;
+    if (edit && !allowBanter) return false;
     const decision = await decide({ recent, message:text, allowBanter, softwareBots, expression:style.instruction });
-    if (decision === 'WORK') return !edit && (!grant || current() === grant);
-    if (!allowBanter || !/^REPLY[\s:]/.test(decision)) return false;
-    const reply = safeReply(decision.replace(/^REPLY[:\s]+/,'').replace(/\s*\u2014\s*/g,', '),financial);
+    if (decision === 'WORK') return !edit && (!grant || current() === grant) && kind!=='win';
+    const candidate=allowBanter && socialReply(decision,text);
+    if (!candidate) return false;
+    const reply = safeReply(candidate.emoji ? ':'+candidate.emoji+':' : candidate.line.replace(/\s*\u2014\s*/g,', '),financial);
     if (!reply || recent.some(r=>r.text.toLowerCase()===reply.toLowerCase()) || /\[(?:silence|react:|no reply)/i.test(reply)) return false;
     // Another teammate can take the floor, an edit can supersede this text,
     // or access can change while the model is composing the reply.
@@ -124,12 +137,18 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
     if (!claim.changed || current() !== grant) return false;
     if (edit) await auditLog.recordInbound({ channelId:e.channel, channelType:e.channel_type, userId:user,
       inboundTs:ts, threadTs:thread, inboundText:text, slackEventId:body.event_id, metadata:{edited:true} });
-    if (current() !== grant || !expression().allowBanter) return false;
+    if (await limited() || current() !== grant || !expression().allowBanter) return false;
+    if (candidate.emoji) {
+      const outcome=await react(e.channel,ts,candidate.emoji);
+      await auditLog.mark(id,{handling_status:outcome.reacted?'delivered':'intentionally_skipped',
+        response_kind:'reaction',metadata:{reason:outcome.reacted?'social_reaction':'reaction_unavailable'},responded:outcome.reacted});
+      return false;
+    }
     const result = await send(e.channel, reply, thread);
     const ok = Boolean(result?.ok && result.ts);
     if (ok) joined(e.channel,thread);
     await auditLog.mark(id,{handling_status:ok?'delivered':'unconfirmed',response_kind:'thread_reply',
-      metadata:{reason:edit?'edited_callback':'thread_callback'},responded:ok,
+      metadata:{reason:candidate.care?'support':edit?'edited_callback':'thread_callback'},responded:ok,
       response_text:reply,response_slack_timestamps:ok?[result.ts]:[]});
     return false;
   }

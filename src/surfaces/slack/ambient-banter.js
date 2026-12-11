@@ -80,7 +80,7 @@ function safeReply(reply, financialContent) {
   return text;
 }
 
-function createAmbientBanter({ expression, loadMarkers, mutateMarkers, financialContent,
+function createAmbientBanter({ expression, participation, loadMarkers, mutateMarkers, financialContent,
   readChannel = fetchSlackChannelHistory, readThread = fetchSlackThread,
   draft = draftBanter, send = postSlackMessageReceipt, clock = Date.now, random = Math.random,
   enabled = () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false',
@@ -88,13 +88,14 @@ function createAmbientBanter({ expression, loadMarkers, mutateMarkers, financial
 }) {
   let busy = false;
   return {
-    async handle(event, botId) {
+    async handle(event, botId, team) {
       if (expression?.().allowBanter === false || !enabled() || !botId || !eligibleEvent(event, botId, clock())) return { status: 'ineligible' };
       // Drop overlapping chatter instead of building a queue of stale jokes behind work.
       if (busy) return { status: 'busy' };
       busy = true;
       const finish = result => { log({ ...result, channel: event.channel, event_ts: event.ts }); return result; };
       try {
+        if (await participation?.limited(team,event.user,event.channel,event.thread_ts)) return { status:'quiet' };
         const now = clock();
         const state = currentState(loadMarkers()[STATE_KEY], now);
         if (state.disabled) return finish({ status: 'disabled' });
@@ -150,6 +151,7 @@ function createAmbientBanter({ expression, loadMarkers, mutateMarkers, financial
         }
         // Reserve the allowance BEFORE Slack. An uncertain send consumes it and is never retried.
         // This deliberately prefers a missed joke to duplicate messages after a network failure.
+        if (await participation?.limited(team,event.user,event.channel,event.thread_ts)) return finish({status:'quiet'});
         const sendAt = clock();
         let gif = null;
         const { result: reserved } = await mutateMarkers(markers => {

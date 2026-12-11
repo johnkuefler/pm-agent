@@ -178,6 +178,7 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet runs for reported agent activity, Teamwork for task ownership and deadlines, and documents for process or history. Attribute each part. Only claim coverage of the records supplied and identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : style || '',
+    affect?.social?.plan(question).hint || '',
     spoken ? '' : expression?.().instruction || '',
     wantsWiki || wantsMeeting ? 'Resolve the client and subject from prior questions. For a broad wiki update, answer directly from relevant pages already in recentPages. State what those pages document and when. They are a partial selection: never claim the vault lacks a status page, recap, or other record. A wiki summary is not a direct meeting transcript. Say when you cannot verify a more recent decision. Never substitute a task report.' : '',
     'Today in America/Chicago is ' + agencyCalendar().today + '. Interpret relative source dates against the dated entry. If documentation omits the requested fact, identify that gap and stop. Never suggest a likely owner or department unless asked for a recommendation.',

@@ -23,11 +23,12 @@ function pauseFor(words, fallback) {
 function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
-  let words, holding, extended;
+  let words, holding, extended, silent;
   const stats = {turns:0, yields:0, extendedPauses:0};
   function reset() {
     words = '';
     holding = false;
+    silent = false;
     extended = false;
     quietMs = outputQuiet = windowMin = Infinity;
     lastDelivery = lastVoicedOutput = -Infinity;
@@ -71,7 +72,7 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
       if (aboveNoise && (now() - lastDelivery >= 500 || speechMs >= 100)) { quietMs = 0; voiced = true; }
       else quietMs += ms;
     }
-    if (voiced) holding = true;
+    if (voiced) { holding = true; silent = false; }
     if (voiced && now() - lastDelivery < 500) {
       stats.yields++;
       send({ type: 'nora.yield' });
@@ -91,9 +92,9 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
       stats.turns++;
       holding = false;
       extended = false;
+      silent = endTurn?.(warned && !pending.length,words) === 'quiet';
       words = '';
-      endTurn?.(warned && !pending.length);
-      for (const [event, audible] of pending) deliver(event, audible);
+      if (!silent) for (const [event, audible] of pending) deliver(event, audible);
       pending = [];
       onset = null;
       warned = false;
@@ -101,6 +102,7 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
   }
   function output(event) {
     if (!current()) { reset(); return; }
+    if (silent) return;
     const pcm = event.type === 'session.output_audio.delta' ? Buffer.from(event.delta, 'base64') : null;
     const audible = pcm && pcmLevel(pcm) > 125;
     if (pcm && !audible) outputQuiet += pcm.length / 48;

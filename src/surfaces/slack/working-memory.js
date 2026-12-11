@@ -2,6 +2,7 @@
 
 const { keyFor } = require('../../runtime/collaboration-store');
 const { signedActor } = require('./drive-pdfs');
+const social = require('../../runtime/brain/social/policy');
 
 const styles = {
   concise: 'Give the answer in one or two short sentences.',
@@ -16,6 +17,8 @@ const display = text => String(text).replace(/[.!?]+$/, '').trim().toLowerCase()
 
 function preference(text, financial) {
   const normalized = display(text).replace(/^(?:hey )?nora[, ]+|^please /,'');
+  const setting = social.socialPreference(normalized);
+  if (setting) return setting;
   if (/^(?:show|list|what are|what's in) my (?:saved )?(?:nora )?(?:preferences|defaults|checklists)$/.test(normalized)) return { show:true };
   if (/^(?:clear|forget|reset) (?:all )?my (?:saved )?(?:nora )?(?:preferences|defaults)$/.test(normalized)) return { reset:true };
   const style = /^(?:i prefer|remember (?:that )?i (?:like|prefer)|(?:always )?use|keep (?:your |my )?(?:answers|replies|responses)) (?:your |my )?(short|brief|concise|detailed|more detailed|bullets|bullet points|paragraphs)(?: (?:answers|replies|responses|by default|from now on|for me))*$/.exec(normalized);
@@ -36,7 +39,7 @@ function preference(text, financial) {
 }
 
 function describe(profile) {
-  const lines = [profile.detail,profile.format].filter(Boolean);
+  const lines = [profile.detail,profile.format,...social.describe(profile)].filter(Boolean);
   for (const [name, steps] of Object.entries(profile.lists || {})) lines.push(name+' checklist: '+steps.join(', '));
   return lines.length ? 'Your preferences\n'+lines.map(x=>'• '+x).join('\n') : 'You have no saved preferences.';
 }
@@ -78,8 +81,9 @@ function workingMemory({ store, access, financial, actorFor = signedActor }) {
     const [profile, prior] = await Promise.all([store.read(key),store.read(focus)]);
     const revising = repair.test(text);
     const related = (revising || follow.test(text)) && prior?.expires > Date.now() && Number(prior.ts) < Number(event.ts);
-    const turn = { focus, ts:event.ts, style:defaultStyle, revising };
-    if ((profile?.detail || profile?.format || profile?.lists || related) && await current()) {
+    const turn = { focus, text, ts:event.ts, style:defaultStyle, revising };
+    if ((profile?.detail || profile?.format || profile?.lists || related || social.describe(profile || {}).length) && await current()) {
+      turn.profile = profile || {};
       turn.style = [styles[profile?.detail] || defaultStyle,styles[profile?.format],
         'A format or detail request on this turn takes priority.'].filter(Boolean).join(' ');
       const checklist = Object.entries(profile?.lists || {}).find(([name]) =>
@@ -110,9 +114,18 @@ function workingMemory({ store, access, financial, actorFor = signedActor }) {
     const turn = turns.get(source);
     if (!turn) return;
     const valid = [...new Set(ids.map(String).filter(x=>/^\d+$/.test(x)))].slice(0,20);
+    if (!valid.length && ['win','support','close','pause'].includes(social.classify(turn.text))) return;
     await store.update(turn.focus, old => Number(old?.ts) >= Number(turn.ts) ? null :
       {ts:turn.ts,ids:valid,expires:Date.now() + (valid.length ? 3600000 : 1)});
   }
-  return {prepare, prompt, remember, style:source=>turns.get(source)?.style || defaultStyle};
+  const profile = source => turns.get(source)?.profile || {};
+  // In a public exchange only a veto may cross the boundary. No private
+  // checklist, role, conversation or calendar detail enters a channel prompt.
+  async function avoidHumor(team,user) {
+    if (!team || !user) return true;
+    const p=await store.read(keyFor('preferences',team+'/'+user));
+    return p?.humor==='off' || p?.tone==='direct';
+  }
+  return {prepare, prompt, remember, profile, avoidHumor, style:source=>turns.get(source)?.style || defaultStyle};
 }
 module.exports = { workingMemory, preference };

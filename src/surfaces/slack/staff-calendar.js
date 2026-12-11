@@ -25,7 +25,7 @@ const series = /\b(?:every (?:other |two |2 )?(?:weekday|day|week|month|monday|t
 function createStaffScheduling({ store, personal, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
   calendar = staffCalendar, serialize, actorFor = signedActor }) {
-  async function run(e, actor, stateKey, text, explicit, style) {
+  async function run(e, actor, stateKey, text, explicit, style, profile) {
     const state = await store.read(stateKey);
     const active = state?.expires > Date.now();
     if (state?.ts && Number(e.ts) <= Number(state.ts)) return '';
@@ -115,16 +115,18 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
       if (t === freeBusy) {
         const allFree = Object.values(result.calendars).every(c => !c.busy.length);
         if (allFree) availability.add(slot(input.time_min, input.time_max, input.attendee_emails));
-        const { duration, slots } = calendarOpenings(result, input);
+        const { duration, slots } = calendarOpenings(result, input, Date.now(), booking ? null : {profile,text});
         // A broad search window can contain busy time while the offered opening is verified free.
         for (const candidate of slots) availability.add(slot(candidate.start, candidate.end, input.attendee_emails));
         search = {time_min:input.time_min, time_max:input.time_max, duration_minutes:duration,
           time_zone:input.time_zone, attendee_emails:input.attendee_emails || [],
           include_outside_business_hours:input.include_outside_business_hours};
-        offered = slots.length ? { ...slots[0], guests: search.attendee_emails } : undefined;
+        const two=slots.length>1 && require('../../runtime/brain/social/openings').optionsFor(text,profile);
+        offered = slots.length ? { ...slots[0], guests: search.attendee_emails, ...(two && {alternative:slots[1]}) } : undefined;
         const who = ['you', ...(input.attendee_emails || [])].join(' and ');
         openingReply = slots.length ? 'I found ' + duration + ' minutes free for ' + who + ' on ' + slots[0].label + '.' :
           'I found no shared ' + duration + '-minute opening for ' + who + ' in that window.';
+        if(two)openingReply+=' Another option is '+slots[1].label+'.';
         return { calendars_checked: who, entire_window_free: allFree, duration_minutes:duration, openings:slots };
       }
       return result;
@@ -166,7 +168,7 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
     if (!actor) return explicit ? 'I could not verify this private calendar request.' : null;
     const key = keyFor('staffschedule', [actor, e.channel, e.thread_ts || '']);
     try {
-      return await serialize(key, () => run(e, actor, key, text, explicit, personal?.style(source) || ''));
+      return await serialize(key, () => run(e, actor, key, text, explicit, personal?.style(source) || '',personal?.profile?.(source)));
     } catch (err) {
       if (err.message === 'The selected time is now busy.') return 'Someone is busy at that time. Ask me for another opening.';
       if (err.response?.status === 412) return 'That meeting changed in Google. Ask me again so I can check the latest details.';

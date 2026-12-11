@@ -40,7 +40,7 @@ function slackEmptyReplyFallback(text, conversationPolicy, {
   if (conversationPolicy?.boundedConversation) {
     return 'I lost my response on that one, try me again.';
   }
-  return "I understood that, but I couldn't complete the action cleanly just now. You don't need to rephrase it, I'll need to retry the action.";
+  return "I couldn't confirm a result. If you requested a change, check the destination before retrying so it doesn't happen twice.";
 }
 
 function slackConversationPolicy(text, mode = 'normal') {
