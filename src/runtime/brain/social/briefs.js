@@ -3,8 +3,15 @@ const {classify,enabled,guidance}=require('./policy');
 const isPrep=q=> enabled() && classify(q)==='prep';
 function briefGuidance(q) {
   if(!enabled())return '';
-  if(isPrep(q))return guidance.prep+' Use dated notes only as historical evidence. If no meeting is supplied, say you only have project records and identify one documented discussion point.';
+  if(isPrep(q))return guidance.prep+' Use dated notes only as historical evidence. If no meeting is supplied, say you only have project records and identify one documented discussion point. Give two short sentences. Cite only the one or two records used, in refs.';
   return q ? '' : 'Prefer an explicitly documented blocker or pending decision over routine activity if present. Never infer urgency or a blocker from a deadline alone.';
+}
+function prepEvidence(pages) {
+  // Keep the latest meeting, live work and a distinct supporting source where available.
+  const sorted=[...pages].sort((a,b)=>Number(b.type==='meeting')-Number(a.type==='meeting') ||
+    Number(b.type==='teamwork')-Number(a.type==='teamwork') || (b.at||0)-(a.at||0));
+  const distinct=sorted.filter((s,i)=>sorted.findIndex(p=>p.type===s.type)===i);
+  return [...new Set([...distinct,...sorted])].slice(0,3);
 }
 // Prefer explicit workflow state in a fresh scoped sample over an inferred risk.
 // Text and titles from connectors stay in the ordinary cited synthesis path.
@@ -18,4 +25,4 @@ function riskNote(evidence, summary, last, profile) {
   return {text:summary.text+' One thing to watch: Teamwork lists a blocked task in the records I checked.',
     refs:[...new Set([...summary.refs,i])],warning:marker};
 }
-module.exports={isPrep,briefGuidance,riskNote};
+module.exports={isPrep,briefGuidance,riskNote,prepEvidence};

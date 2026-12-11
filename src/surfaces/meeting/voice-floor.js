@@ -92,7 +92,7 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
       stats.turns++;
       holding = false;
       extended = false;
-      silent = endTurn?.(warned && !pending.length,words) === 'quiet';
+      silent = endTurn?.(warned && !pending.length,words,pending.some(([,audible])=>audible)) === 'quiet';
       words = '';
       if (!silent) for (const [event, audible] of pending) deliver(event, audible);
       pending = [];

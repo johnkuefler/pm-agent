@@ -8,7 +8,7 @@ const hold=' Approval of a part never authorizes a release. For suggested next s
 function opening(level) {
   if(!enabled())return '';
   return ' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
-    +hold+' When someone just shares good news with you, stop after one short sentence. Never add a question, advice, next steps or backstory about how long it took. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
+    +hold+' When someone just shares good news with you, stop after one short sentence. Never add a question, advice, next steps or backstory about how long it took. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
 }
 
 // The audio clock owns turn boundaries. Select only fixed hints, never relay

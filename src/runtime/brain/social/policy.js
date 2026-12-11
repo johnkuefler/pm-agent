@@ -21,13 +21,14 @@ function classify(text) {
   if (repair.test(s) && !/^you got (?:it|this)/.test(s)) return 'repair';
   if (strain.test(s)) return 'support';
   if (prep.test(s)) return 'prep';
-  if (win.test(s) && !/\b(?:we won.t|we won t)\b/.test(s) && !mixed.test(s) && !requests.test(s.replace(/\bthe draft\b/g,'')) && !/["<>]|https?:/.test(s)) return 'win';
+  const shared=s.replace(/\b(?:i )?just wanted to tell you\b/g,'').replace(/\bthe draft\b/g,'');
+  if (win.test(s) && !/\b(?:we won.t|we won t)\b/.test(s) && !mixed.test(s) && !requests.test(shared) && !/["<>]|https?:/.test(s)) return 'win';
   if (/\b(?:what (?:should|can) i (?:do|tackle|focus on|put off)|where (?:do|should) i start|prioriti[sz]e|take off my plate|what can wait|i have (?:ten|\d+) minutes)\b/.test(s)) return 'prioritize';
   return 'work';
 }
 
 const guidance = {
-  repair:'When you got something wrong, say so briefly and correct it in the same answer. Recheck the corrected subject using available tools. Never repeat a write to repair uncertainty. Ask for at most one choice, only if required. Never add an offer.',
+  repair:'Answer the corrected question directly. When the answer is in their message, use it and stop. Do not broaden the question or ask for project details. If a current record is needed, recheck the corrected subject using available tools. Own your mistakes briefly. Never repeat a write to repair uncertainty. Ask for at most one choice, only if required. Never add an offer.',
   support:'Acknowledge what is hard briefly. Use ONE concrete detail they already shared to shrink the problem to one small step. If just venting, listen. Do not ask a question, ask for a list, minimize it, assume what can wait or offer more work.',
   prioritize:'Use the authorized facts already given or check the requested live scope. Recommend one achievable first step and why. Name what can wait only if supported. Never move anything on your own.',
   prep:'Lead with one unresolved decision or blocker from authorized meeting evidence, with its date. Distinguish open questions from decisions. Never imply an old issue is still open without support.',
@@ -45,6 +46,11 @@ function plan(text, profile={}, recent=[]) {
   const optional=profile.initiative!=='minimal' && !['pause','close','win','repair','support'].includes(kind)
     && !prior.some(t=>offer.test(t) || /\b(?:one thing to watch|watch for|i'd recommend|heads.up|worth flagging)\b/i.test(t));
   const hints=[guidance[kind], baseline];
+  // A restatement of a status just supplied is a conversation question.
+  // Preserve tools for requests to verify, search, or change anything.
+  const recap=kind==='repair' && words(text).match(/^([^?]{1,230})[.!] +what(?:'s| is| did i say (?:is|was)) (?:still )?(on hold|approved|blocked|pending|paused)\??$/);
+  const restate=Boolean(recap && !requests.test(recap[1]) && recap[1].includes(recap[2]) && !/[<>]|https?:/.test(recap[1]));
+  if(restate)hints.push('Restate only the answer the person supplied in this message, in one sentence. No lookup, disclaimer, question or offer.');
   if (!optional) hints.push('Do not volunteer additional work or advice.');
   if (profile.humor==='off' || profile.tone==='direct') hints.push('Use plain, kind language. No jokes, teasing, GIFs or emoji.');
   if (profile.humor==='welcome') hints.push('Light humor only if invited and the expression setting allows it.');
@@ -54,14 +60,18 @@ function plan(text, profile={}, recent=[]) {
   if (profile.choice==='recommend') hints.push('When a choice matters, recommend the strongest supported option and give one reason.');
   if (profile.role && /\b(?:my role|my responsibilities|my work|for me|prioriti[sz]e)\b/i.test(text))
     hints.push('Work perspective only, never an assignment or permission: '+profile.role+'.');
-  return {kind,hint:hints.filter(Boolean).join(' '),optional,
-    conversational:(kind==='win' || kind==='support' && !requests.test(words(text).replace('where to start',''))) && words(text).length<160 && !/[;:\n]|https?|<@/i.test(text)};
+  return {kind,hint:hints.filter(Boolean).join(' '),optional,restate,
+    conversational:restate || (kind==='win' || kind==='support' && !requests.test(words(text).replace('where to start',''))) && words(text).length<160 && !/[;:\n]|https?|<@/i.test(text)};
 }
 
 function finish(text, reply, decision, wrote) {
   if (!enabled() || wrote || !decision || !reply) return reply;
   if (decision.kind==='pause' || decision.kind==='close')return '[silence]';
   if (/^\[/.test(reply)) return reply;
+  if (decision.restate) {
+    const first=reply.split(/(?<=[.!])\s+|\n/)[0];
+    if (/\b(?:on hold|approved|blocked|pending|paused)\b/i.test(first))return first;
+  }
   if (decision.kind==='win' && decision.conversational) {
     // A celebration must never turn into a confirmation prompt.
     const first=reply.split(/(?<=[.!])\s+|\n/)[0];
