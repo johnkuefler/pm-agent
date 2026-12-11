@@ -19,7 +19,7 @@ function classify(text) {
   if (closing.test(s)) return 'close';
   if (/^(?:actually[, ]+)?(?:it|that|the draft) was approved(?: this morning| today| yesterday)?[.! ]*$/.test(s))return 'win';
   if (repair.test(s) && !/^you got (?:it|this)/.test(s)) return 'repair';
-  if (strain.test(s)) return 'support';
+  if (strain.test(s) || justListen.test(s)) return 'support';
   if (prep.test(s)) return 'prep';
   const shared=s.replace(/\b(?:i )?just wanted to tell you\b/g,'').replace(/\bthe draft\b/g,'');
   if (win.test(s) && !/\b(?:we won.t|we won t)\b/.test(s) && !mixed.test(s) && !requests.test(shared) && !/["<>]|https?:/.test(s)) return 'win';
@@ -27,9 +27,10 @@ function classify(text) {
   return 'work';
 }
 
+const justListen=/\b(?:just venting|just (?:need|want) to vent|no advice (?:needed|please)|just listen)\b/;
 const guidance = {
   repair:'Answer the corrected question directly. When the answer is in their message, use it and stop. Do not broaden the question or ask for project details. If a current record is needed, recheck the corrected subject using available tools. Own your mistakes briefly. Never repeat a write to repair uncertainty. Ask for at most one choice, only if required. Never add an offer.',
-  support:'Acknowledge what is hard briefly. Use ONE concrete detail they already shared to shrink the problem to one small step. If just venting, listen. Do not ask a question, ask for a list, minimize it, assume what can wait or offer more work.',
+  support:'When venting or asking you to listen, acknowledge only what they said. No advice, assumptions or questions. If they ask for help, use one detail they already shared to shrink the problem to one step. Never assume what can wait or ask for a list.',
   prioritize:'Use the authorized facts already given or check the requested live scope. Recommend one achievable first step and why. Name what can wait only if supported. Never move anything on your own.',
   prep:'Lead with one unresolved decision or blocker from authorized meeting evidence, with its date. Distinguish open questions from decisions. Never imply an old issue is still open without support.',
   win:'They are sharing good news with you. Respond once in a short sentence grounded only in what they reported. No question, offer, tool, status change, invented struggle or next assignment.',
@@ -53,6 +54,9 @@ function plan(text, profile={}, recent=[]) {
   // A restatement of a status just supplied is a conversation question.
   // Preserve tools for requests to verify, search, or change anything.
   const restate=suppliedStatus(text);
+  const listenOnly=kind==='support' && justListen.test(words(text)) &&
+    !requests.test(words(text).replace(/\bplease just listen\b|\bno advice please\b/g,''));
+  if(listenOnly)hints.push('They explicitly want to vent. Respond with one brief acknowledgment and stop. Leave out advice, plans, the time, prior conversations and assumptions about their day.');
   // A short recall question inherits only the corrected exchange. Preserve
   // normal history and tools for a named source, live check or action.
   const previous=recent.slice(0,-1).findLastIndex(t=>t.role==='user');
@@ -68,14 +72,20 @@ function plan(text, profile={}, recent=[]) {
   if (profile.choice==='recommend') hints.push('When a choice matters, recommend the strongest supported option and give one reason.');
   if (profile.role && /\b(?:my role|my responsibilities|my work|for me|prioriti[sz]e)\b/i.test(text))
     hints.push('Work perspective only, never an assignment or permission: '+profile.role+'.');
-  return {kind,hint:hints.filter(Boolean).join(' '),optional:optional && !recall,restate,recallFrom:recall ? previous : null,
-    conversational:restate || recall || (kind==='win' || kind==='support' && !requests.test(words(text).replace('where to start',''))) && words(text).length<160 && !/[;:\n]|https?|<@/i.test(text)};
+  return {kind,hint:hints.filter(Boolean).join(' '),optional:optional && !recall,restate,listenOnly,localOnly:restate || listenOnly,recallFrom:recall ? previous : null,
+    conversational:restate || recall || listenOnly || (kind==='win' || kind==='support' && !requests.test(words(text).replace('where to start',''))) && words(text).length<160 && !/[;:\n]|https?|<@/i.test(text)};
 }
 
 function finish(text, reply, decision, wrote) {
   if (!enabled() || wrote || !decision || !reply) return reply;
   if (decision.kind==='pause' || decision.kind==='close')return '[silence]';
   if (/^\[/.test(reply)) return reply;
+  if (decision.listenOnly) {
+    const first=reply.split(/(?<=[.!])\s+|\n/)[0];
+    if (!decision.level)return 'Understood.';
+    if (!first || first.length>125 || offer.test(first) || /\?|\d|[;:]|\b(?:try|log off|take a|should|need to|have to|back-to-back|just do|you can|go ahead|go home|let's)\b/i.test(first))return 'I hear you.';
+    return first;
+  }
   if (decision.restate || decision.recallFrom!=null) {
     const first=reply.split(/(?<=[.!])\s+|\n/)[0];
     if (/\b(?:hold|approved|blocked|pending|paused)\b/i.test(first))return first;

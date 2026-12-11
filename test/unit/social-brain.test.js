@@ -191,6 +191,17 @@ test('meeting preparation uses only authorized evidence and checks attendance be
 });
 
 const person={person:{id:7}};
+test('explicit venting gets space, separate requests for help still get tools',()=>{
+  const {finish}=require('../../src/runtime/brain/social/policy');
+  for(const t of ['Rough day. I’m overwhelmed and just venting','Please just listen','I just need to vent']) {
+    const d={...plan(t),level:4};
+    assert.equal(d.listenOnly,true);
+    assert.equal(finish(t,'That tracks for a Friday at 5 PM. Log off.',d,false),'I hear you.');
+    assert.equal(finish(t,'That sounds like a lot. Want me to check your tasks?',d,false),'That sounds like a lot.');
+    assert.equal(finish(t,'Log off.',{...d,level:0},false),'Understood.');
+  }
+  assert.equal(plan('Just venting, but could you check my tasks?').conversational,false);
+});
 test('a corrected detail already supplied needs no new lookup or project question',()=>{
   const {finish}=require('../../src/runtime/brain/social/policy');
   const question="Actually it’s just the copy. The design’s still on hold. What’s still on hold?";
