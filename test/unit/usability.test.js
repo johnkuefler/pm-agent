@@ -98,6 +98,40 @@ test('Slack and voice follow-ups reread only the selected project and task, chec
   assert.deepEqual((await ask('The second one.',denied)).sources,[]);
 });
 
+test('a named client correction keeps the deadline question but drops the previous task and audience',async t=>{
+  const {clientCorrection}=require('../../src/runtime/brain/agency-delivery');
+  const {inferredTiming}=require('../../src/runtime/brain/agency-summary');
+  assert.equal(inferredTiming('Active work as of 12 December 2026.'),true);
+  assert.equal(inferredTiming('Due 12 December 2026.'),false);
+  assert.equal(clientCorrection('I meant Bravo'),null);
+  assert.equal(clientCorrection('Nora, actually, I meant Bravo.',{question:'What’s due next for Alpha?'}),"What's due next?");
+  assert.equal(clientCorrection('I meant move the task to Bravo',{question:'What’s due next for Alpha?'}),null);
+  for(const flag of ['NORA_AGENCY_BRIEFS','NORA_KNOWLEDGE_ENABLED']){
+    const old=process.env[flag];
+    t.after(()=>{if(old===undefined)delete process.env[flag];else process.env[flag]=old;});
+    process.env[flag]='1';
+  }
+  let staff=true;
+  const replies=[];
+  const service=agencyDelivery({store:memory(),workspace:()=>'T1',botId:()=>'N1',financial:()=>false,
+    serialize:(_,fn)=>fn(),access:{slackAudience:async()=>staff?['U1']:[]},slackScopeNow:()=>null,
+    post:async(_,text)=>{replies.push(text);return {ok:true};},
+    briefs:{warm:async()=>{},client:q=>['Alpha','Bravo'].map((name,i)=>({name,id:String(i+1)})).find(c=>q.includes(c.name)),
+      read:async id=>({sections:[{type:'teamwork',key:id,title:'Project',url:'https://example.test/app/projects/'+id}]}),
+      currentSections:async(pages,client,signal,q,pointer)=>{
+        assert.equal(pointer,null);
+        if(client.name==='Bravo')assert.equal(q,"What's due next?");
+        return pages.map(p=>({...p,nextDue:{id:client.id,name:client.name+' review',date:'2026-12-14'}}));
+      }}});
+  const ask=async q=>{const {body,attestation}=signed(q);assert.ok(await service.inbound(body,attestation));return replies.at(-1);};
+  assert.match(await ask('What’s due next for Alpha?'),/Alpha review is due/);
+  const second=await ask('Actually, I meant Bravo');
+  assert.match(second,/Bravo review is due.*tasks\/2/s);
+  assert.doesNotMatch(second,/Alpha/);
+  staff=false;
+  assert.match(await ask('No, I meant Alpha'),/can’t share/);
+});
+
 test('quality report scores evidence conservatively and never returns names, content or account IDs',async t=>{
   const old=process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY='test';
