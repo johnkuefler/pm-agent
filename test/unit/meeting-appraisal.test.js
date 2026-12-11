@@ -3,7 +3,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
-const { createMeetingAppraisal } = require('../../src/runtime/brain/meeting-appraisal');
+const { createMeetingAppraisal, conversationalVoice } = require('../../src/runtime/brain/meeting-appraisal');
+
+test('meeting voice scales everyday energy and softens difficult news at every expressive level', () => {
+  assert.equal(conversationalVoice(0), '');
+  for (let level = 1; level <= 10; level++) {
+    const voice = conversationalVoice(level);
+    assert.match(voice, level <= 3 ? /gentle lift/ : level <= 6 ? /upbeat from the first words/ : /bright and animated/);
+    assert.match(voice, /For difficult news or a correction, soften/);
+  }
+});
 
 function fixture(classify, options = {}) {
   const cues = [];
@@ -103,7 +112,7 @@ test('clear streaming evidence can cue the opening while a classifier is unavail
   f.fragment('Good news, they signed off.');
   assert.equal(hints.length, 1);
   f.fragment('What day is it?', 9000);
-  assert.match(hints.at(-1), /ordinary/);
+  assert.match(hints.at(-1), /lead with the answer in your usual conversational tone/);
   f.revoke(); f.fragment('We lost the contract.');
   assert.equal(hints.length, 2);
 });
