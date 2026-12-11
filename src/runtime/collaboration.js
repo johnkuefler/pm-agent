@@ -71,10 +71,12 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
   const conversationScope = origin => slackScope(slackPolicy(), origin);
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
+  const quality = require('./interaction-quality').interactionQuality({db,store,financial});
+  const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
   const history = require('./brain/agency-history').agencyHistory({db,store,financial});
-  const briefs = require('./brain/agency-delivery').agencyDelivery({briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
+  const briefs = require('./brain/agency-delivery').agencyDelivery({personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
-  const conversations = scopedConversations({ policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks, reviews:affect.reviews });
+  const conversations = scopedConversations({ personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks, reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
@@ -114,8 +116,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
     const agencyClient = q => agencyRoom() && briefs.asksBrief(q) && agency.client(q);
-    const {deadlineFollow,sourceFollow}=require('./brain/agency-delivery');
-    const continuesBrief=(q,prior)=>Boolean(prior && (deadlineFollow(q) || sourceFollow(q)));
+    const {deadlineFollow,sourceFollow,taskFollow,taskPointers}=require('./brain/agency-delivery');
+    const continuesBrief=(q,prior)=>Boolean(prior && (deadlineFollow(q) || sourceFollow(q) || (prior.tasks?.length && taskFollow(q))));
     const agencyRequest = (q,prior) => agencyRoom() && (agencyClient(q) || continuesBrief(q,prior) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
     async function voiceAnswer(options) {
       if (options.roundup) return answer(options);
@@ -130,7 +132,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
           ? await access.accounts(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
         return {staff:false,users,scope:scopeNow()};
       },options.signal,prior);
-      return {...result,briefTurn:{client:client.name,question:sourceFollow(question)?prior?.question:question,urls:result.sources.map(s=>s.url)}};
+      return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),question:sourceFollow(question)?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
@@ -208,6 +210,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
   const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
-  return { agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  return { quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
 }
 module.exports = { createCollaboration };

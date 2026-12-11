@@ -1171,6 +1171,7 @@ function newSession() {
 }
 const publicAiNews = require('./src/runtime/brain/public-news').publicNews({ db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent });
 const meetingVoiceRelay = createGptLiveMeetingRelay({
+  recordVoice: stats => collaboration.quality.recordVoice(stats),
   onTaskCode: (bot,code) => collaboration.spokenTasks.microphone(bot,code),
   publicNews: publicAiNews,
   financial: containsFinancialContent,
@@ -1263,17 +1264,18 @@ app.post('/join', requireAuth, async (req, res) => {
 // Dedup window so a redelivered Slack event (or the app posting twice) can't double-join a meeting.
 const recallCollaboration = recallAdapter({ http: axios, base: RECALL_BASE, start: startMeetingJoin, issueToken: issueMeetingVoiceToken,
   registerToken: registerMeetingVoiceToken, persistTokens: persistSessionTokens, store: () => collaboration.store, sessions: () => sessions });
-async function auditScopedReceipt(origin, receipt, kind) {
+async function auditScopedReceipt(origin, receipt, kind, message) {
   if (!origin.inboundTs) return;
   const delivered = receipt?.ok === true && Boolean(receipt.ts);
   await slackConversationAudit.mark(slackAuditInteractionId(origin.channel, origin.inboundTs), {
     handling_status: delivered ? 'delivered' : 'unconfirmed', response_kind: kind,
+    metadata: message ? {quality:require('./src/runtime/interaction-quality').signals('',message)} : {},
     responded: delivered, response_slack_timestamps: delivered ? [receipt.ts] : [],
   });
 }
 async function postScopedSlack(origin, message) {
   const receipt = await postSlackMessageReceipt(origin.channel, message, origin.thread);
-  await auditScopedReceipt(origin, receipt, 'scoped_reply');
+  await auditScopedReceipt(origin, receipt, 'scoped_reply', message);
   return receipt;
 }
 const collaboration = createCollaboration({ app, db, publicNews: publicAiNews, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
@@ -1312,7 +1314,7 @@ const requesterDriveAuth = require('./src/integrations/requester-drive-auth').dr
   store: collaboration.store, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
 });
 const staffScheduling = require('./src/surfaces/slack/staff-calendar').createStaffScheduling({
-  store: collaboration.store, access: collaboration.access, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
+  store: collaboration.store, personal: collaboration.personal, access: collaboration.access, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
   model: slackResponseModel, loop: runClaudeToolLoop, serialize: withSlackSessionLock,
   financial: containsFinancialContent, financialApproved: isFinancialApproved,
 });
@@ -2777,7 +2779,7 @@ async function runClaudeToolLoop(reqBody, headers, executors, maxIters = 6, opts
   }
   let iters = 0;
   const firedTools = []; // client-side tools that actually executed this turn (for downstream dedup)
-  const actionExecutionIds = [];
+  const actionExecutionIds = opts.executionIds || [];
   const exactToolResults = new Map();
   const toolCallCounts = new Map();
   while (iters < maxIters) {
@@ -2901,7 +2903,8 @@ async function runClaudeToolLoop(reqBody, headers, executors, maxIters = 6, opts
             writeReceiptTimeoutMs, () => persistActionReceipt());
         }
         if (succeeded) firedTools.push(tu.name);
-        if (succeeded && execution && result?.verified) opts.onVerifiedResult?.(execution.id, tu.name, result);
+        if (execution && result?.task_id && typeof result.verified === 'boolean'
+          && ['teamwork_create_task','teamwork_update_task'].includes(tu.name)) opts.onTaskResult?.(execution.id, tu.name, result);
         // A memory-only handoff already contains the finished result. Do not spend another
         // provider round trip (or a final-answer reserve) before the scheduler can deliver it.
         if (succeeded && terminal) return { response, firedTools, actionExecutionIds };
@@ -3639,7 +3642,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
-  const privateReply = await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
+  const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
+    ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
     if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, privateReply);
     return;
@@ -3954,7 +3958,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         conversationText: convText,
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
-    let tail = slackVolatile;
+    let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation);
     if (/\b(?:drive|upload)\b/i.test(text) && /\b(?:pdf|attachment|file)\b/i.test(text)) {
       tail += '\nFor PDF filing, ask the sender to DM the PDF with the client and folder name or the Drive folder link. Slack file intake handles the binary upload. Only report completion after a verified Drive link is available.';
     }
@@ -3972,10 +3976,6 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       tail += '\n\nYOUR OWN QUEUE: When the requester asks you to queue, schedule, remember, or repeat work for yourself, use nora_queue_recurring_task directly. Your own queue is not a Teamwork project. Never search Teamwork to locate a project for this kind of request. For a cadence set repeat=daily, weekdays, weekly (with weekday) or monthly (with day_of_month); use interval_weeks only for an N-week rhythm such as 2 for biweekly. Pass local_time as Central HH:MM whenever they name a time, and preserve any supplied Slack destination channel id.';
     }
 
-    // Assemble live tools for explicit Slack requests.
-    //   - web_search (Anthropic-run, server-side)
-    //   - MCP connector servers (Anthropic-run, server-side) — read-only
-    //   - Teamwork direct-API tools (we run them, client-side loop)
     const TW_WRITE = TW_WRITE_NAMES;
     const CALENDAR_WRITE = new Set(CALENDAR_WRITE_TOOL_NAMES);
     const LIVE_WRITE = new Set([...TW_WRITE, ...CALENDAR_WRITE]);
@@ -4126,7 +4126,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     let response;
     let firedTools = [];
     let actionExecutionIds = [];
-    const verifiedTasks = new Map();
+    const taskResults = new Map();
     // Enrichment shares the end-to-end budget with the answer, so a slow identity lookup, thread
     // read, or prompt build could leave the model a single millisecond. The tool loop turns that
     // into an empty response with no error, which reads downstream as "the model said nothing."
@@ -4143,11 +4143,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         boundedTerminalAt(Date.now() + modelBudgetMs + slackDeliveryReserveMs));
     }
     try {
-      // runClaudeToolLoop executes Teamwork and MCP calls locally; web search stays server-side.
-      // Six rounds. Booking a meeting costs a calendar read per attendee, the create,
-      // and the confirm; running out mid-sequence looks exactly like the work being impossible.
       ({ response, firedTools, actionExecutionIds } = await runClaudeToolLoop(reqBody, anthropicHeaders, toolExecutors, 6, {
-        onVerifiedResult: (id, name, result) => verifiedTasks.set(id, { name, result }),
+        executionIds: actionExecutionIds, onTaskResult: (id, name, result) => taskResults.set(id, { name, result }),
         deferredMeta: mcpBindings.meta,
         writeToolNames: [...LIVE_WRITE, 'slack_send_message', 'nora_queue_recurring_task', 'nora_join_meeting'],
         toolCallLimits: { teamwork_find_projects: 2, teamwork_list_tasklists: 2,
@@ -4159,9 +4156,11 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         toolTimeoutMs: attachLiveTools ? 40000 : 12000,
       }));
     } catch (err) {
-      // Safety net: if tools/MCP ever cause a rejection, retry WITHOUT them so a Slack reply
-      // never fails over a tool/connector issue. Re-throw genuine non-tool failures.
-      if (toolDefs.length) {
+      // Preserve independent task receipts even when the final model call fails.
+      if (taskResults.size) {
+        firedTools = [...taskResults.values()].filter(item => item.result.verified).map(item => item.name);
+        response = { data: { content: [] } };
+      } else if (toolDefs.length) {
         console.warn('Slack reply with tools/MCP failed; retrying without them:', err.response?.data?.error?.message || err.message);
         delete reqBody.tools;
         // Drop any partial tool turns the loop appended so the retry is a clean (copied) slate.
@@ -4185,15 +4184,10 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     let reply = (response.data.content || [])
       .filter(b => b.type === 'text')
       .map(b => b.text).join(' ').trim();
-    // Prefer a slightly slower complete answer to a canned status bubble followed by the answer.
-    // The prompt prevents this normally; this catches the historical phrase if a carried pattern
-    // causes the model to reproduce it anyway.
     reply = stripSlackLookupNarration(reply);
 
-    // Whether a live external WRITE or a live Slack SEND actually executed this turn — used below to
-    // avoid the extractor re-creating a task/comment/send Nora already did directly (which would
-    // double-send the Slack message or re-file the task on the next hourly loop).
-    const wroteLive = firedTools.some(n => LIVE_WRITE.has(n));
+    // A returned task ID rules out auto-recreation even when field verification fails.
+    const wroteLive = taskResults.size > 0 || firedTools.some(n => LIVE_WRITE.has(n));
     const sentSlack = firedTools.includes('slack_send_message');
     const queuedSelf = firedTools.includes('nora_queue_recurring_task');
 
@@ -4275,7 +4269,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       { boundedConversation: conversationPolicy.boundedConversation });
     const candidateForGuard = candidateSegments.join('\n');
     const actionExecutionRecords = operationStore.actionExecutionsById(actionExecutionIds);
-    reply = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, verifiedTasks) || candidateForGuard;
+    reply = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, taskResults) || candidateForGuard;
     if (!financialApproved && containsFinancialContent(reply)) {
       console.warn(`Post-monitor financial scrubber blocked a leak to unapproved user ${user}`);
       reply = "I can't share financial details over Slack, reach out to John or Mallory and they can help.";
@@ -4368,8 +4362,12 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if (postRes?.data?.ok && channelType !== 'im' && channelType !== 'mpim') {
       markThreadJoined(channel, threadTs);
     }
+    const verifiedTasks = [...taskResults.values()].filter(item => item.result.verified);
+    await collaboration.personal.remember(sourceAttestation, verifiedTasks.map(item => item.result.task_id)).catch(() => {});
     await slackConversationAudit.mark(turnRef, {
       handling_status: 'delivered', response_kind: 'message', response_text: reply,
+      metadata: {quality:{...require('./src/runtime/interaction-quality').signals(text,reply),
+        blockedClaim:finalActionClaimGuard.disposition === 'blocked', verifiedTasks:verifiedTasks.length}},
       response_slack_timestamps: postedSlackTimestamps, user_name: requesterName, responded: true,
     });
 
@@ -6606,6 +6604,7 @@ async function completePostListenStartup(background) {
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
       args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
+    scheduleRecurringRuntimeJob('interaction-quality', 300000, args => collaboration.quality.tick(args), {initialDelayMs:25000,timeoutMs:30000});
     scheduleRecurringRuntimeJob('post-call-tasks', 30000, args => collaboration.spokenTasks.tick(args), { initialDelayMs: 10000, timeoutMs: 90000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });

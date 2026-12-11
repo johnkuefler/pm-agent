@@ -31,6 +31,11 @@ function registerSlackConversationRoutes(app, { requireAuth, db, databaseReady =
       q: String(req.query?.q || '').trim().slice(0, 500) || null,
     };
     try {
+      if (req.query?.quality === '1') {
+        res.set('Cache-Control', 'private, no-store');
+        const report = await db.getState(require('../runtime/interaction-quality').reportKey);
+        return res.json(report?.expires > Date.now() ? report : {status:'pending'});
+      }
       const conversations = await db.listSlackConversationAudit(filters);
       const channelNames = await resolveChannelNames(conversations.map(item => item.channel_id));
       const userIds = [...new Set(conversations.map(item => item.user_id).filter(Boolean))];

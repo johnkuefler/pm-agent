@@ -8,6 +8,15 @@ const {asksNextDue,targetTaskName}=require('./agency-brief');
 const cleanFollow=q=>String(q).toLowerCase().replace(/’/g,"'").trim().replace(/^(?:(?:nora|so|and|okay|then)[, ]+)+/,'').replace(/[?!.]+$/,'').trim();
 const sourceFollow=q=>/^(?:where did (?:you (?:see|get|find) (?:that|it|those)|that come from)|what(?:'?s| is) (?:your|the) source|(?:can you )?(?:link|show) (?:me )?(?:the |those )?(?:sources?|tasks?|links?))(?: please)?$/.test(cleanFollow(q));
 const deadlineFollow=q=>/^(?:what(?:'?s| is) (?:due|do|coming up) next|what(?:'?s| is) (?:the |our )?next (?:deadline|due date))(?: for (?:them|that client|that project))?$/.test(cleanFollow(q));
+function taskFollow(q) {
+  return /^(?:(?:who (?:owns|handles|has)|who(?:'s| is) (?:on|assigned to|responsible for)) (?:that|it|this|those|the (?:first|second|third|last) one)(?: task)?|when(?:'s| is) (?:it|that|this) due|what(?:'s| is) (?:its|the|that task's) (?:due date|status)|is (?:it|that) (?:done|complete|finished)|(?:(?:what|how) about )?the (?:first|second|third|last) one)$/.test(cleanFollow(q));
+}
+function taskPointers(sources) {
+  return sources.flatMap(s => {
+    const id = /\/app\/tasks\/(\d+)$/.exec(s.url)?.[1];
+    return id && s.resource?.startsWith('agency:teamwork:') ? [{id, project:s.documentId, title:s.title}] : [];
+  });
+}
 function asksBrief(q) {
   if (/^(?:(?:hey\s+)?nora[,\s]+)?(?:(?:could|can|would|will)\s+you\s+)?(?:please\s+)?(?:change|create|stop|move|upload|file|schedule|reschedule|cancel|assign|reassign|set|add|remove|mark|complete|rename|send|post|update(?!\s+me\b))\b/i.test(q))return false;
   return historyQuestion(q) || asksNextDue(q) || /\b(?:brief(?:ing)?|rundown|catch me up|update me|status|what.s (?:new|happening|going on|the latest)|what is going on|how (?:are things|is .{1,90} (?:doing|going))|where (?:are we|do things stand)|bring me up to speed)\b/i.test(q);
@@ -27,16 +36,24 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
-function agencyDelivery({briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
+function agencyDelivery({personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal,prior) {
     const citing=sourceFollow(q);
+    const pointers=prior?.tasks || [];
+    const ordinal=/\b(first|second|third|last) one\b/i.exec(q)?.[1].toLowerCase();
+    const index=ordinal ? {first:0,second:1,third:2,last:pointers.length-1}[ordinal] : 0;
+    const targeted=pointers.length && (taskFollow(q) || (citing && taskFollow(prior.question)));
+    if(targeted && ((!ordinal && pointers.length>1) || !pointers[index])) {
+      return {text:'Which task do you mean? You can say the first or second one.',sources:[],clarify:true};
+    }
+    const pointer=targeted ? pointers[index] : null;
     if(citing && !prior?.urls?.length)return {text:"I don’t have a verified source for my previous answer here.",sources:[]};
     if(citing)q=prior.question;
     const first=await audience();
     if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
-    const target= targetTaskName(q,client);
+    const target=pointer?.title || targetTaskName(q,client);
     const hist=historyQuestion(q) && !target;
     const due=asksNextDue(q);
     let pages;
@@ -49,11 +66,13 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
       if(target || due)pages=pages.filter(s=>s.type==='teamwork');
-      if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal,q);
+      if(pointer)pages=pages.filter(s=>s.key===pointer.project);
+      if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal,q,pointer);
       if(!target && !due && documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
       if(!target && !due && !first.channel && brief.meetings?.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(brief.meetings,first.users,signal));
     }
+    if(pointer && !pages.some(p=>p.matches))return {text:'I couldn’t verify that task for this audience. Which task link should I check?',sources:[]};
     if(!pages.length)return {text:first.staff?'There are no current shareable source records for this client.':denied,sources:[]};
     const deadlines=pages.filter(s=>s.type==='teamwork' && Object.hasOwn(s,'nextDue'));
     const evidence=target ? pages : deadlines.length ? deadlines : selected(pages);
@@ -69,7 +88,7 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     let summary, taskRefs;
     const taskRef=(s,t)=>/^\d+$/.test(t?.id) ? {...s,title:t.name,url:new URL('/app/tasks/'+t.id,s.url).href} : s;
     if(target && pages.some(s=>s.matches)) {
-      const matches=evidence.flatMap((s,i)=>(s.matches||[]).map(task=>({task,i})));
+      const matches=evidence.flatMap((s,i)=>(s.matches||[]).filter(t=>!pointer || t.id===pointer.id).map(task=>({task,i})));
       if(matches.length===1 && !evidence.some(s=>s.more)) {
         const {task,i}=matches[0];
         taskRefs=[taskRef(evidence[i],task)];
@@ -118,20 +137,28 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
     if(!e.user || !audit(attestation).complete_chain_verified || (!direct && e.type!=='app_mention' && !e.thread_ts))return false;
     const q=String(e.text||'').replace('<@'+botId()+'>','').trim();
     const code=direct && /^link zoom ([0-9a-f]{32})$/i.exec(q);
-    const topic=keyFor('agencytopic',[origin.team,origin.channel,direct?origin.user:origin.thread]);
+    const topic=keyFor('agencytopic',[origin.team,origin.channel,direct?origin.user:origin.thread,...(direct && origin.thread ? [origin.thread] : [])]);
     return serialize(topic,async()=>{
       const prev=await store.read(topic);
       const active=prev?.expires>Date.now();
       if(!direct && e.type!=='app_mention' && !active)return false;
       const citing=active && sourceFollow(q);
-      if(!code && !asksBrief(q) && !citing){
+      const linked=active && prev.tasks?.length && taskFollow(q);
+      const correction=active && /^(?:no[, ]+|actually[, ]+|sorry[, ]+)?(?:i meant|make that|switch to)\s+/i.test(q)
+        && !/\b(?:create|move|assign|change|book|cancel|send|update|delete|complete)\b/i.test(q);
+      if(!code && !asksBrief(q) && !citing && !linked && !correction){
         if(active)await store.update(topic,()=>({expires:0}));
         return false;
       }
       if(!code)await briefs.warm();
       // Resolve the client after preceding turns have finished posting, including a client switch.
-      const follow=citing || deadlineFollow(q) || /^(?:what did we|what was|what.s in|what happened|what were)/i.test(q);
-      const client=briefs.client(q) || (active && follow && briefs.client(prev.clientName)) ||
+      const follow=linked || citing || deadlineFollow(q) || /^(?:what did we|what was|what.s in|what happened|what were)/i.test(q);
+      const named=briefs.client(q);
+      if(correction && !named) {
+        await store.update(topic,()=>({expires:0}));
+        return false;
+      }
+      const client=named || (active && follow && briefs.client(prev.clientName)) ||
         (direct && /\b(?:my meeting history|my last (?:call|meeting)|meetings? I attended)\b/i.test(q) && {id:'meetings',name:'My meetings'});
       if(!code && !client && !historyQuestion(q) && !/\bclient brief\b/i.test(q)){
         if(active)await store.update(topic,()=>({expires:0}));
@@ -147,11 +174,19 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
           const users=direct ? await access.slackAudience(origin,botId()).catch(()=>[]) : [];
           return {staff:direct && users.length>0,users,channel:!direct,scope:slackScopeNow(origin)};
         };
-        const result=await respond(q,client,audience,AbortSignal.timeout(30000),citing ? prev : undefined);
+        const question=correction ? (deadlineFollow(prev.question) ? "What's due next?" : 'Catch me up on '+client.name) : q;
+        const result=await respond(question,client,audience,AbortSignal.timeout(30000),citing || linked ? prev : undefined);
         const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
-        const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+        const bulletStyle=direct && personal?.style(attestation)?.includes('short bullets') && !/\b(?:paragraphs?|one sentence)\b/i.test(q);
+        const sentences=result.text.split(/(?<=\.) (?=[A-Z])/);
+        const formatted=bulletStyle && sentences.length>1 ? sentences.map(s=>'• '+s).join('\n') : result.text;
+        const plain=formatted.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
         const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
-        await store.update(topic,()=>({clientName:client.name,question:citing?prev.question:q,urls:result.sources.map(s=>s.url),expires:Date.now()+3600000}));
+        const tasks=taskPointers(result.sources);
+        if(delivered?.ok && !result.clarify){
+          await store.update(topic,()=>({clientName:client.name,question:citing?prev.question:question,tasks,urls:result.sources.map(s=>s.url),expires:Date.now()+3600000}));
+          if(direct)await personal?.remember(attestation,tasks.map(t=>t.id)).catch(()=>{});
+        }
         if(result.sources.length && client.id!=='meetings')await reviews?.remember(origin,delivered,q,client.id);
       }catch{
         await store.update(topic,()=>({expires:0}));
@@ -161,4 +196,4 @@ function agencyDelivery({briefs,access,history,documents,store,financial,seriali
   }
   return {inbound,respond,asksBrief,enabled};
 }
-module.exports={agencyDelivery,asksBrief,readableSection,historyQuestion,sourceFollow,deadlineFollow};
+module.exports={agencyDelivery,asksBrief,readableSection,historyQuestion,sourceFollow,deadlineFollow,taskFollow,taskPointers};

@@ -9,7 +9,16 @@ function containsFinancialEstimate(text) {
   const withoutDurations = String(text || '').replace(
     /\b\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:-|to|\u2013)\s*\d+(?:,\d{3})*(?:\.\d+)?)?\s*(?:minutes?|mins?|hours?|hrs?|days?|weeks?|h|m)\b/gi,
     duration => duration.replace(/\d/g, ' '));
-  return /\bestimate\b[^.\n]{0,40}\d/i.test(withoutDurations);
+  // A due date can follow a duration on the same line. Only mask labeled calendar
+  // dates. A bare estimate, amount following the date or invalid date still counts.
+  const withoutDates = withoutDurations.replace(
+    /\b(?:start(?:ing)?|due)(?: date)?[: ]+\d{4}-\d{2}-\d{2}\b/gi,
+    value => {
+      const date = value.slice(-10);
+      return Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date)
+        ? value.replace(/\d/g, ' ') : value;
+    });
+  return /\bestimate\b[^.\n]{0,40}\d/i.test(withoutDates);
 }
 
 module.exports = { containsFinancialEstimate };

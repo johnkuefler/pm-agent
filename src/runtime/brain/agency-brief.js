@@ -183,8 +183,8 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     if(plan?.consolidateFirst && consolidated)await affect.consolidated(stamp);
   }
   return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
-    async currentSections(sections,client,signal,question) {
-      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question,targetTaskName(question,client)) : s));
+    async currentSections(sections,client,signal,question,pointer) {
+      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question,pointer ? norm(pointer.title) : targetTaskName(question,client)) : s));
     },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},

@@ -31,6 +31,7 @@ test('task effort estimates and scheduling questions do not trigger financial re
     'Estimate: 1.5 hours', 'Estimate: 30-60 minutes', 'Estimate: 1 to 2 hrs',
     'Estimate: 1h 30m', 'Estimate: 45min', 'Estimate: 2 days',
     'Estimate: 1,500 minutes', 'Estimate: 2 weeks',
+    'Estimate: 3h, start 2026-12-28, due 2026-12-29',
   ];
   for (const text of safe) assert.equal(helpers.containsFinancialContent(text), false, text);
 });
@@ -43,6 +44,8 @@ test('explicit time units never suppress monetary, budget, rate or compensation 
     'Estimate: 30 minutes\nBudget: 5000', 'Estimate: 1 hour\nSalary: 80000',
     'Estimate: 30 hours\nOur margin is 31%', 'Compensation: 60000',
     'Estimate: 2 hours plus 5000', 'Budget estimate: 30 hours',
+    'Estimate: 3h, start 2026-12-28, fee 250', 'Estimate: 3h, due 2026-12-29, 5000',
+    'Estimate: 3h, due 2026-02-31', 'Estimate: 3h, start 2026-12-28, $200',
     'Fee: 200', 'Invoice: 1000', 'Retainer: 2500', 'Revenue: 500000',
   ];
   for (const text of sensitive) assert.equal(helpers.containsFinancialContent(text), true, text);
