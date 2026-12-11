@@ -22,7 +22,8 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   const dateAnswer = localDateAnswer(question);
   if (dateAnswer) return { text: dateAnswer, sources: [] };
   const social = affect?.social?.plan(question);
-  if (social?.restate) history = [];
+  const localOnly=social?.localOnly;
+  if (localOnly) history = [];
   const control = affect?.turn(question, scopeNow, readSource, extraChecks);
   async function lookup(access, args, abortSignal) {
     const spokenWiki = spoken && scope.catalog[args.resource]?.type === 'wiki';
@@ -62,14 +63,14 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   const requestedType = wantsConfluence ? 'confluence' : wantsWiki ? 'wiki' : null;
   const internalQuestion = /\b(?:our|fleet|project|client|task|confluence|wiki|teamwork)\b/i.test(question)
     || scope.resources.some(id=>{ const name=scope.catalog[id]?.clientName || scope.catalog[id]?.vault?.replaceAll('-',' '); return name && normalize(question).includes(normalize(name)); });
-  const newsHit = !social?.restate && !roundup && !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
+  const newsHit = !localOnly && !roundup && !internalQuestion && !wantsWiki && !wantsConfluence && !wantsMeeting && publicNews?.lookup(question, history.at(-1)?.question);
   // A named wiki request in a staff DM can otherwise send every agency vault to tool selection.
   const namedWikis = wantsWiki ? scope.resources.filter(id => {
     const resource = scope.catalog[id];
     const name = resource.clientName || resource.vault?.replaceAll('-', ' ');
     return resource.type === 'wiki' && name && normalize(question).includes(normalize(name));
   }) : [];
-  const resources = newsHit || social?.restate ? [] : namedWikis.length ? namedWikis : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
+  const resources = newsHit || localOnly ? [] : namedWikis.length ? namedWikis : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
     !wantsMeeting || ['wiki','meeting'].includes(scope.catalog[id].type));
   if (!resources.length && wantsConfluence) return { text: spoken ? 'There are no Confluence pages shared with this call.' : 'There are no Confluence pages shared with this conversation.', sources: [] };
   if (!resources.length && (wantsWiki || wantsMeeting)) return { text: wantsWiki
@@ -99,7 +100,7 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   // grants use normal tool selection and search within the authorized catalog.
   const fixedGrants = wantsConfluence ? resources.filter(id => scope.catalog[id].pageId) : [];
   const fixedPages = fixedGrants.length <= 3 ? fixedGrants.map(id => [id, 'record']) : [];
-  const indexed = newsHit || roundup || social?.restate ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
+  const indexed = newsHit || roundup || localOnly ? [] : internalContext?.find(scope,question,resources,previous?.question) || [];
   // Wiki search is literal. A customer asking what sells the most rarely says "best sellers".
   const productRanking = /\b(?:sell(?:s|ing)? (?:best|the most)|best[ -]?sell(?:ing|ers?)|top[ -]selling)\b/i.test(question);
   let productPages = [];
