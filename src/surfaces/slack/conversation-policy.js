@@ -106,6 +106,21 @@ function stripSlackLookupNarration(value) {
     ? leading[2].trim() : reply;
 }
 
+// Mention markup is stripped upstream. A quote in history must not turn
+// ambient chat into a direct invitation, so use the event flag only.
+function slackCommunicationRule(directMention, expression) {
+  if (directMention !== true) return 'Send only a useful answer, new result, actionable blocker, requested deliverable, material correction,\nor one decision question. Otherwise return [silence].';
+  return [
+    'The latest sender explicitly tagged you in Slack. Answer them directly.',
+    'A greeting, playful tease, compliment or personal invitation addressed to you deserves a short reply in words, even without a question.',
+    expression?.allowBanter
+      ? 'When invited to joke, riff on their premise in one witty line at your own expense. Start directly with the joke. No "Ha", "Haha", polite refusal or sign-off.'
+      : 'For a social invitation or compliment, give a plain, neutral acknowledgment. No jokes, teasing, wordplay or emoji.',
+    'Use only this exchange for banter. Never turn banter into tools, tasks or claims of real-world action. Keep jokes away from private information, recording, actual attendance and promises. Respond sincerely to serious concerns.',
+    'Keep [silence] for a bare acknowledgment, a request for no reply, a passing reference or a message clearly addressed to someone else.',
+  ].join(' ');
+}
+
 function slackReplyRequestsSilence(value) {
   return /(?:^|\n)\s*\[(?:silence|no reply|nothing)\]\s*(?:$|\n)/i.test(String(value || ''));
 }
@@ -164,6 +179,7 @@ module.exports = {
   slackSessionKey,
   stripSlackLookupNarration,
   slackReplyRequestsSilence,
+  slackCommunicationRule,
   slackDeliverySegments,
   slackThreadHasNoraReply,
 };

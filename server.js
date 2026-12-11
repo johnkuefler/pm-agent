@@ -78,7 +78,7 @@ const { registerMeetingChatControls, parseNoraMuteCommand } = require('./src/sur
 const { boundedTerminalAt: boundedSlackTerminalAt } = require('./src/surfaces/slack/budget');
 const { isLightweightSocialSlackMessage, slackEmptyReplyFallback,
   slackConversationPolicy, slackMessageAllText, slackResponseModel, slackSessionKey, isObviouslyNotForNora, isCalendarEdit,
-  stripSlackLookupNarration, slackReplyRequestsSilence,
+  stripSlackLookupNarration, slackReplyRequestsSilence, slackCommunicationRule,
   slackDeliverySegments, slackThreadHasNoraReply } = require('./src/surfaces/slack/conversation-policy');
 const { fitSlackSystemPrompt } = require('./src/surfaces/slack/prompt-fit');
 const { authorizedZoomAppLink } = require('./src/surfaces/slack/zoom-app');
@@ -870,8 +870,7 @@ ${now.toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'full', 
   }
 
   volatile += `\n\n[Stakeholder communication]
-Send only a useful answer, new result, actionable blocker, requested deliverable, material correction,
-or one decision question. Otherwise return [silence]. Give the message one job and lead with it.
+${slackCommunicationRule(opts.directMention, emotionControl.current())} Give the message one job and lead with it.
 Ordinary updates stay under 80 words and 600 characters. A requested detailed summary or paste-ready
 deliverable may be longer, but must use short sections and useful bullets. Omit process narration,
 internal tools, repeated status, and promises to check again.
@@ -3730,7 +3729,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   // Pass the RAW thread_ts (undefined for a top-level message) alongside the coalesced threadTs.
   // The raw one keys the in-memory session; the coalesced one is where we post/fetch the thread.
   await handleSlack(channel, user, query, threadTs, event.channel_type, event.thread_ts, event.ts,
-    sourceAttestation);
+    sourceAttestation, { directMention: isMention });
 }
 
 // Thin wrapper: resolve the conversation key and SERIALIZE per key so two near-simultaneous messages
@@ -3762,7 +3761,7 @@ async function handleSlack(channel, user, text, threadTs, channelType, rootThrea
       }
       await handleSlackImpl(channel, user, text, threadTs, channelType, rootThreadTs,
         sessionKey, triggerTs, sourceAttestation, interactionStartedAt, options.terminalAt,
-        inboundVersion);
+        inboundVersion, options.directMention);
       return {
         status: threadTs && isThreadJoined(channel, threadTs) ? 'replied' : 'processed',
         channel, thread_ts: threadTs || null,
@@ -3787,7 +3786,7 @@ async function handleSlack(channel, user, text, threadTs, channelType, rootThrea
 
 async function handleSlackImpl(channel, user, text, threadTs, channelType, rootThreadTs, sessionKey, triggerTs,
   sourceAttestation = null, interactionStartedAt = Date.now(), terminalAtOverride = null,
-  inboundVersion = null) {
+  inboundVersion = null, directMention = false) {
   if (!collaboration.legacyTurn(user, channel, channelType === 'im', sourceAttestation?.source_snapshot?.team_id)) return;
   const handlerStartedAt = Date.now();
   const latencyStages = { queue_ms: handlerStartedAt - interactionStartedAt };
@@ -3954,7 +3953,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const promptStartedAt = Date.now();
     const { stable: slackStable, volatile: slackVolatile } =
       buildSystemPrompt(meetingContext, {
-        cacheSplit: true,
+        cacheSplit: true, directMention,
         conversationText: convText,
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
@@ -5259,7 +5258,7 @@ async function recoverUnhandledSlackMention(candidate, {
     const result = await handle(channel, user, text, threadTs,
       candidate.is_private ? 'group' : 'channel',
       candidate.thread_ts || undefined, messageTs, null, {
-        recoveryGuard: true,
+        recoveryGuard: true, directMention: true,
         terminalAt: Date.now() + recoveryBudgetMs,
       });
     return {

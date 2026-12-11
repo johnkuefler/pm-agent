@@ -78,6 +78,7 @@ test('hourly recovery answers one verified missed Slack mention on a bounded gua
   assert.equal(captured[3], '1784781000.000100');
   assert.equal(captured[5], undefined);
   assert.equal(captured[8].recoveryGuard, true);
+  assert.equal(captured[8].directMention, true);
   assert.ok(captured[8].terminalAt <= Date.now() + 30000);
 });
 
