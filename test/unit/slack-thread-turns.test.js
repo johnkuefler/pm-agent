@@ -90,6 +90,19 @@ test('side chatter, other bots, explicit quiet, sensitive details and silent mod
   }
   const f=setup();f.rows[1].user='someone else';await f.run();assert.equal(f.sent.length,0);
 });
+test('clear callbacks can span two teammates within an active thread but do not cross side exchanges',async()=>{
+  for (const [between,expected] of [
+    [['That tracks'],1],[['That tracks','Good luck with that'],1],
+    [['First','Second','Third'],0],[['<@U4> thoughts?'],0],[['The budget is $100'],0],
+  ]) {
+    const f=setup();
+    f.rows[0].ts=String(Number(ts)-910);
+    f.rows[1].ts=String(Number(ts)-900);
+    f.rows.splice(2,0,...between.map((text,i)=>({ts:String(Number(ts)-5+i),user:'U'+(4+i),text})));
+    await f.run();
+    assert.equal(f.sent.length,expected);
+  }
+});
 test('a human name never supplies bot status and private links stay out of the decision',async()=>{
   const f=setup(base,{identity:async id=>({id,name:'AI Guy',isBot:false})});
   f.rows[0].text+=' https://example.org/private';
