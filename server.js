@@ -2562,24 +2562,17 @@ function renderJobResult(result, label) {
   return `done with ${label || 'that'}.` + (text && text.length < 500 ? ` ${text}` : '');
 }
 
-async function deliverJobMessage(job, text) {
-  const origin = job.origin || {};
-  if (origin.kind === 'slack' && origin.channel) {
-    const posted = await postSlackMessage(origin.channel, text, origin.thread_ts);
-    if (!posted) { const j = resolveJohnSlackId(); if (j) await postSlackMessage(j, `(couldn't reach the original thread) ${text}`); }
-    return;
-  }
-  const johnId = resolveJohnSlackId();
-  if (johnId) await postSlackMessage(johnId, text);
-  else console.warn(`job ${job.id}: no delivery target (origin ${origin.kind}, no John ID in memory)`);
-}
+const { bind: bindJobOrigin, deliver: deliverJobMessage } = require('./src/surfaces/slack/private-delivery').privateDelivery({
+  audience: collaboration.access.slackAudience, revision: collaboration.threadRevision, bot: () => noraBotUserId,
+  financial: containsFinancialContent, approved: isFinancialApproved, send: postSlackMessageReceipt,
+});
 
 async function deliverJobResult(job, { ok, result, error }) {
   const label = job.label || job.tool_name;
   const text = ok
     ? (job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
       ? result.message : renderJobResult(result, label))
-    : `couldn't finish ${label || 'that'}. ${String(error || 'it failed').slice(0, 200)}. want me to retry?`;
+    : 'I could not verify completion. Please check the destination before retrying to avoid a duplicate.';
   return deliverJobMessage(job, text);
 }
 
@@ -2633,7 +2626,7 @@ async function processNextJob() {
       detail: 'The deferred connector task failed without blocking the live response path.',
       outcome: 'Failure notice routed to the originating surface.' });
     _deferredJobHealth.jobFailed();
-    console.warn(`❌ Deferred job ${job.id} failed: ${error}`);
+    console.warn(`Deferred job ${job.id} failed`);
     return;
   }
 
@@ -2857,7 +2850,8 @@ async function runClaudeToolLoop(reqBody, headers, executors, maxIters = 6, opts
       if (dm && dm.deferred) {
         try {
           const origin = { ...(opts.origin || { kind: 'slack' }), ...(execution ? { action_execution_id: execution.id } : {}) };
-          const { id } = await enqueueDeferredJob({ connectionId: dm.connectionId, toolName: dm.toolName, args: tu.input || {}, origin, label: dm.connectionName });
+          const bound = await bindJobOrigin(origin, opts.slackSource);
+          const { id } = await enqueueDeferredJob({ connectionId: dm.connectionId, toolName: dm.toolName, args: tu.input || {}, origin: bound, label: dm.connectionName });
           safelyQueueToolExecution(execution, id);
           firedTools.push(tu.name);
           content = JSON.stringify({ deferred: true, job_id: id, status: 'queued', message: `Started this as a background job (it runs for a few minutes). The result will be posted to this thread automatically when it finishes. Tell the user you've kicked it off and will follow up here shortly. Do NOT wait, and do NOT call this tool again for the same request.` });
@@ -4118,7 +4112,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         writeToolNames: [...LIVE_WRITE, 'slack_send_message', 'nora_queue_recurring_task', 'nora_join_meeting'],
         toolCallLimits: { teamwork_find_projects: 2, teamwork_list_tasklists: 2,
           teamwork_list_people: 2, teamwork_apply_project_plan: 1, [SUBTASK_MOVE_TOOL]: 1 },
-        origin: { kind: 'slack', channel, thread_ts: threadTs || null, requester: user },
+        origin: { kind: 'slack', channel, thread_ts: threadTs || null, requester: user }, slackSource: sourceAttestation,
         deadlineMs: modelBudgetMs,
         providerTimeoutMs: Math.min(attachLiveTools
           ? 20000 : SLACK_CONVERSATIONAL_PROVIDER_TIMEOUT_MS, modelBudgetMs),
