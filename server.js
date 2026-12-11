@@ -3873,13 +3873,14 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const team = sourceAttestation?.source_snapshot?.team_id;
     const profile = channelType === 'im' ? collaboration.personal.profile(sourceAttestation)
       : await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {};
-    const decision = social.plan(text, profile, history);
+    const decision = social.plan(text, profile, claudeMessages);
     if (decision.restate) claudeMessages = [{ role:'user', content:text }];
+    if (decision.recallFrom!=null) claudeMessages = claudeMessages.slice(decision.recallFrom);
     // URL READING: gather links from the current message + the thread, fetch their real
     // content server-side, and feed it to her. This is what lets her actually read a page
     // someone shares instead of guessing from the link text.
     const urlSet = new Set(extractUrls(text));
-    if (threadMsgs && !decision.restate) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
+    if (threadMsgs && !decision.restate && decision.recallFrom==null) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
     const urls = [...urlSet].slice(0, 3);
     let urlBlock = '';
     const linkedContentStartedAt = Date.now();

@@ -197,6 +197,12 @@ test('a corrected detail already supplied needs no new lookup or project questio
   assert.equal(plan(question).conversational,true);
   assert.equal(finish(question,'The design is on hold. Can you point me to the project?',plan(question),false),'The design is on hold.');
   assert.equal(finish(question,'The hold is design. I’d need to pull records.',plan(question),false),'The hold is design.');
+  const turns=[{role:'user',content:'Other client'},{role:'user',content:'[Test]: '+question},
+    {role:'assistant',content:'The design is on hold.'},{role:'user',content:'What got approved again?'}];
+  const follow=plan('What got approved again?',{},turns);
+  assert.equal(follow.recallFrom,1);
+  assert.equal(finish('', 'Copy was approved. Would you like me to pull the task list?',follow,false),'Copy was approved.');
+  assert.equal(plan('What got approved in Teamwork?',{},turns).recallFrom,null);
   for(const q of ['Actually check what is on hold. What is on hold?', 'Actually the design is on hold. What is approved?', 'Actually what is on hold?'])
     assert.equal(plan(q).conversational,false);
 });

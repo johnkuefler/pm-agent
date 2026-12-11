@@ -39,6 +39,10 @@ const guidance = {
 const baseline='Keep holds intact. Approval of part of a deliverable never implies permission to launch, publish or send. Favor reversible next steps. Use only relevant evidence for this request. Include at most one new, time-saving observation if it materially changes the next step. Skip repeated advice, unsolicited offers and closing questions. Preserve required clarifications and confirmations.';
 const voicePolicy='When invited, share good news in one beat without offering work. For strain, listen or use what was said to make one step easier. Own mistakes, correct only the disputed detail. A closing needs no reply. Leave decisions with the caller. Never initiate work.';
 const threadPolicy='For a clear win directly shared with Nora, return REACT tada instead of WORK. Never use WORK for an update that just shares approval. For encouragement directed at Nora, return REACT heart. For explicit strain directed to Nora in this exchange, return CARE followed by one gentle sentence without advice or questions. Only use these when allowBanter is true and Nora is clearly included. A request for help or correction is WORK, including after a joke. Do not react to unrelated updates, uncertain outcomes or sensitive news. Skip a closing or handoff to people.';
+function suppliedStatus(text) {
+  const recap=classify(text)==='repair' && words(text).match(/^([^?]{1,230})[.!] +what(?:'s| is| did i say (?:is|was)) (?:still )?(on hold|approved|blocked|pending|paused)\??$/);
+  return Boolean(recap && !requests.test(recap[1]) && recap[1].includes(recap[2]) && !/[<>]|https?:/.test(recap[1]));
+}
 function plan(text, profile={}, recent=[]) {
   const kind=classify(text);
   if (!enabled()) return {kind:'work',hint:'',optional:false};
@@ -48,9 +52,13 @@ function plan(text, profile={}, recent=[]) {
   const hints=[guidance[kind], baseline];
   // A restatement of a status just supplied is a conversation question.
   // Preserve tools for requests to verify, search, or change anything.
-  const recap=kind==='repair' && words(text).match(/^([^?]{1,230})[.!] +what(?:'s| is| did i say (?:is|was)) (?:still )?(on hold|approved|blocked|pending|paused)\??$/);
-  const restate=Boolean(recap && !requests.test(recap[1]) && recap[1].includes(recap[2]) && !/[<>]|https?:/.test(recap[1]));
-  if(restate)hints.push('Restate only the answer the person supplied in this message, in one sentence. Do not infer a project or client. No lookup, disclaimer, question or offer.');
+  const restate=suppliedStatus(text);
+  // A short recall question inherits only the corrected exchange. Preserve
+  // normal history and tools for a named source, live check or action.
+  const previous=recent.slice(0,-1).findLastIndex(t=>t.role==='user');
+  const recall=previous>=0 && /^what(?:'s| (?:was|is|got|did i say (?:was|is))) (?:still )?(?:approved|on hold|blocked|paused|pending)(?: again)?[?!.]*$/.test(words(text))
+    && suppliedStatus(String(recent[previous].content).replace(/^\[[^\n\]]+\]: /,''));
+  if(restate || recall)hints.push('Restate only the answer the person supplied in this exchange in one sentence. Do not infer a project or client. No lookup, disclaimer, question or offer.');
   if (!optional) hints.push('Do not volunteer additional work or advice.');
   if (profile.humor==='off' || profile.tone==='direct') hints.push('Use plain, kind language. No jokes, teasing, GIFs or emoji.');
   if (profile.humor==='welcome') hints.push('Light humor only if invited and the expression setting allows it.');
@@ -60,15 +68,15 @@ function plan(text, profile={}, recent=[]) {
   if (profile.choice==='recommend') hints.push('When a choice matters, recommend the strongest supported option and give one reason.');
   if (profile.role && /\b(?:my role|my responsibilities|my work|for me|prioriti[sz]e)\b/i.test(text))
     hints.push('Work perspective only, never an assignment or permission: '+profile.role+'.');
-  return {kind,hint:hints.filter(Boolean).join(' '),optional,restate,
-    conversational:restate || (kind==='win' || kind==='support' && !requests.test(words(text).replace('where to start',''))) && words(text).length<160 && !/[;:\n]|https?|<@/i.test(text)};
+  return {kind,hint:hints.filter(Boolean).join(' '),optional:optional && !recall,restate,recallFrom:recall ? previous : null,
+    conversational:restate || recall || (kind==='win' || kind==='support' && !requests.test(words(text).replace('where to start',''))) && words(text).length<160 && !/[;:\n]|https?|<@/i.test(text)};
 }
 
 function finish(text, reply, decision, wrote) {
   if (!enabled() || wrote || !decision || !reply) return reply;
   if (decision.kind==='pause' || decision.kind==='close')return '[silence]';
   if (/^\[/.test(reply)) return reply;
-  if (decision.restate) {
+  if (decision.restate || decision.recallFrom!=null) {
     const first=reply.split(/(?<=[.!])\s+|\n/)[0];
     if (/\b(?:hold|approved|blocked|pending|paused)\b/i.test(first))return first;
   }
