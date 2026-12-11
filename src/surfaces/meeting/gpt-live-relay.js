@@ -177,16 +177,16 @@ function createGptLiveMeetingRelay({
     }) : null;
     const floor = createVoiceFloor({ current, send: event => client.send(JSON.stringify(event)),
       interrupt: () => updateDelivery('Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
-      endTurn: (withheld,words) => {
+      endTurn: (withheld,words,alreadySpeaking) => {
         const social=socialVoice.voiceTurn(words,transport.expression?.level,floor.stats);
         if (social.quiet) {
           updateDelivery('Silent control: inputTurn=complete. '+social.hint);
           return 'quiet';
         }
-        if (social.hint) provider.send(JSON.stringify({type:'session.thinking.append',delegation_id:null,event_id:crypto.randomUUID(),content:social.hint}));
         if (withheld) return updateDelivery('Silent control: inputTurn=complete. Your tentative reply was withheld. If a reply is due, start directly with the answer from its beginning. Never mention this control, acknowledge it aloud or repeat a tool action.');
         else provider.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: null,
-          event_id: crypto.randomUUID(), content: '{"inputTurn":"complete"}' }));
+          event_id: crypto.randomUUID(), content: social.hint && !alreadySpeaking ?
+            JSON.stringify({inputTurn:'complete',delivery:social.hint}) : '{"inputTurn":"complete"}' }));
       } });
     const resetVoice = () => { floor.reset(); appraisal?.reset(); };
     session.resetMeetingAppraisal = resetVoice;

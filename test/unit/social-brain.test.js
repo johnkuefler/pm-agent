@@ -34,7 +34,7 @@ function memory() {
   }};
 }
 for(const [kind,examples] of Object.entries({
-  win:['We finally got the approval!!!','The draft went live!','you were right, we got the approval!','Actually it was approved this morning.'],
+  win:['We finally got the approval!!!','The draft went live!','you were right, we got the approval!','Actually it was approved this morning.','We finally got approval on the homepage! I just wanted to tell you.'],
   repair:['that’s the wrong project again','I meant the other one','That link is broken','Are you sure?'],
   pause:['No more jokes please','Stop replying in this thread','Nora, ease up on the jokes','stay quiet'],
   close:['perfect that helps','Thanks!','I’ll take it from here'],
@@ -160,6 +160,41 @@ test('meeting preparation uses only authorized evidence and checks attendance be
 });
 
 const person={person:{id:7}};
+test('a corrected detail already supplied needs no new lookup or project question',()=>{
+  const {finish}=require('../../src/runtime/brain/social/policy');
+  const question="Actually it’s just the copy. The design’s still on hold. What’s still on hold?";
+  assert.equal(plan(question).conversational,true);
+  assert.equal(finish(question,'The design is on hold. Can you point me to the project?',plan(question),false),'The design is on hold.');
+  for(const q of ['Actually check what is on hold. What is on hold?', 'Actually the design is on hold. What is approved?', 'Actually what is on hold?'])
+    assert.equal(plan(q).conversational,false);
+});
+test('meeting prep keeps distinct sources within citation budget, newest meeting first',()=>{
+  const {prepEvidence}=require('../../src/runtime/brain/social/briefs');
+  const pages=['wiki','teamwork','teamwork','meeting','meeting','teamwork'].map((type,at)=>({type,at}));
+  assert.deepEqual(prepEvidence(pages).map(p=>p.at),[4,5,0]);
+});
+test('citation failure gives a verified task only if the audience still qualifies',async()=>{
+  const service=agencyDelivery({financial:t=>t.includes('secret'),briefs:{read:async()=>({sections:[
+    {type:'teamwork',key:'1',title:'Campaign',text:'Check draft | active',url:'https://example.test'}
+  ]})},synthesize:async()=>{throw new Error('invalid_citations')}});
+  let reads=0;
+  const ask=()=>service.respond('prep me for the launch call',{id:'1'},async()=>({staff:++reads<=2}));
+  const result=await ask();
+  assert.match(result.text,/Check draft/);
+  assert.equal(result.sources.length,1);
+  reads=1;
+  const denied=await ask();
+  assert.equal(denied.sources.length,0);
+  assert.doesNotMatch(denied.text,/Check draft/);
+});
+test('the voice layer can skip late style hints when audio already started',()=>{
+  const events=[];
+  const floor=createVoiceFloor({current:()=>true,send:()=>{},endTurn:(_,words,speaking)=>events.push(speaking)});
+  const audio=Buffer.alloc(960,8).toString('base64'),silence=Buffer.alloc(48*1200).toString('base64');
+  floor.input(audio);floor.hear('Actually I got that wrong.');floor.output({type:'session.output_audio.delta',delta:audio});floor.input(silence);
+  floor.input(Buffer.alloc(48*160,8).toString('base64'));floor.hear('Great news');floor.input(silence);
+  assert.deepEqual(events,[true,false]);
+});
 function fixtures(){
   const data={tasks:[
     {id:12,name:'Review',isPrivate:false,tasklistId:80,status:'new',dueDate:'2026-12-15',startDate:'2026-12-14',assignees:[{id:7,type:'users'}]},

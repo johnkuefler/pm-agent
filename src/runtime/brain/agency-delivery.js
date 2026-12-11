@@ -5,7 +5,7 @@ const {keyFor}=require('../collaboration-store');
 const {fingerprint,selected,summarize,taskDigest,ranksDeadline,claimsSampleTotal,inferredTiming}=require('./agency-summary');
 const historyQuestion=q=>/\b(?:meeting history|meeting notes|transcripts?|(?:last|previous|yesterday.s) (?:[\w’'-]+ ){0,5}(?:meeting|call)|past meetings?|what did we (?:say|discuss|decide)|what was (?:discussed|decided)|discussed in)\b/i.test(q);
 const {asksNextDue,targetTaskName}=require('./agency-brief');
-const {isPrep,riskNote}=require('./social/briefs');
+const {isPrep,riskNote,prepEvidence}=require('./social/briefs');
 const cleanFollow=q=>String(q).toLowerCase().replace(/’/g,"'").trim().replace(/^(?:(?:nora|so|and|okay|then)[, ]+)+/,'').replace(/[?!.]+$/,'').trim();
 const sourceFollow=q=>/^(?:where did (?:you (?:see|get|find) (?:that|it|those)|that come from)|what(?:'?s| is) (?:your|the) source|(?:can you )?(?:link|show) (?:me )?(?:the |those )?(?:sources?|tasks?|links?))(?: please)?$/.test(cleanFollow(q));
 const deadlineFollow=q=>/^(?:what(?:'?s| is) (?:due|do|coming up) next|what(?:'?s| is) (?:the |our )?next (?:deadline|due date))(?: for (?:them|that client|that project))?$/.test(cleanFollow(q));
@@ -83,8 +83,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
     if(pointer && !pages.some(p=>p.matches))return {text:'I couldn’t verify that task for this audience. Which task link should I check?',sources:[]};
     if(!pages.length)return {text:first.staff?'There are no current shareable source records for this client.':denied,sources:[]};
     const deadlines=pages.filter(s=>s.type==='teamwork' && Object.hasOwn(s,'nextDue'));
-    const evidence=target ? pages : deadlines.length ? deadlines : selected(pages);
-    if(isPrep(q))evidence.sort((a,b)=>Number(b.type==='meeting')-Number(a.type==='meeting') || (b.at||0)-(a.at||0));
+    const evidence=target ? pages : deadlines.length ? deadlines : isPrep(q) ? prepEvidence(pages) : selected(pages);
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
     // Colloquial overviews use the same evidence rules as the hourly snapshot.
     // A recent-task sample cannot establish the client's next deadline or release date.
@@ -127,6 +126,14 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
         signal?.throwIfAborted();
         summary=taskDigest(evidence,financial);
         if(!summary)throw error;
+      }
+    } else if(isPrep(q)) {
+      try {summary=await synthesize(client.name,evidence,financial,signal,q);}
+      catch {
+        signal?.throwIfAborted();
+        const digest=taskDigest(evidence,financial);
+        summary=digest ? {...digest,text:'I couldn’t verify a full recap. '+digest.text} :
+          {text:'I couldn’t verify a discussion point from the available records.',refs:[]};
       }
     } else summary=await synthesize(client.name,evidence,financial,signal,q);
     if(overview && !citing)summary=riskNote(evidence,summary,options.previous,options.profile) || summary;
