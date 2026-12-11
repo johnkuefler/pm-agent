@@ -129,6 +129,7 @@ function slackReplyRequestsSilence(value) {
 // Returns true if the message is clearly not for Nora (acknowledgments, emoji-only, side chatter).
 function isObviouslyNotForNora(text, botUserId) {
   const trimmed = (text || '').trim();
+  if (/^(?:why|how|who|when|yes|no)[?!.]*$/i.test(trimmed)) return false;
   // Very short messages, usually "ok", "lol", "yes", reactions
   if (trimmed.length < 4) return true;
   // Strip Slack-style :emoji: codes and unicode emoji; if there's nothing meaningful left, skip

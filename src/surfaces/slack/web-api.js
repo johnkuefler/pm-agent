@@ -71,9 +71,10 @@ async function cleanSlackText(text, resolveUserName = getSlackUserName) {
 // including messages posted before she was mentioned, which her in-memory history misses.
 // Returns the raw Slack message array (newest-inclusive) or null on failure (e.g. missing
 // channels:history scope), in which case the caller falls back to in-memory history.
-async function fetchSlackThread(channel, threadTs, { signal = undefined } = {}) {
+async function fetchSlackThread(channel, threadTs, { signal = undefined, oldest } = {}) {
   try {
     const r = await axios.get(`https://slack.com/api/conversations.replies?channel=${encodeURIComponent(channel)}&ts=${encodeURIComponent(threadTs)}&limit=50`, {
+      ...(oldest && { params: { oldest } }),
       headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeout: 6000, signal,
     });
     if (!r.data || !r.data.ok) { console.warn('conversations.replies not ok:', r.data && r.data.error); return null; }
