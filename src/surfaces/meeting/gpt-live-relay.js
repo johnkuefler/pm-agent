@@ -7,7 +7,7 @@ const { createVoiceFloor } = require('./voice-floor');
 const { activeSpeaker } = require('./speaker-labels');
 const {agencyDateLabel} = require('../../lib/scheduling');
 const { liveDiscussion, discussionLine } = require('./live-discussion');
-const { appraiseMeetingEvent, createMeetingAppraisal, openingDelivery } = require('../../runtime/brain/meeting-appraisal');
+const { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery } = require('../../runtime/brain/meeting-appraisal');
 
 const DEFAULT_MODEL = 'gpt-live-1.1';
 const DEFAULT_VOICE = 'gleam';
@@ -31,7 +31,7 @@ const turnPolicy = '\nBackchannel policy: Stay completely silent during the call
 function deliveryInstructions(profile, appraisal) {
   if (!profile) return turnPolicy;
   if (profile.level === 0) return turnPolicy + '\n' + profile.instruction + ' Use a matter-of-fact operations briefing. Start with a concrete verb or the requested fact. Describe only the event the caller actually reported. Omit praise, sympathy, relief, small talk and exclamations throughout.';
-  return turnPolicy + '\n' + profile.instruction + (appraisal ? ' ' + openingDelivery : '');
+  return [turnPolicy, profile.instruction, conversationalVoice(profile.level), appraisal && openingDelivery].filter(Boolean).join('\n');
 }
 
 function conversationInstructions(live) {

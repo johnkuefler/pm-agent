@@ -2,6 +2,15 @@
 
 const MAX_ISSUES = 4;
 const events = ['routine', 'unclear', 'setback', 'progress', 'resolved', 'strain', 'repair'];
+
+function conversationalVoice(level) {
+  if (!level) return '';
+  const energy = level <= 3 ? 'Use a gentle lift on the key word and an attentive rhythm.'
+    : level <= 6 ? 'Sound upbeat from the first words: a smile in the voice, a lively rhythm, and a little lift on the key word.'
+    : 'Sound bright and animated from the first words, with playful pitch changes and crisp, buoyant phrasing.';
+  return energy + ' Use this delivery for greetings, banter and everyday answers. Let the sound carry the energy. For difficult news or a correction, soften the smile and settle into a steady pace.';
+}
+
 // The native audio model receives all branches before the first input packet. It can
 // select one from speech immediately, including when the transcript arrives after audio.
 const openingDelivery = [
@@ -9,7 +18,7 @@ const openingDelivery = [
   'Let the speaker finish the thought. Keep listening through mid-sentence pauses. When it is your turn, put the reaction into the answer itself. Never interrupt with a separate acknowledgment.',
   'A concrete setback gets a steady, concerned opening and a practical next step. A confirmed win gets audible warmth. When the SAME earlier obstacle clears, let relief come through immediately.',
   'When an approval is still outstanding, lead with what is pending. Reserve celebration for a confirmed outcome. Receive a correction plainly. Meet explicitly shared difficulty with gentle support.',
-  'For routine questions answer directly in an ordinary voice. For ambiguity, hypothetical news, or a reversal, follow the latest meaning. Express this through pacing and emphasis; skip filler.',
+  'For routine questions answer directly. For ambiguity, hypothetical news, or a reversal, follow the latest meaning. Express this through pacing and emphasis; skip filler.',
 ].join(' ');
 
 // A prefix is only a hint. Partial ASR can be revised or negated later in the sentence.
@@ -18,7 +27,7 @@ function earlyDelivery(words) {
   if (/\b(pulled|withdrew|revoked|lost) (the |our |their )?(approval|funding|contract)\b|\b(is|are|was|were) (blocked|cancelled|canceled)\b/i.test(words)) return 'If this is an actual setback, open with composed concern.';
   // A single sign-off frequently precedes a remaining blocker in the same sentence.
   // Positive delivery is selected from the complete thought, never from a prefix.
-  if (/\b(quick (question|thing)|what (day|time)|who owns|when is)\b/i.test(words)) return 'If this is a routine question, open directly in an ordinary voice.';
+  if (/\b(quick (question|thing)|what (day|time)|who owns|when is)\b/i.test(words)) return 'If this is a routine question, lead with the answer in your usual conversational tone.';
 }
 
 // Appraise events against a PM's goals. Only the finite labels below can reach the voice session.
@@ -155,4 +164,4 @@ function createMeetingAppraisal({ classify, available, publish, preview, settleM
   return { hear, spoke, reset };
 }
 
-module.exports = { appraiseMeetingEvent, createMeetingAppraisal, openingDelivery };
+module.exports = { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery };
