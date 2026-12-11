@@ -97,7 +97,8 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
       const shortFollowup = /^(?:why|who else|yes|no|the (?:first|second|third|last) one|what about .+)[.!?]*$/i.test(text);
       if (!origin.direct && !mention && !shortFollowup && !meetingIntent(text)) {
         const turns = history.turns.flatMap(t => [{ role: 'user', content: t.question }, { role: 'assistant', content: t.answer }]);
-        if (!await engage(turns, text)) return;
+        if (!await engage(turns, text, body, attestation)) return;
+        if (scopeNow()?.revision !== current.revision) return;
       }
       const id = keyFor('delivery', [origin.team, origin.channel, event.ts]);
       const claim = await store.update(id, prev => prev ? null : { status: 'processing', expires: now() + retention() });

@@ -70,6 +70,12 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
   const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
   const conversationScope = origin => slackScope(slackPolicy(), origin);
+  function threadRevision(origin) {
+    const cfg = slackPolicy();
+    if (cfg && origin.team !== cfg.workspace) return null;
+    if (!enrolled(cfg, origin) || conversations.legacy(cfg, origin)) return 'legacy';
+    return process.env.NORA_FOLLOWUPS_ENABLED === '1' && conversationScope(origin)?.revision;
+  }
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
@@ -211,6 +217,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
   const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
-  return { quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn };
+  return { quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

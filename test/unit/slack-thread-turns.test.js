@@ -1,0 +1,128 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {createHmac} = require('node:crypto');
+const {threadTurns, chooseTurn} = require('../../src/surfaces/slack/thread-turns');
+const {verifySlackRequest} = require('../../src/runtime/source-attestation');
+const {profiles} = require('../../src/runtime/brain/emotion');
+const {isObviouslyNotForNora} = require('../../src/surfaces/slack/conversation-policy');
+
+const now = 1797027075000, thread = '1797026992.844979', ts = '1797027057.366749';
+const base = {type:'message', channel:'G1', channel_type:'group', thread_ts:thread, ts, user:'U2',
+  text:'Didn’t think dentists did gift cards'};
+const reply = 'My backup plan was a subscription to the tooth cloud.';
+function signed(event) {
+  const body={team_id:'T',event_id:'Ev1',event};
+  const timestamp=String(now/1000), rawBody=JSON.stringify(body);
+  const signature='v0='+createHmac('sha256','fixture').update('v0:'+timestamp+':'+rawBody).digest('hex');
+  const result=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'fixture',now:new Date(now)});
+  return [body,result.attestation];
+}
+function edit() {
+  return {type:'message',subtype:'message_changed',channel:'G1',channel_type:'group',ts:'1797027074.001',
+    previous_message:{...base,text:'He'},message:{...base,edited:{user:base.user,ts:'1797027074.000'},
+      text:'He’s the worst. And word on the digital streets is that he smells bad too'}};
+}
+function setup(event=base, overrides={}) {
+  const m=event.message || event;
+  const rows=[{user:'U3',ts:thread,text:'Please talk to <@UBOT> about his attitude.'},
+    {user:'NORA',ts:'1797027050.830209',text:'Natural talent for hiring, clearly.'},m];
+  const sent=[],claims=new Map(),prompts=[],marks=[],joined=[],edits=[];
+  const original={interaction_id:'slack:G1:'+ts,thread_ts:thread,handling_status:'intentionally_skipped',
+    metadata:{reason:'addressed_to_someone_else'}};
+  const services={
+    botId:()=> 'NORA',clock:()=>now,active:(c,t)=>c==='G1'&&t===thread,revision:()=> 'v1',
+    joined:(...args)=>joined.push(args),expression:()=>profiles[4],financial:s=>s.includes('$'),
+    historyRows:async()=>[original],identity:async id=>({isBot:id==='UBOT',name:'AI Guy',id}),
+    auditLog:{recordInbound:async data=>edits.push(data),mark:async(id,data)=>marks.push(data)},
+    store:{update:async (key,fn)=>{const v=fn(claims.get(key));if(v)claims.set(key,v);return {changed:!!v};}},
+    read:async()=>rows,decide:async packet=>{prompts.push(packet);return 'REPLY\n'+reply;},
+    send:async(...args)=>{sent.push(args);return {ok:true,ts:'receipt'};},...overrides,
+  };
+  const [body,attestation]=signed(event);
+  const run=(proof=attestation)=>threadTurns(services)([],event.text||'',body,proof);
+  return {sent,marks,prompts,joined,edits,run,rows,original,services};
+}
+test('an untagged teammate can continue a live joke after restart without access to tools',async()=>{
+  const f=setup();
+  assert.equal(await f.run(),false);
+  assert.deepEqual(f.sent,[['G1',reply,thread]]);
+  assert.deepEqual(f.joined,[['G1',thread]]);
+  assert.equal(f.prompts[0].allowBanter,true);
+  assert.equal(f.prompts[0].recent.length,2);
+  assert.match(f.prompts[0].recent[0].text,/AI Guy \(software bot\)/);
+  assert.deepEqual(f.marks[0].response_slack_timestamps,['receipt']);
+  assert.equal(f.marks[0].handling_status,'delivered');
+});
+test('a recently expanded fragment gets one reply across retries and concurrent edits',async()=>{
+  const f=setup(edit());
+  await Promise.all([f.run(),f.run()]);
+  await f.run();
+  assert.equal(f.sent.length,1);
+  assert.equal(f.edits.length,1);
+  assert.equal(f.edits[0].inboundTs,ts);
+  assert.match(f.edits[0].inboundText,/digital streets/);
+  assert.equal(f.marks[0].metadata.reason,'edited_callback');
+});
+test('an edit never invokes work and cannot reopen an answered, stale or different message',async()=>{
+  for (const patch of [{handling_status:'delivered'},{responded_at:'earlier'},{thread_ts:'other'},
+    {metadata:{reason:'routing_gate'}},{handling_status:'processing'}]) {
+    const f=setup(edit());Object.assign(f.original,patch);await f.run();assert.equal(f.sent.length,0);
+  }
+  for (const patch of [{user:'U3'},{edited:{user:'U3'}},{app_id:'A'},{bot_id:'B'},{files:[{}]},
+    {thread_ts:'different'},{text:'Create a Teamwork task'},{text:'<@U4> hey there'},{text:'He'}]) {
+    const e=edit();Object.assign(e.message,patch);const f=setup(e);assert.equal(await f.run(),false);assert.equal(f.sent.length,0);
+  }
+  const work=setup(edit(),{decide:async()=> 'WORK'});
+  assert.equal(await work.run(),false);
+  const old=setup(edit(),{clock:()=>now+121000});await old.run();assert.equal(old.sent.length,0);
+  const unsigned=setup(edit());await unsigned.run(null);assert.equal(unsigned.sent.length,0);
+});
+test('side chatter, other bots, explicit quiet, sensitive details and silent mode do not get social replies',async()=>{
+  for (const patch of [{user:'NORA'},{bot_id:'B'},{app_id:'A'},{channel_type:'im'},{thread_ts:null},
+    {text:'<@U4> what do you think?'},{text:'thanks!'},{text:'No reply needed.'},{text:'The budget is $90'},{text:'My password is a secret'}]) {
+    const f=setup({...base,...patch});await f.run();assert.equal(f.sent.length,0);
+  }
+  for(const opt of [{revision:()=>null},{active:()=>false},{expression:()=>profiles[0]},{read:async()=>null},
+    {identity:async id=>({id,isBot:true})},{identity:async()=>null},
+    {decide:async()=> 'SKIP'},{decide:async()=>{throw Error('timeout');}}]){
+    const f=setup(base,opt);await f.run();assert.equal(f.sent.length,0);
+  }
+  const f=setup();f.rows[1].user='someone else';await f.run();assert.equal(f.sent.length,0);
+});
+test('a human name never supplies bot status and private links stay out of the decision',async()=>{
+  const f=setup(base,{identity:async id=>({id,name:'AI Guy',isBot:false})});
+  f.rows[0].text+=' https://example.org/private';
+  await f.run();
+  assert.deepEqual(f.prompts[0].softwareBots,[]);
+  assert.doesNotMatch(JSON.stringify(f.prompts[0]),/example.org|software bot/);
+});
+test('recheck the latest thread, audience and expression after drafting',async()=>{
+  for (const invalidate of [f=>f.rows.push({user:'U4',ts:'1797027068',text:'Moving on'}),
+    f=>f.services.revision=()=> 'v2', f=>f.services.expression=()=>profiles[0],
+    f=>f.rows[2]={...base,text:'actually forget it'}]){
+    const f=setup();
+    f.services.decide=async()=>{invalidate(f);return 'REPLY '+reply;};
+    const deps={...f.services,revision:()=>f.services.revision(),expression:()=>f.services.expression()};
+    await threadTurns(deps)([],base.text,...signed(base));
+    assert.equal(f.sent.length,0);
+  }
+});
+test('work continues through normal permissions and unsafe model drafts are dropped',async()=>{
+  for (const text of ['Why','how','yes','no'])assert.equal(isObviouslyNotForNora(text,'NORA'),false);
+  assert.equal(isObviouslyNotForNora('He','NORA'),true);
+  const f=setup({...base,text:'Why?'},{decide:async()=> 'WORK'});
+  assert.equal(await f.run(),true);assert.equal(f.sent.length,0);
+  for (const text of ['[silence]','@channel wake up','<@U4>','https://bad.test','$200','I created the task.',
+    'Natural talent for hiring, clearly.','two\nlines']) {
+    const f=setup(base,{decide:async()=> 'REPLY '+text});await f.run();assert.equal(f.sent.length,0);
+  }
+});
+test('the thread decision model has no tools and rejects incomplete generations',async()=>{
+  const decision=await chooseTurn({allowBanter:true},async(url,req)=>{
+    assert.equal(req.tools,undefined);
+    assert.match(req.system,/SKIP/);
+    return {data:{stop_reason:'max_tokens',content:[{type:'text',text:'REPLY something'}]}};
+  });
+  assert.equal(decision,'SKIP');
+});

@@ -1274,6 +1274,7 @@ async function auditScopedReceipt(origin, receipt, kind, message) {
 }
 async function postScopedSlack(origin, message) {
   const receipt = await postSlackMessageReceipt(origin.channel, message, origin.thread);
+  if (receipt?.ok && origin.thread && /^[CG]/.test(origin.channel)) markThreadJoined(origin.channel, origin.thread);
   await auditScopedReceipt(origin, receipt, 'scoped_reply', message);
   return receipt;
 }
@@ -2956,37 +2957,12 @@ function verifySlackRequest(req) {
     signingSecret: process.env.SLACK_SIGNING_SECRET, now: new Date() });
 }
 
-// Claude gate: ask Haiku whether the new message is actually directed at Nora before responding.
-// Used only for thread continuation (DMs and explicit @mentions skip the gate). Defaults to no
-// on errors or ambiguity — better to stay quiet than to chime in unwanted.
-async function shouldEngageInThread(history, newMessage) {
-  try {
-    const recent = history.slice(-6).map(m => `${m.role === 'assistant' ? 'Nora' : 'User'}: ${typeof m.content === 'string' ? m.content : ''}`).join('\n');
-    const response = await axios.post(
-      'https://api.anthropic.com/v1/messages',
-      {
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 5,
-        temperature: 0,
-        system: 'You decide whether a new Slack message in a thread is directed at Nora (an AI project manager) and warrants a response from her. Reply with exactly "yes" or "no" — nothing else. Default to "no" if uncertain. Reply "yes" only when the message is clearly asking Nora something, addressing her directly, or seeking her input on the topic of the thread. Reply "no" for: thanks/acknowledgments, side chatter between humans, messages directed at other people, status updates not seeking input, or anything ambiguous.',
-        messages: [{ role: 'user', content: `Recent thread:\n${recent}\n\nNew message: "${newMessage}"\n\nDirected at Nora and warrants a response?` }]
-      },
-      {
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': process.env.ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01'
-        },
-        timeout: 5000
-      }
-    );
-    const text = response.data.content.filter(b => b.type === 'text').map(b => b.text).join('').toLowerCase().trim();
-    return text.startsWith('yes');
-  } catch (err) {
-    console.error('shouldEngageInThread error:', err.message);
-    return false; // err on the side of silence
-  }
-}
+const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
+  botId: () => noraBotUserId, active: isThreadActive, joined: markThreadJoined,
+  revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent,
+  store: collaboration.store, historyRows: db.listSlackConversationAudit, auditLog: slackConversationAudit,
+});
+function shouldEngageInThread(...args) { return decideThreadTurn(...args); }
 
 // Decide whether Nora should respond to this Slack event.
 // She responds if it is a DM, she was mentioned, or it is an active joined thread.
@@ -3599,6 +3575,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;
+  if (event.subtype === 'message_changed') return decideThreadTurn([], '', body, sourceAttestation);
 
   // File-share messages arrive with subtype: 'file_share' and a files[] array. We
   // want to handle those, so don't lump them in with the irrelevant subtypes below.
@@ -3714,14 +3691,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     }
     const sessionKey = slackSessionKey(channel, event.thread_ts, event.channel_type);
     const history = slackSessions[sessionKey] || [];
-    const engage = await shouldEngageInThread(history, query);
-    if (!engage) {
-      console.log(`💬 Slack skip (thread gate): ${query.slice(0, 60)}`);
-      await slackConversationAudit.mark(auditInteractionId, {
-        handling_status: 'intentionally_skipped', metadata: { reason: 'thread_engagement_gate' },
-      });
-      return;
-    }
+    if (!await shouldEngageInThread(history, query, body, sourceAttestation)) return;
   }
 
   console.log(`💬 Slack [${event.type}/${event.channel_type || '?'}${event.thread_ts ? '/thread' : ''}] from ${user}: ${query.slice(0, 100)}`);
