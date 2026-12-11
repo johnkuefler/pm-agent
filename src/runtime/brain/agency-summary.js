@@ -13,14 +13,14 @@ function ranksDeadline(text) {
     /\b(?:first|next)\s+(?:(?:concrete|immediate|upcoming|known|scheduled|project|client|major|key|dated)\s+){0,2}(?:deadlines?|milestones?|tasks?|deployment windows?|releases?|due(?: dates?)?)\b/i.test(text || '');
 }
 // Task samples carry dates and workflow states, but cannot establish urgency across the account.
-const inferredTiming=text=>/\b(?:is late|are late|running late|already late|marked late|overdue|past due|behind schedule|urgent|next big step)\b/i.test(text || '');
+const inferredTiming=text=>/\b(?:is late|are late|running late|already late|marked late|overdue|past due|behind schedule|urgent|next big step|as of (?:today|tomorrow|\d+|[a-z]+ \d+))\b/i.test(text || '');
 function claimsSampleTotal(text) {
   const words=(text||'').replace(/\b(?:phase|stage|level|tier|part|version|step)\s+\d+\b/gi,'');
   if (/\b(?:queue is (?:currently )?empty|no (?:open |assigned |active )+tasks?)\b/i.test(words)) return true;
   return /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:(?:active|current|open|scheduled|assigned|new|main|primary|distinct|separate|work)\s+){0,3}(?:tasks?|engagements?|streams?|workstreams?|projects?|initiatives?)\b/i.test(words);
 }
 const corrections={
-  inferred_timing:'Report the named task, its recorded workflow state, and its absolute due date. Omit urgency and lateness labels.',
+  inferred_timing:'Report the named task, its recorded workflow state, and its absolute due date. Omit as-of dates, urgency and lateness labels.',
   unsupported_count:'Report individual named items. Omit totals and counts of tasks or workstreams.',
   unsupported_deadline_rank:'State the dates as individual task dates. Omit all deadline rankings.',
   incomplete:'Return a complete JSON object in two short sentences.',

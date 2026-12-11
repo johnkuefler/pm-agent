@@ -8,6 +8,13 @@ const {asksNextDue,targetTaskName}=require('./agency-brief');
 const cleanFollow=q=>String(q).toLowerCase().replace(/’/g,"'").trim().replace(/^(?:(?:nora|so|and|okay|then)[, ]+)+/,'').replace(/[?!.]+$/,'').trim();
 const sourceFollow=q=>/^(?:where did (?:you (?:see|get|find) (?:that|it|those)|that come from)|what(?:'?s| is) (?:your|the) source|(?:can you )?(?:link|show) (?:me )?(?:the |those )?(?:sources?|tasks?|links?))(?: please)?$/.test(cleanFollow(q));
 const deadlineFollow=q=>/^(?:what(?:'?s| is) (?:due|do|coming up) next|what(?:'?s| is) (?:the |our )?next (?:deadline|due date))(?: for (?:them|that client|that project))?$/.test(cleanFollow(q));
+// Only carry the kind of question across clients, never its task IDs or citations.
+function clientCorrection(q,prior) {
+  if(!prior || !/^(?:no[, ]+|actually[, ]+|sorry[, ]+)?(?:i meant|make that|switch to)\s+/i.test(cleanFollow(q))
+    || /\b(?:create|move|assign|change|book|cancel|send|update|delete|complete)\b/i.test(q))return null;
+  if(asksBrief(q))return q;
+  return asksNextDue(prior.question) || deadlineFollow(prior.question) ? "What's due next?" : 'Catch me up';
+}
 function taskFollow(q) {
   return /^(?:(?:who (?:owns|handles|has)|who(?:'s| is) (?:on|assigned to|responsible for)) (?:that|it|this|those|the (?:first|second|third|last) one)(?: task)?|when(?:'s| is) (?:it|that|this) due|what(?:'s| is) (?:its|the|that task's) (?:due date|status)|is (?:it|that) (?:done|complete|finished)|(?:(?:what|how) about )?the (?:first|second|third|last) one)$/.test(cleanFollow(q));
 }
@@ -150,8 +157,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
       if(!direct && e.type!=='app_mention' && !active)return false;
       const citing=active && sourceFollow(q);
       const linked=active && prev.tasks?.length && taskFollow(q);
-      const correction=active && /^(?:no[, ]+|actually[, ]+|sorry[, ]+)?(?:i meant|make that|switch to)\s+/i.test(q)
-        && !/\b(?:create|move|assign|change|book|cancel|send|update|delete|complete)\b/i.test(q);
+      const correction=clientCorrection(q,active && prev);
       if(!code && !asksBrief(q) && !citing && !linked && !correction){
         if(active)await store.update(topic,()=>({expires:0}));
         return false;
@@ -180,7 +186,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
           const users=direct ? await access.slackAudience(origin,botId()).catch(()=>[]) : [];
           return {staff:direct && users.length>0,users,channel:!direct,scope:slackScopeNow(origin)};
         };
-        const question=correction ? (deadlineFollow(prev.question) ? "What's due next?" : 'Catch me up on '+client.name) : q;
+        const question=correction || q;
         const result=await respond(question,client,audience,AbortSignal.timeout(30000),citing || linked ? prev : undefined);
         const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
         const bulletStyle=direct && personal?.style(attestation)?.includes('short bullets') && !/\b(?:paragraphs?|one sentence)\b/i.test(q);
@@ -202,4 +208,4 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
   }
   return {inbound,respond,asksBrief,enabled};
 }
-module.exports={agencyDelivery,asksBrief,readableSection,historyQuestion,sourceFollow,deadlineFollow,taskFollow,taskPointers};
+module.exports={agencyDelivery,asksBrief,readableSection,historyQuestion,sourceFollow,deadlineFollow,taskFollow,taskPointers,clientCorrection};

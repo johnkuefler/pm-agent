@@ -115,15 +115,16 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     if(agencyRoom())await agency.warm();
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
-    const agencyClient = q => agencyRoom() && briefs.asksBrief(q) && agency.client(q);
-    const {deadlineFollow,sourceFollow,taskFollow,taskPointers}=require('./brain/agency-delivery');
+    const {deadlineFollow,sourceFollow,taskFollow,taskPointers,clientCorrection}=require('./brain/agency-delivery');
+    const agencyClient = (q,prior) => agencyRoom() && (briefs.asksBrief(q) || clientCorrection(q,prior)) && agency.client(q);
     const continuesBrief=(q,prior)=>Boolean(prior && (deadlineFollow(q) || sourceFollow(q) || (prior.tasks?.length && taskFollow(q))));
-    const agencyRequest = (q,prior) => agencyRoom() && (agencyClient(q) || continuesBrief(q,prior) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
+    const agencyRequest = (q,prior) => agencyRoom() && (agencyClient(q,prior) || continuesBrief(q,prior) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
     async function voiceAnswer(options) {
       if (options.roundup) return answer(options);
       const prior=options.history?.at(-1)?.briefTurn;
-      const client=agencyClient(options.question) || (agencyRoom() && continuesBrief(options.question,prior) && agency.client(prior.client));
-      const question=deadlineFollow(options.question) ? "What's due next?" : options.question;
+      const client=agencyClient(options.question,prior) || (agencyRoom() && continuesBrief(options.question,prior) && agency.client(prior.client));
+      const correction=clientCorrection(options.question,prior);
+      const question=correction || (deadlineFollow(options.question) ? "What's due next?" : options.question);
       if(!client)return agencyRequest(options.question) ? {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]} : answer(options);
       const result=await briefs.respond(question,client,async()=>{
         const current=roster();
@@ -131,7 +132,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const users=current?.fromAdmission && !current.uncertain && participants.length
           ? await access.accounts(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
         return {staff:false,users,scope:scopeNow()};
-      },options.signal,prior);
+      },options.signal,correction ? undefined : prior);
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),question:sourceFollow(question)?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
     const isDesktop = key.startsWith('collab:desktop:');
