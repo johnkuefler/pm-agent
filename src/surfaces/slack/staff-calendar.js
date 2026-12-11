@@ -22,16 +22,19 @@ const continuation = /^(?:(?:yes|no|never mind|nevermind|stop|now move|now cance
 const confirm = /^(?:yes(?: please)?|confirm(?: calendar)?|go ahead|do it|looks good|book it|please do)[.! ]*$/i;
 const series = /\b(?:every (?:other |two |2 )?(?:weekday|day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|biweekly|weekly|monthly|daily|recurring)\b/i;
 
-function createStaffScheduling({ store, access, redirect, model, loop, financial, financialApproved,
+function createStaffScheduling({ store, personal, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
   calendar = staffCalendar, serialize, actorFor = signedActor }) {
-  async function run(e, actor, stateKey, text, explicit) {
+  async function run(e, actor, stateKey, text, explicit, style) {
     const state = await store.read(stateKey);
     const active = state?.expires > Date.now();
     if (state?.ts && Number(e.ts) <= Number(state.ts)) return '';
     const seriesEdit = series.test(text) && (/\b(?:book|schedule|hold|create|move|reschedule|cancel|make it|repeat)\b/i.test(text)
       || (active && /^(?:same time|actually|every |weekly|monthly|biweekly|daily)/i.test(text)));
-    if (!explicit && !(active && (continuation.test(text) || confirm.test(text) || seriesEdit))) {
+    // A fresh task or document request owns its corrections. Do not let a
+    // previous calendar proposal take 'actually, move that task' or its next yes.
+    const switched = /\b(?:teamwork|tasks?|wiki|confluence|pdf|client brief|project update)\b/i.test(text);
+    if (!explicit && (switched || !(active && (continuation.test(text) || confirm.test(text) || seriesEdit)))) {
       if (active) await store.update(stateKey, () => ({ expires: 1 }));
       return null;
     }
@@ -123,7 +126,7 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
       return result;
     }]));
     const history = active && hash === state.hash ? state.turns || [] : [];
-    const system = 'You are Nora scheduling in a private Slack DM. Today and now: ' +
+    const system = style + ' You are Nora scheduling in a private Slack DM. Today and now: ' +
       new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'long',
         month:'long', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit' }) +
       ' Central. Use Central unless requested otherwise. Read live data each turn before stating calendar facts. ' +
@@ -159,7 +162,7 @@ function createStaffScheduling({ store, access, redirect, model, loop, financial
     if (!actor) return explicit ? 'I could not verify this private calendar request.' : null;
     const key = keyFor('staffschedule', [actor, e.channel, e.thread_ts || '']);
     try {
-      return await serialize(key, () => run(e, actor, key, text, explicit));
+      return await serialize(key, () => run(e, actor, key, text, explicit, personal?.style(source) || ''));
     } catch (err) {
       if (err.message === 'The selected time is now busy.') return 'Someone is busy at that time. Ask me for another opening.';
       if (err.response?.status === 412) return 'That meeting changed in Google. Ask me again so I can check the latest details.';

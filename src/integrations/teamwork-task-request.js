@@ -71,7 +71,7 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
       }
       assigneeIds = [...new Set(assigneeIds.map(String))].sort();
       const desired = { project_id: String(project_id), tasklist_id: String(tasklist_id),
-        name: args.name.trim(), assignee_ids: assigneeIds, ...schedule };
+        name: args.name.trim(), assignee_ids: assigneeIds, ...schedule, ...(args.priority && { priority: args.priority }) };
       const [projectData, listData] = await Promise.all([
         get(`/projects/api/v3/projects/${project_id}.json`, request),
         get(`/tasklists/${tasklist_id}.json`, request),
@@ -99,16 +99,38 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
         if (!id) return { error: 'Task creation outcome is uncertain: no task ID returned. Do not create another task.' };
         if (receipt) await receipt.created(String(id), desired);
       }
-      const readback = await get(`/projects/api/v3/tasks/${id}.json?include=users`, request);
-      const actual = readback.task;
-      const actualIds = (actual?.assignees || []).filter(a => a.type === 'users' || !a.type).map(a => String(a.id)).sort();
-      const verified = actual && String(actual.id) === String(id) && actual.name === desired.name
-        && String(actual.tasklist?.id || actual.tasklistId) === String(tasklist_id)
-        && actual.startDate?.slice(0, 10) === schedule.start_date && actual.dueDate?.slice(0, 10) === schedule.due_date
-        && Number(actual.estimateMinutes) === schedule.estimate_minutes
-        && JSON.stringify(actualIds) === JSON.stringify(assigneeIds);
-      const url = `${String(baseUrl() || '').replace(/\/$/, '')}/app/tasks/${id}`;
-      if (!verified) return { error: 'Task was created but its readback differs from the request. Do not create another task.', task_id: String(id), url };
+      const url = (baseUrl() || '').replace(/\/$/, '') + '/app/tasks/' + id;
+      // A just-created task can be briefly unavailable or return a stale schedule.
+      // Retry the GET once against the same ID, never the external write.
+      let readback, actualIds, mismatch;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt) await require('node:timers/promises').setTimeout(250, undefined, { signal: request.signal });
+        try {
+          readback = await get('/projects/api/v3/tasks/' + id + '.json?include=users', request);
+        } catch (err) {
+          const status = err.response?.status;
+          if (request.signal?.aborted || (status && status < 500 && status !== 404)) throw err;
+          if (attempt) return { error: 'Teamwork returned a task ID but verification is unavailable. Do not create another task.', task_id: String(id), url, verified:false };
+          continue;
+        }
+        const task = readback?.task;
+        actualIds = (task?.assignees || []).filter(a => a.type === 'users' || !a.type).map(a => String(a.id)).sort();
+        mismatch = [
+          [String(task?.id) !== String(id), 'ID'],
+          [task?.name !== desired.name, 'title'],
+          [String(task?.tasklist?.id || task?.tasklistId) !== String(tasklist_id), 'list'],
+          [task?.startDate?.slice(0,10) !== schedule.start_date, 'start date'],
+          [task?.dueDate?.slice(0,10) !== schedule.due_date, 'due date'],
+          [Number(task?.estimateMinutes) !== schedule.estimate_minutes, 'effort'],
+          [JSON.stringify(actualIds) !== JSON.stringify(assigneeIds), 'assignees'],
+          [args.priority && task?.priority !== args.priority, 'priority'],
+        ].filter(([different])=>different).map(([,field])=>field);
+        if (!mismatch.length) break;
+      }
+      if (mismatch.length) {
+        return { error: 'Task was created but its readback differs from the request. Do not create another task.',
+          task_id: String(id), url, verified:false, mismatch };
+      }
       await completed();
       return { ok: true, verified: true, task_id: String(id), url, ...desired,
         assignee_names: taskAssigneeNames(actualIds, readback), project: project.name, tasklist: list.name, already_created: Boolean(prior?.task_id) };

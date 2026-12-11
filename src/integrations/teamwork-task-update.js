@@ -69,7 +69,14 @@ function updateTeamworkTask({ get, send }) {
     } else if (Object.keys(patch).length) {
       await send('put', '/tasks/' + task_id + '.json', { 'todo-item': patch }, request);
     } else if (repeating !== false && !schedule) return { error: 'Specify what to change.' };
-    const readback = schedule ? await schedules.readSchedule(get, path, request, schedule) : await get(path + '?include=users', request);
+    // Retry only the independent read. Replaying a PATCH can create another series.
+    const read = () => schedule ? schedules.readSchedule(get, path, request, schedule) : get(path + '?include=users', request);
+    let readback;
+    try { readback = await read(); }
+    catch (error) {
+      if (request.signal?.aborted || error.response?.status < 500) throw error;
+      readback = await read();
+    }
     const actual = readback.task;
     const ids = (actual?.assignees || []).filter(a => !a.type || a.type === 'users').map(a => String(a.id)).sort();
     if (!actual || String(actual.id) !== String(task_id) || (name && actual.name !== name)
@@ -78,7 +85,8 @@ function updateTeamworkTask({ get, send }) {
       || (start_date && actual.startDate?.slice(0,10) !== start_date) || (due_date && actual.dueDate?.slice(0,10) !== due_date)
       || (priority && actual.priority !== priority) || (progress !== undefined && Number(actual.progress) !== progress)
       || (assignee_ids && JSON.stringify(ids) !== JSON.stringify(assignee_ids.map(String).sort()))) {
-      return { error: 'Teamwork accepted the update, but the task fields could not all be verified. Check the task before retrying.' };
+      return { error: 'Teamwork accepted the update, but the task fields could not all be verified. Check the task before retrying.',
+        verified:false,task_id:String(task_id),url:String(process.env.TEAMWORK_BASE_URL || '').replace(/\/$/, '') + '/app/tasks/' + task_id };
     }
     return { ok: true, verified: true, task_id: String(actual.id), name: actual.name, start_date: actual.startDate,
       due_date: actual.dueDate, priority: actual.priority, progress: actual.progress, assignee_ids: ids,

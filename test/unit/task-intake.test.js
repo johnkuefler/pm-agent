@@ -218,6 +218,35 @@ test('task confirmation requires an audited successful matching write and verifi
   assert.equal(verifiedTaskReply([{...e,status:'failed'}],rows), null);
   assert.equal(verifiedTaskReply([e,e],rows), null);
   assert.equal(verifiedTaskReply([{...e,audit:{}}],rows), null);
+  const second = {...e,id:'b'};
+  rows.set('b',{name:e.tool_name,result:{...rows.get('a').result,task_id:'5',name:'Design',
+    project:'Dev Support Retainer',tasklist:'Current Sprint',url:'https://example.test/app/tasks/5'}});
+  assert.match(verifiedTaskReply([e,second],rows), /tasks\/4[\s\S]*Dev Support Retainer \/ Current Sprint\nStart: [\s\S]+tasks\/5/);
+  const partial = verifiedTaskReply([e,{...second,status:'failed'}],rows);
+  assert.match(partial,/tasks\/4[\s\S]+could not verify 1/);
+  assert.doesNotMatch(partial,/tasks\/5/);
+  rows.get('b').result.verified = false;
+  rows.get('b').result.mismatch = ['start date','assignees'];
+  const uncertain = verifiedTaskReply([{...second,status:'failed'}],rows);
+  assert.match(uncertain,/couldn’t verify start date, assignees[\s\S]*tasks\/5/);
+  assert.doesNotMatch(uncertain,/Design|Created/);
+});
+
+test('recover a transient readback without repeating a create and check requested priority', async () => {
+  const f = fixture();
+  const get = f.deps.get;
+  let attempts = 0;
+  f.deps.get = async path => {
+    if (path.includes('tasks/40') && !attempts++) throw new Error('Socket error');
+    return get(path);
+  };
+  const result = await f.tool('teamwork_create_task').execute(args);
+  assert.equal(result.verified,true);
+  assert.equal(f.state.writes.length,1);
+  assert.equal(attempts,2);
+  const other = fixture();
+  other.state.readbackOverride = {priority:'low'};
+  assert.match((await other.tool('teamwork_create_task').execute({...args,priority:'high'})).error,/readback differs/);
 });
 
 test('every nonempty combination of task fields is checked against an independent readback', async () => {

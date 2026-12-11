@@ -165,6 +165,10 @@ test('Slack examples route, a private proposal needs the same requester, and rep
   assert.equal(commits,0);
   assert.match(await msg('Book a QA sync every other Friday at noon'),/whole series/);
   assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
+  assert.equal(await msg('actually move the Teamwork task to Monday'),null);
+  assert.equal(await msg('yes'),null);
+  assert.equal(commits,0);
+  assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
   assert.equal(await msg('yes','B'),null);
   assert.equal(commits,0);
   assert.match(await msg('yes'),/Canceled/);

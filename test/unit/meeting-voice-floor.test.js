@@ -9,6 +9,39 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('speech cues adjust the pause on the audio clock and late cues cannot reopen a turn', () => {
+  for (const [text, pause] of [['What time?', 820], ['Let me think.', 3500], ['and then', 2200],
+    ['Two things. First, the copy.', 2200], ['um', 2200], ['the launch is approved', 1080]]) {
+    const sent = [];
+    const floor = createVoiceFloor({ current: () => true, send: e => sent.push(e.delta) });
+    const caption = { type:'session.output_transcript.delta', delta:'answer' };
+    floor.input(packet(800));
+    floor.hear(text.slice(0,3));
+    floor.hear(text.slice(3));
+    floor.output(caption);
+    floor.input(packet(0,pause-20));
+    assert.deepEqual(sent, [], text);
+    floor.input(packet(0));
+    floor.hear('Hold on');
+    floor.output(caption);
+    assert.deepEqual(sent, ['answer','answer']);
+  }
+});
+
+test('a caller resuming after a thinking pause invalidates the tentative opening', () => {
+  const sent = [];
+  const floor = createVoiceFloor({current:()=>true, send:e=>sent.push(e)});
+  floor.input(packet(800));
+  floor.hear('Let me think');
+  floor.input(packet(0,1200));
+  floor.output({type:'session.output_audio.delta',delta:packet(700)});
+  floor.input(packet(0,300));
+  floor.input(packet(800,400));
+  floor.hear(' actually, Friday?');
+  floor.input(packet(0,1200));
+  assert.deepEqual(sent, []);
+});
+
 test('playback waits for measured quiet, discards an interrupted opening, and releases the next sentence intact', () => {
   let now = 0, turns = 0, valid = true;
   const sent = [];

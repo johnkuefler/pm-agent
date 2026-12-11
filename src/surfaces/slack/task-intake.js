@@ -50,13 +50,14 @@ function buildTaskIntake({ channel, thread, user, identity, get, send, loadMarke
       return { ok: true, question, instruction: 'Ask this question in your reply. No task has been created.' };
     },
   };
-  let receiptKey;
+  // Concurrent creates in a batch must never record each other's task IDs.
+  const receiptKeyFor = desired => key + ':create:' + createHash('sha256').update(desired.name.toLowerCase()).digest('hex');
   const creation = createVerifiedTaskTool({ get, send, identity,
     receipt: {
       claim: async desired => {
         // Same named request in the same conversation reuses its provider receipt even after
         // a deploy or a failed Slack response. Changed fields must not silently create a duplicate.
-        receiptKey = `${key}:create:${createHash('sha256').update(desired.name.toLowerCase()).digest('hex')}`;
+        const receiptKey = receiptKeyFor(desired);
         return (await mutateMarkers(markers => {
           const prior = markers[receiptKey];
           if (prior) {
@@ -69,7 +70,7 @@ function buildTaskIntake({ channel, thread, user, identity, get, send, loadMarke
         })).result;
       },
       created: async (id, desired) => mutateMarkers(markers => {
-        markers[receiptKey] = { status: 'created', task_id: id, desired, set_at: new Date().toISOString() };
+        markers[receiptKeyFor(desired)] = { status: 'created', task_id: id, desired, set_at: new Date().toISOString() };
       }),
     },
     completed: async () => { if (pending()) await save({ status: 'completed', updated_at: new Date().toISOString() }); },

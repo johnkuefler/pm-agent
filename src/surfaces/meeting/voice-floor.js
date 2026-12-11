@@ -7,12 +7,27 @@ function pcmLevel(pcm) {
   return count ? Math.sqrt(energy / count) : 0;
 }
 
+// ASR is a hint about syntax, never a substitute for measured silence. A late
+// transcript must not reopen a turn that was already released.
+function pauseFor(words, fallback) {
+  const tail = words.trim().toLowerCase().replace(/[.,!…]+$/, '');
+  if (/\b(?:let me (?:think|see|finish)|give me (?:a (?:second|moment)|a sec)|hang on|hold on|one second|i'm thinking)$/.test(tail)) return 3500;
+  if (/\b(?:um+|uh+|erm+|and|or|but|because|if|so|then|the|a|to|with|for|about|like|actually|first|second|third|next up|number (?:one|two|three))$/.test(tail)
+    || /(?:\b(?:first|second|firstly|secondly|number (?:one|two))[, :]|\b(?:two|three|four|[234]) (?:things|questions|items)\b)/.test(tail) && !/[?]$/.test(tail)) return 2200;
+  if (tail.endsWith('?') || /\b(?:that's (?:it|all)|what do you think|over to you)$/.test(tail)) return 820;
+  return fallback;
+}
+
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
 function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
+  let words, holding;
+  const stats = {turns:0, yields:0, extendedPauses:0};
   function reset() {
+    words = '';
+    holding = false;
     quietMs = outputQuiet = windowMin = Infinity;
     lastDelivery = lastVoicedOutput = -Infinity;
     inputMs = noise = windowMs = speechMs = 0;
@@ -36,7 +51,6 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
   function input(base64) {
     if (!current()) { reset(); return; }
     const pcm = Buffer.from(base64, 'base64');
-    const held = quietMs < pauseMs;
     let voiced = false;
     for (let pos = 0; pos < pcm.length; pos += 960) {
       const frame = pcm.subarray(pos, pos + 960);
@@ -56,7 +70,9 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
       if (aboveNoise && (now() - lastDelivery >= 500 || speechMs >= 100)) { quietMs = 0; voiced = true; }
       else quietMs += ms;
     }
+    if (voiced) holding = true;
     if (voiced && now() - lastDelivery < 500) {
+      stats.yields++;
       send({ type: 'nora.yield' });
       lastDelivery = -Infinity;
       discard();
@@ -64,7 +80,11 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
     // The two streams aren't frame-aligned. A candidate beginning on the
     // caller's final syllable is intact. Continuing human speech supersedes it.
     if (voiced && onset !== null && inputMs - quietMs - onset > 220) discard();
-    if (held && quietMs >= pauseMs) {
+    if (holding && quietMs >= pauseFor(words, pauseMs)) {
+      stats.turns++;
+      if (pauseFor(words,pauseMs) > pauseMs) stats.extendedPauses++;
+      holding = false;
+      words = '';
       endTurn?.(warned && !pending.length);
       for (const [event, audible] of pending) deliver(event, audible);
       pending = [];
@@ -85,12 +105,15 @@ function createVoiceFloor({ send, current, endTurn, interrupt, now = Date.now, p
       outputQuiet = 0;
     }
     if (stale) return;
-    if (quietMs >= pauseMs) { deliver(event, audible); return; }
+    if (!holding) { deliver(event, audible); return; }
     if (pcm ? !audible && !pending.length : !event.delta?.trim()) return;
     if (pending.length >= 96) { discard(); return; }
     onset ??= inputMs;
     pending.push([event, audible]);
   }
-  return { input, output, reset };
+  function hear(delta) {
+    if (holding && typeof delta === 'string') words = (words + delta).slice(-180);
+  }
+  return { input, output, reset, hear, stats };
 }
 module.exports = { createVoiceFloor };
