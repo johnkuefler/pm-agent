@@ -10,7 +10,7 @@ async function run(){
   if(!process.env.DATABASE_URL&&!process.env.DATABASE_PUBLIC_URL)throw Error();
   let raw='';
   for await(const chunk of process.stdin){raw+=chunk;if(raw.length>50000)throw Error();}
-  const store=collaborationStore({db});
+  const store=collaborationStore({db,directory:process.cwd()});
   const twGet=async path=>(await axios.get(process.env.TEAMWORK_BASE_URL+path,{
     auth:{username:process.env.TEAMWORK_API_KEY,password:''},timeout:10000,maxRedirects:0})).data;
   const slack=async(method,params)=>{

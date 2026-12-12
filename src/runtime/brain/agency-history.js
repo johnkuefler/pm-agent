@@ -37,12 +37,15 @@ function agencyHistory({db,store,financial,directory}) {
     if(directory){
       if((await db.getState('meeting-assistance:'+id))?.deleted)return false;
       const links=await directory.resolve(users);
-      return users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u));
+      if(!users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u)))return false;
+      // A queued receipt can outlive a deleted transcript or a cached roster.
+      const transcript=await db.getTranscript(id);
+      return Boolean(transcript?.ended&&transcript.transcript?.length&&(!transcript.bot_id||transcript.bot_id===id));
     }
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal) {
+  async function pages(meetings,users,signal,limit=3) {
     const found=[];
     if(!users?.length)return [];
     const linkedAccounts=directory ? new Map([...(await directory.resolve(users))].map(([key,row])=>[key,row.user])) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value.user]));
@@ -51,7 +54,7 @@ function agencyHistory({db,store,financial,directory}) {
     const eligible=meetings.filter(m=>users.every(user=>verified.get(m.id)?.some(a=>linkedAccounts.get(accountKey(a))===user)));
     const pending=meetings.filter(m=>!verified.has(m.id)).slice(0,3);
     for(const m of [...eligible,...pending]) {
-      if(found.length>=3)break;
+      if(found.length>=Math.min(limit,3))break;
       const ids=await attendees(m.id,signal).catch(()=>[]);
       if(!users.every(user=>ids.some(id=>linkedAccounts.get(accountKey(id))===user)))continue;
       const row=await db.getState('meeting-assistance:'+m.id);

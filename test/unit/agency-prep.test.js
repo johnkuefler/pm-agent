@@ -139,3 +139,24 @@ test('staff can ask naturally without accidentally invoking a write, calendar or
   for(const s of ['Get me ready for tomorrow’s Creative Candles meeting','Prep me for Creative Candles','Talking points for Creative Candles'])assert.ok(request(s));
   for(const s of ['yes','book my meeting','send meeting prep to Alex','upload a file before my meeting','read my password'])assert.equal(request(s),null);
 });
+test('deleting the transcript after reading it blocks deferred delivery even with the same Zoom roster',async()=>{
+  const f=people();await enroll({...f,apply:true});
+  const row={id:'record',verified:true,signedInOnly:true,accounts:[account],refreshAfter:Infinity};
+  f.store.data.set(keyFor('attendance','record'),row);
+  let transcript={bot_id:'record',ended:'2026-12-01',transcript:[{text:'Discuss launch.'}]};
+  const history=agencyHistory({...f,financial,db:{getState:async()=>null,getTranscript:async()=>transcript}});
+  assert.equal(await history.allowed('record',['U1']),true);
+  transcript=null;assert.equal(await history.allowed('record',['U1']),false);
+  const health=await agencyBriefs({store:f.store}).health();
+  assert.equal(health.covered,1);assert.equal(health.enrolled,1);
+  assert.doesNotMatch(JSON.stringify(health),/U1|record/);
+});
+test('a page outage reports missing evidence without inventing a source',async()=>{
+  const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');
+  const docs=agencyDocuments({store:{read:async()=>({updated:Date.now(),clients:{cc:['4']}})},knowledge:async()=>{throw Error('blocked');}});
+  const scope={resources:['a'],catalog:{a:{type:'confluence',cloudId:'cloud'}}};
+  let gaps=0;
+  assert.deepEqual(await docs.read(client,scope,undefined,()=>gaps++),[]);
+  assert.equal(gaps,1);
+  assert.equal(request('What did we prepare for Creative Candles?'),null);
+});
