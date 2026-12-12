@@ -4097,7 +4097,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if(attachLiveTools)tail += SLACK_TABLE_FORMATTING_INSTRUCTION;
     if (calendarEdit) tail += '\nThe current request targets a calendar event. Use the connected calendar to find that event before reporting its status or changing it. Match any title constraint the requester gave. If calendar access is unavailable, say so. A prior task search cannot establish anything about the calendar.';
     if (attendeeHash) tail += '\nCalendar access is read-only. Use calendar_list_events now to search the events shared with this requester. Report the search result. If a matching event needs changing, ask the requester to DM “connect calendar” to schedule using their own account.';
-    tail += '\n' + decision.hint;
+    tail += '\n' + decision.hint + (dmProfile ? privateVideo.capability(text) : '');
     const fittedSlackPrompt = fitSlackSystemPrompt(slackStable, tail, urlBlock);
     tail = fittedSlackPrompt.tail;
     if (fittedSlackPrompt.context_compacted || fittedSlackPrompt.linked_content_truncated
