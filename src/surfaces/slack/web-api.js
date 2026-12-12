@@ -397,8 +397,8 @@ async function shareVideoDraft(channel, bytes, authorize, request = fetch, tutor
   if(typeof title!=='string'||title.length>90||/[<>@\r\n]/.test(title)||
     (url&&(!/^https:\/\//.test(url)||/[<>|\s]/.test(url))))throw Error('Invalid tutorial metadata');
   const comment=tutorial ? 'Here’s your private walkthrough.'+
-    (tutorial.example?' I used a sample workspace.':'')+
-    (url?' <'+url+'|Source guide>':' I used the steps in your message.') :
+    (tutorial.recorded?' Recorded in a Teamwork training project. No changes were saved.':tutorial.example?' I used a sample workspace.':'')+
+    (url?' <'+url+'|Source guide>':tutorial.recorded?'':' I used the steps in your message.') :
     'Here’s your video draft. I’ve kept it here for you to review.';
   if (!/^D[A-Z0-9]+$/.test(channel) || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 12e6) throw Error('Invalid preview');
   async function call(method, values) {

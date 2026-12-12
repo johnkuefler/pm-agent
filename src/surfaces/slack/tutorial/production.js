@@ -84,8 +84,8 @@ async function render(lesson,takes){
   const options={cwd,windowsHide:true,env,maxBuffer:65536,timeout:120000};
   try{
     await fs.writeFile(path.join(cwd,'voice.raw'),sound);
-    const {kind,title,headings,markers}=lesson;
-    await fs.writeFile(path.join(cwd,'frames.json'),JSON.stringify({...timing,kind,title,headings,markers}));
+    const {kind,title,headings,markers,clips}=lesson;
+    await fs.writeFile(path.join(cwd,'frames.json'),JSON.stringify({...timing,kind,title,headings,markers,clips}));
     await run(process.execPath,[require.resolve('./frames')],options);
     const {stdout}=await run('ffprobe',['-v','error','-show_entries','stream=codec_name,duration,nb_frames,width,height:format=size',
       '-of','json','tutorial.mp4'],{...options,timeout:10000});

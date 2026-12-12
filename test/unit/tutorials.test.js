@@ -15,7 +15,7 @@ const draft={title:'Kickoff',steps:[
   {heading:'Draft the brief',line:'First, put together a draft of the brief.',evidence:['A1']},
   {heading:'Review goals',line:'At kickoff, review the goals with the team.',evidence:['A1']}
 ]};
-function fixture(t){
+function fixture(t,request=text){
   const before=process.env.NORA_KNOWLEDGE_ENABLED;
   t.after(()=>{if(before===undefined)delete process.env.NORA_KNOWLEDGE_ENABLED;else process.env.NORA_KNOWLEDGE_ENABLED=before;});
   process.env.NORA_KNOWLEDGE_ENABLED='1';
@@ -34,7 +34,7 @@ function fixture(t){
   const answer={draft:structuredClone(draft),approved:true};
   const ask=async(_,d)=>d.sources?answer.draft:{approved:answer.approved};
   const clock=()=>1797038625000;
-  const event={type:'message',channel:'D2',user:'U1',ts:'1797038624.123',channel_type:'im',text};
+  const event={type:'message',channel:'D2',user:'U1',ts:'1797038624.123',channel_type:'im',text:request};
   const body={event,team_id:'T1',event_id:'E1'},rawBody=JSON.stringify(body),timestamp=String(clock()/1000);
   const signature='v0='+createHmac('sha256','test').update('v0:'+timestamp+':'+rawBody).digest('hex');
   const source=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(clock())}).attestation;
@@ -184,4 +184,34 @@ test('named page outranks broad matches and cannot silently fall back after a de
   };
   assert.ok(!await f.run());
   assert.deepEqual(read,['42']);
+});
+test('browser recording is replayed and reviewed in a staff DM with no guide fallback',async t=>{
+  for(const mode of ['ok','offline','revoked','edited','rejected','unsafe','changed']){
+    const f=fixture(t,'Can you make a Teamwork video showing List view?');
+    f.plan.intent='teamwork';
+    const cmds=[];
+    f.deps.browser={ready:()=>mode!=='offline',run:fn=>fn(async cmd=>{
+      cmds.push(cmd);
+      if(cmd.op==='open')return {view:'Table',options:['List view'],still:'/9j/start',frames:[]};
+      if(cmd.capture&&mode==='edited')f.event.edited={};
+      return {view:cmd.capture&&mode==='changed'?'Board':'List',options:['Table view'],still:'/9j/list',
+        pointer:{x:124,y:52},frames:cmd.capture?['/9j/capture']:[]};
+    })};
+    f.deps.authorized=async()=>mode!=='revoked'||cmds.length<2;
+    f.deps.ask=async(_,data)=>data.options?{action:data.previousActionsInOrder.length?'finish':'List view'}:
+      {approved:mode!=='rejected',title:'List view',step1:{heading:'Switch',line:mode==='unsafe'?'$100':'Click List to switch views.'}};
+    await f.enqueue();
+    const result=await f.execute();
+    assert.equal(f.calls.length,0);
+    if(mode==='ok'){
+      assert.equal(result.file,'F1');
+      assert.equal(f.sent[0].meta.recorded,true);
+      assert.equal(f.sent[0].ch,'D2');
+      assert.deepEqual(cmds.map(c=>c.op==='open'?c.space:c.capture),['launch',false,'launch',true]);
+    }else{
+      assert.equal(f.sent.length,0);
+      if(mode==='offline')assert.equal(cmds.length,0);
+      if(mode==='revoked')assert.equal(cmds.length,2);
+    }
+  }
 });

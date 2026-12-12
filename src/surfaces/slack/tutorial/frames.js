@@ -4,7 +4,7 @@
 // 1920 by 1080 design grid, including the cursor and caption safe area.
 const {createCanvas,loadImage,Path2D}=require('@napi-rs/canvas')
 const fs=require('node:fs'),{spawn}=require('node:child_process'),{once}=require('node:events')
-const {kind,title,headings,markers,chapters,captions,level}=JSON.parse(fs.readFileSync('frames.json','utf8'))
+const {kind,title,headings,markers,clips,chapters,captions,level}=JSON.parse(fs.readFileSync('frames.json','utf8'))
 const fontSpec=(size,font)=>({Black:900,Bold:700,Med:600,Reg:400}[font]||400)+' '+size+'px "Lato", "Segoe UI", sans-serif'
 const W=1920,H=1080,pi=Math.PI,canvas=createCanvas(1280,720)
 let g=canvas.getContext('2d'), t=0, n=0
@@ -353,6 +353,32 @@ function slack(step,p){
   if(step===0)text('Write it tonight. Send it tomorrow.',508,489,39,'Bold',green)
 }
 
+// Keep the recording on its native aspect ratio. Time the short real
+// screen capture to the narrated action, holding the end state to explain it.
+let images=[]
+function browser(j,p){
+  label(j,'Teamwork   /   '+headings[j])
+  const {pointer:hit}=clips[j],starts=clips[j-1]?.pointer||{x:95,y:460}
+  const k=1490/1184
+  const x=66,y=119
+  const index=Math.floor(cl((p-.34)/.24)*(images.length-1))
+  shade(36,14,()=>rect(x,y,1490,620*k,24,paper))
+  group(()=>{
+    rect(x,y,1490,620*k,24);g.clip()
+    g.translate(x,y);g.scale(k,k)
+    const focus=cl((p-.04)/.29)*cl((1-p)/.19)
+    const zoom=1+ease(focus)*.44
+    g.translate(hit.x*(1-zoom),hit.y*(1-zoom));g.scale(zoom,zoom)
+    g.drawImage(images[index],0,0,1184,620)
+    const motion=ease((p-.06)/.26)
+    const cx=lerp(starts.x,hit.x,motion),cy=lerp(starts.y,hit.y,motion)
+    if(p>.27&&p<.53){
+      const a=(p-.27)/.26
+      dot(hit.x,hit.y,16+15*s(a*pi),'#ffb82740','#ec9505',2)
+    }
+    alpha(hit.pointOnly?1:1-cl((p-.51)/.15),()=>pointer(cx,cy))
+  })
+}
 g.scale(2/3,2/3)
 function frame(img,i){
  n=i
@@ -366,7 +392,8 @@ function frame(img,i){
    if(a<1)alpha(1-a,()=>move(-60*a,0,intro))
    if(a>0)alpha(a,()=>move(60*(1-a),0,stage))
    header(t<5.3?0:t<21.16?1:t<30.96?2:t<43.94?3:t<50.7?4:5)
- }else if(kind==='slack')slack(j,p)
+ }else if(kind==='browser')browser(j,p)
+ else if(kind==='slack')slack(j,p)
  else guide(j,p)
  presenter(img)
  const cap=captions.findLast(o=>n>=o.frame)
@@ -387,6 +414,13 @@ async function run(){
    {stdio:['pipe','ignore','inherit'],windowsHide:true})
  const done=once(enc,'exit')
  for(let i=0;i<level.length;i++){
+   if(kind==='browser'){
+     const j=chapters.findIndex(a=>a.start===i)
+     if(j>=0){
+       images=await Promise.all(clips[j].frames.map(data=>loadImage(Buffer.from(data,'base64'))))
+       if(!images.every(im=>im.width===1184&&im.height===620))throw Error('Invalid training capture')
+     }
+   }
    frame(img,i)
    if(!enc.stdin.write(canvas.data()))await once(enc.stdin,'drain')
  }

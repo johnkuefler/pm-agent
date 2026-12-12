@@ -8,7 +8,7 @@ const connectionId='native-nora-video', toolName='private_video_draft';
 const isVideo=job=>job.connection_id===connectionId && job.tool_name===toolName;
 const fallback='I couldn’t verify a private recording. Send me a new DM with who it’s for and what you want them to hear.';
 function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
-  social,personal,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {
+  social,personal,browser,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {
   const safe=text=>typeof text==='string' && text.length<=1600 && !financial(text)
     && !/(?:https?:|www\.|[<>@\\{}]|\b(?:password|passcode|secret|token|api key)\b)/i.test(text);
   // Run the same appraisal before the workflows being demonstrated.
@@ -60,7 +60,11 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       const plan=speaker.plan?await speaker.plan(text,style):{intent:'record',script:await speaker.write(text,style)};
       if(['slack','teamwork','supplied','guide'].includes(plan.intent)){
         producingTutorial=true;
-        const lesson=await require('./tutorial/guide').prepare({plan,text,style,safe,origin:o,sources,ask});
+        const live=plan.intent==='teamwork'||(['guide','supplied'].includes(plan.intent)&&/\bteamwork\b/i.test(text)&&!/\bconfluence\b/i.test(text));
+        if(live&&!browser?.ready())return {message:'My training browser is offline or busy. I couldn’t record Teamwork this time. Please try again later.'};
+        const lesson=live?await require('./tutorial/browser').walkthrough({text,style,bridge:browser,safe,current,ask}):
+          await require('./tutorial/guide').prepare({plan,text,style,safe,origin:o,sources,ask});
+        if(live&&!lesson)return {message:'I couldn’t verify that workflow in the Teamwork training project. I can show task views and repeat settings, stopping before a save.'};
         if(!lesson)return {message:'I couldn’t verify all the steps, so I held off recording. In a new DM, ask for a video and include the steps or the exact Confluence page title.'};
         const allowed=async()=>Boolean(await current()&&(!lesson.valid||await lesson.valid()));
         const production=produce||require('./tutorial/production');
@@ -69,7 +73,7 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
         const bytes=await production.render(lesson,takes);
         if(!await allowed())return {message:fallback};
         producingTutorial=false;
-        const file=await share(o.channel,bytes,allowed,undefined,{title:lesson.title,url:lesson.url,example:lesson.kind!=='guide'});
+        const file=await share(o.channel,bytes,allowed,undefined,{title:lesson.title,url:lesson.url,example:lesson.kind!=='guide',...(lesson.kind==='browser'?{recorded:true}:{})});
         return {file};
       }
       if(plan.intent!=='record')return {message:'I only make private drafts here. For a tutorial, ask me to make a video and tell me which process to show.'};
