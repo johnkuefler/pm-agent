@@ -5,7 +5,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, knownBrief = () => false,
-  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500 }) {
+  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500, onSubmitted }) {
   let pending, words = '', lastEnd = -1;
   let timer, fallback;
   let transcriptRevision;
@@ -104,7 +104,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     // The server owns the acknowledgment so quick reads can go straight to the answer.
     append('session.thinking.append', '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
-    let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer;
+    let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision: scope.revision,
         turn: id, bot, question, trigger: automatic ? 'spoken_request' : 'provider', started: now(), expires: now() + 86400000 });
@@ -140,6 +140,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       say([...result.text].slice(0, 850).join(''));
       submitted = true;
       status = 'submitted';
+      submittedAt = now();
+      onSubmitted?.();
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         needsTopic: clarifyTopic, briefTurn:result.briefTurn,
@@ -166,7 +168,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (pending === controller) pending = null;
       controller.abort();
       logger.info?.('Meeting lookup', { bot, turn: id, status });
-      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure } : null);
+      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
     }
   }
   return { hear, delegate, cancel };

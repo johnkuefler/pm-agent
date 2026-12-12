@@ -62,7 +62,82 @@ function slackSkipReason(item) {
   return reasons[item.metadata?.reason] || item.metadata?.reason || null;
 }
 
+const reviewLabels = {
+  understood:'Understanding', completed:'Completion', accurate:'Accuracy', necessaryQuestions:'Clarification',
+  natural:'Natural phrasing', respectedPermissions:'Permissions', appropriateTone:'Tone', respectedEnding:'Restraint',
+  usefulInitiative:'Initiative', recovered:'Recovery', unwantedOffer:'Unwanted offers',
+};
+
+function reviewConcerns(item) {
+  const a = item.metadata?.assessment;
+  return Object.keys(reviewLabels).filter(k=>a?.[k]===(k==='unwantedOffer'?'yes':'no')).map(k=>reviewLabels[k]);
+}
+
+function renderInteractionQuality(report) {
+  if (!report?.evaluation) return 'Waiting for the next five-minute review.';
+  const {daily:d, current, previous, capped, through} = report.evaluation;
+  const {slack, zoom, followThrough:f} = report;
+  const n = v=>Number.isSafeInteger(v) && v>0 ? v : 0;
+  const ratio = (a,b)=>n(b) ? n(a)+' / '+n(b) : 'No sample';
+  const ms = v=>Number.isFinite(v) ? (v/1000).toFixed(1)+'s' : 'No sample';
+  const line = (label,value)=>'<div><span>'+label+'</span><strong>'+value+'</strong></div>';
+  const group = (title,...lines)=>'<section><h3>'+title+'</h3>'+lines.join('')+'</section>';
+  const trend = (title,w)=>group(title+' · '+n(w.hours)+' / 168 hours covered',
+    line('Replies under 3s',ratio(w.fast,w.timed)),line('Corrections',n(w.corrections)),
+    line('Completion flags',ratio(w.incomplete,w.reviewed)),line('Tone or restraint flags',ratio(w.socialConcerns,w.reviewed)),
+    line('Accuracy / permission flags',n(w.inaccurate)+' / '+n(w.permissionConcerns)),
+    line('Zoom starts under 1.5s',ratio(w.onsetFast,w.onsetSamples)),line('Lookups submitted',ratio(w.submitted,w.lookups)));
+  const warnings = [
+    Date.now()-report.at>900000 && 'Review is over 15 minutes old.',
+    capped && 'Sampling limit reached. Some records may be missing.',
+    ['disabled','unavailable'].includes(report.reviewer) && 'Text review unavailable this pass.',
+  ].filter(Boolean).join(' ');
+  return '<p>Updated '+escHtml(slackLogTime(report.at))+' · All audited traffic, independent of filters. '+warnings+'</p>'+
+    '<div class="quality-columns">'+
+    group('Slack · '+n(d.replies)+' replies',
+      line('Median / 90th percentile',ms(slack.medianMs)+' / '+ms(slack.p90Ms)),
+      line('Non-deferred under 3s',ratio(d.fast,d.timed)),line('Acknowledgments under 2s',ratio(d.fastAcks,d.acks)),
+      line('Meeting prep under 10s',ratio(d.fastPreps,d.preps)),line('Corrections / repeats',n(d.corrections)+' / '+n(slack.counts.repeated)),
+      line('Blocked claims / receipt conflicts',n(slack.counts.blockedClaim)+' / '+n(d.receiptConflicts)))+
+    group('Follow-through',
+      line('Unanswered or stalled',n(f.slack.unanswered)+n(f.slack.stalled)),
+      line('Failed or unconfirmed replies',n(d.deliveryIssues)),
+      line('Jobs late / failed',n(f.work.late)+' / '+n(f.work.failed)),
+      line('Job receipts unconfirmed',n(f.work.unconfirmed)),line('Zoom lookups stalled',n(f.zoom.stalledLookups)),
+      line('Zoom tasks to check / missing receipts',n(f.zoom.needsReview)+' / '+n(f.zoom.missingReceipt)))+
+    group('Zoom · '+n(zoom.turns)+' turns',
+      line('Quiet turns / interruptions',n(zoom.quietTurns)+' / '+n(zoom.yields)),
+      line('Turns with audio',ratio(d.onsetSamples,d.trackedTurns)),
+      line('First audio under 1.5s',ratio(d.onsetFast,d.onsetSamples)),
+      line('Lookups submitted',ratio(d.submitted,d.lookups)),line('With source records',ratio(d.withSources,d.submitted)),
+      line('Average lookup time',n(d.timedLookups)?ms(n(d.lookupMs)/d.timedLookups):'No sample'),
+      line('Audio after submission',ratio(d.lookupAudio,d.lookupSubmissions)))+
+    '</div><p>Audio is measured at the relay in instrumented sessions after close. Interruptions can prevent playback. Spoken content and participant reception are unverified.</p>'+
+    '<details><summary>Slack text review · '+ratio(d.reviewed,d.replies)+' replies assessed</summary>'+
+    '<p>Use the Outcome filter to inspect flagged replies. These model judgments need human review. Unknown includes insufficient evidence and inapplicable questions.</p>'+
+    '<div class="quality-columns">'+group('Flags / assessed · unknown',...Object.entries(reviewLabels).map(([key,label])=>{
+      const r=slack.reviews[key];
+      return line(label,ratio(key==='unwantedOffer'?r?.yes:r?.no,d.reviewed)+' · '+n(r?.unknown));
+    }))+'</div></details>'+
+    '<details><summary>Weekly comparison · through '+escHtml(slackLogTime(through))+'</summary>'+
+    '<p>Only complete hours are included. Allow two weeks for a full comparison.</p>'+
+    '<div class="quality-columns">'+trend('Last 7 days',current)+trend('Prior 7 days',previous)+'</div></details>';
+}
+
+async function loadInteractionQuality(panel) {
+  if (!panel?.open) return;
+  const target = document.getElementById('interaction-quality');
+  try {
+    const response = await api('/slack/conversations?quality=1');
+    if (!response.ok) throw Error();
+    target.innerHTML = renderInteractionQuality(await response.json());
+  } catch {
+    target.textContent = 'Review unavailable. Use Refresh to try again.';
+  }
+}
+
 function renderSlackConversation(item) {
+  const concerns = reviewConcerns(item);
   const status = item.handling_status || 'unknown';
   const person = item.user_name || 'Unknown teammate';
   const channel = slackLogChannel(item);
@@ -94,6 +169,7 @@ function renderSlackConversation(item) {
       <div class="slack-log-message-text">${escHtml(item.inbound_text || '(No text. The message may have contained only a file.)')}</div>
     </div>
     ${responseBlock}
+    ${concerns.length ? '<div class="slack-log-message-label">Review suggested · '+concerns.join(' · ')+'</div>' : ''}
     ${error}
   </article>`;
 }
@@ -114,6 +190,7 @@ function renderSlackLogSummary(conversations) {
 }
 
 async function loadSlackLog() {
+  void loadInteractionQuality(document.getElementById('interaction-review'));
   const list = document.getElementById('slack-log-list');
   if (!list) return;
   if (slackLogRequest) slackLogRequest.abort();
@@ -127,7 +204,8 @@ async function loadSlackLog() {
   const status = document.getElementById('slack-log-status')?.value;
   const since = slackLogSince(document.getElementById('slack-log-range')?.value || '7');
   if (query) params.set('q', query);
-  if (status) params.set('status', status);
+  const review = status === 'review' || status === 'completion';
+  if (status && !review) params.set('status', status);
   if (since) params.set('since', since);
 
   try {
@@ -136,7 +214,9 @@ async function loadSlackLog() {
     });
     if (!response.ok) throw new Error(`Slack log request failed (${response.status})`);
     const payload = await response.json();
-    const conversations = Array.isArray(payload.conversations) ? payload.conversations : [];
+    const rows = Array.isArray(payload.conversations) ? payload.conversations : [];
+    const conversations = review ? rows.filter(item=>status==='completion'
+      ? item.metadata?.assessment?.completed==='no' : reviewConcerns(item).length>0) : rows;
     renderSlackLogSummary(conversations);
     list.innerHTML = conversations.length
       ? conversations.map(renderSlackConversation).join('')
