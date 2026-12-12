@@ -112,7 +112,10 @@ function clientPrep({agency,history,documents,scopeNow,financial,bridge,ask=insp
       const supported=({ref,text,quote})=>{
         if(!Number.isInteger(ref)||clean(quote).length<8||!evidence[ref-1]?.text.includes(clean(quote)))return false;
         if(pages[ref-1].task)return true; // Only the server-rendered row is shown.
-        if(pages[ref-1].type==='meeting'&&/\b(?:your?|completed|finished|done|delivered|shipped)\b/i.test(text))return false;
+        if(pages[ref-1].type==='meeting'){
+          if(checks.length)return true; // Only the checked topics will appear.
+          if(/\b(?:your?|completed|finished|done|delivered|shipped)\b/i.test(text))return false;
+        }
         const blocker=/\b(?:blockers?|blocked)\b/i;
         return valid(text)&&(!blocker.test(text)||blocker.test(quote));
       };
@@ -161,29 +164,38 @@ function clientPrep({agency,history,documents,scopeNow,financial,bridge,ask=insp
     catch{signal.throwIfAborted();}
     const seen=new Set(direct.map(p=>p.task.id));
     const progress=[];
-    if(direct.length)progress.push('*Tasks from the call*',...direct.map(taskLine));
+    if(direct.length)progress.push(...direct.map(taskLine));
     for(const {subject,page} of checks.slice(0,3-direct.length)){
       if(page&&seen.has(page.task.id))continue;
       if(page)seen.add(page.task.id);
       progress.push('• '+subject[0].toUpperCase()+subject.slice(1)+' · '+(page?'Outcome unconfirmed\n   Related task · '+taskLine(page).slice(2):
         'I couldn’t verify a matching Teamwork task.'));
     }
+    // A valid quote does not prove the writer's whole sentence. In the
+    // follow-up view, use only transcript-backed topics and provider rows.
+    // Otherwise a nearby task can become "the main item on the last call".
+    if(progress.length)progress.unshift('*'+(direct.length?'Tasks':'Follow-ups')+' from the call, '+agencyCalendar(new Date(meeting.at)).today+'*');
     if(result){
       // Only the provider can say that a deliverable is blocked. A model
       // treating a due date as evidence of a blocker misled the requester.
       const otherTasks=result.points.map(point=>pages[point.ref-1]).filter(p=>p.task&&!seen.has(p.task.id));
+      lines.push(...progress);
       for(const point of result.points){
         const p=pages[point.ref-1];
-        if(p.task)continue;
+        if(p.task||p.type==='meeting'&&progress.length)continue;
+        if(p.type==='meeting'&&options.length){
+          const quote=clean(point.quote);
+          if(safe(quote)&&quote.length<=190&&!detectClaims(quote).length)lines.push('• '+citation(p)+'  “'+quote+'”');
+          continue;
+        }
         lines.push('• '+citation(p)+'  '+clean(point.text));
       }
-      if(progress.length)lines.push(...(direct.length?[]:['*Follow-ups from the call*']),...progress);
       const remaining=otherTasks.slice(0,Math.max(0,3-seen.size));
       if(remaining.length)lines.push('*Worth checking*',...remaining.map(taskLine));
       lines.push('*I’d ask*  '+clean(result.question));
     }else{
       lines.push('I couldn’t verify a full summary. Here are the records I could check.');
-      if(progress.length)lines.push(citation(meeting),...progress);
+      lines.push(...progress);
       for(const p of pages.slice(0,progress.length?2:5)){
         if(progress.length&&p.type==='meeting')continue;
         if(p.task&&seen.has(p.task.id))continue;

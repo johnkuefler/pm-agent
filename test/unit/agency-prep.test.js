@@ -296,11 +296,30 @@ test('a rejected summary preserves only checked related work, never a model clai
       followUps:[{item:1,subject:'winter sale artwork',related:1}],question:'Is it ready?',
       points:[{ref:1,quote:'bogus source text',text:'You delivered everything.'}]})});
   const result=await service.execute(job,{question:'Prep me for Creative Candles'},AbortSignal.timeout(3000));
-  assert.match(result.text,/Previous meeting/);
+  assert.match(result.text,/Follow-ups from the call/);
   assert.match(result.text,/Winter sale artwork · Outcome unconfirmed/);
   assert.match(result.text,/tasks\/56.*marked complete/);
   assert.doesNotMatch(result.text,/delivered everything|Tasks from the call/);
   assert.ok(await service.validate({...job,result}));
+});
+test('a valid quote cannot turn unrelated current work into the main decision of the call',async()=>{
+  const now=Date.now(),topic='Winter campaign creative';
+  const meeting={type:'meeting',title:'Creative Candles',text:topic,at:now-86400000,key:'m',
+    url:'https://example.com/m',followUps:[{topic,quote:'We discussed winter campaign creative.'}]};
+  const task=(id,name)=>({type:'teamwork',title:'Creative Candles',text:name,at:now,url:'https://example.com/app/tasks/'+id,key:'11',
+    task:{id,name,status:'new'}});
+  const sections=[task('1','Build media deck'),task('2','Winter campaign activation'),task('3','Winter ad creation')];
+  const service=clientPrep({agency:{clients:()=>[client],read:async()=>({meetings:[{id:'m'}]}),
+    prepareSources:async()=>({sections,missing:[]}),prepTasks:async()=>[]},financial,scopeNow:()=>null,
+    documents:{read:async()=>[]},history:{pages:async()=>[meeting]},ask:async(_,data)=>({
+      followUps:[{item:1,subject:'Winter creative',excerpt:topic,related:data.followUps[0].candidates.find(c=>c.title==='Winter ad creation').number}],
+      points:[{ref:4,quote:topic,text:'The media deck was the main item from the prior call.'},
+        {ref:1,quote:'Build media deck',text:''}],question:'Which creative was used?'})});
+  const result=await service.execute({origin:{requester:'U1'},args:{ids:['cc']}},{question:'Prep me for Creative Candles'},AbortSignal.timeout(3000));
+  assert.match(result.text,/Follow-ups from the call.*\n.*Winter creative · Outcome unconfirmed/);
+  assert.match(result.text,/Related task .*Winter ad creation/);
+  assert.match(result.text,/Worth checking.*\n.*Build media deck/);
+  assert.doesNotMatch(result.text,/main item|activation/);
 });
 test('a page outage reports missing evidence without inventing a source',async()=>{
   const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');

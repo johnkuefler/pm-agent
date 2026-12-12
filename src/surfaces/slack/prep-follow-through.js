@@ -6,7 +6,8 @@ const {object}=require('./tutorial/browser');
 // Similar wording can find related work. Only an explicit reference, a
 // verified receipt or a unique quoted title can identify a specific task.
 const terms=s=>new Set(norm(s).split(' ').filter(w=>(w.length>3||/^ads?$/.test(w))&&
-  !/^(?:that|there|about|task|work|with|from|this|have|will|going|make|need|review|update|team|check|after|before|next|project|client|should|look|more|into|over|same|call|email|last|first|again|meeting|just|then|when|we're|would|like|some|other|come|give|they|them|today|tomorrow)$/.test(w)));
+  !/^(?:that|there|about|task|work|with|from|this|have|will|going|make|need|review|update|team|check|after|before|next|project|client|should|look|more|into|over|same|call|email|last|first|again|meeting|just|then|when|would|like|some|other|come|give|they|them|today|tomorrow)$/.test(w))
+  .map(w=>w.replace(/s$/,'').replace(/(creat)(?:ive|ion)$/,'$1').replace(/(test)ing$/,'$1')));
 const overlap=(a,b)=>{
   const words=terms(b);
   return [...terms(a)].filter(w=>words.has(w)).length;
@@ -45,7 +46,7 @@ function followThrough(meeting,rows,safe){
 const selection={type:'array',items:object({item:{type:'integer'},subject:{type:'string'},excerpt:{type:'string'},related:{type:'integer'}})};
 const instructions=[
   'Follow-ups are possible topics from transcript excerpts, not proof of promises. Choose one or two concrete items to revisit, prioritizing those with relevant work marked complete since the call. Respect tentative language and corrections.',
-  'For subject, give a natural two to six word topic label, cleaning up any spoken filler. Keep a key term from the source. No names, dates, statuses, pronouns or claims. For excerpt copy the supporting phrase verbatim from the topic or quote.',
+  'For subject, use a short natural label like "Spring sale creative" or "Attribution test". Omit speech filler and awkward transcript phrasing. Include at least two key words from the specific task when related. No names, dates, statuses, pronouns or claims. For excerpt copy the supporting phrase verbatim from the topic or quote.',
   'For related, select a candidate number within that item only if clearly relevant to that subject. Prefer the same deliverable and channel. Use 0 when unsure. Never assume a related task fulfills the action. Only evidence refs belong in points. Never use a follow-up item number as a ref.',
   'Ask one concrete question about the outcome of a chosen follow-up. Ask whether it happened before assuming any change or test was made. Never attribute a request to the reader. Only the server reports current task status.'
 ].join(' ');
@@ -59,11 +60,11 @@ function picked(options,picks,safe){
     const option=options[item-1];
     if(!option||used.has(item)||!Number.isInteger(item)||!safe(subject)||subject.length>90||/[|*\r\n]/.test(subject)||
       typeof excerpt!=='string'||excerpt.length<8||![option.topic,option.quote].some(s=>s.includes(excerpt))||
-      !overlap(subject,excerpt)||subject.split(/\s+/).length>7||
+      !overlap(subject,excerpt)||overlap(subject,option.topic+' '+option.quote)!==terms(subject).size||subject.split(/\s+/).length>7||
       /\b(?:you|your|i|he|she|we|done|completed|blocked|finished|promised|agreed|approved)\b/i.test(subject))continue;
     used.add(item);
     const candidate=Number.isInteger(related)?option.candidates[related-1]:null;
-    const page=candidate&&overlap(candidate.task.name,subject)?candidate:null;
+    const page=candidate&&overlap(candidate.task.name,subject)>=2?candidate:null;
     rows.push({subject,page});
     if(rows.length===2)break;
   }
