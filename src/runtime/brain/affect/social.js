@@ -35,7 +35,7 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
     return typeof text==='string' && !financial(text) && !/\b(?:password|passcode|secret|api key|token)\b/i.test(text)
       ? text.replace(/https?:\/\/\S+/gi,'[link]').replace(/<[@!][^>]*>/g,'[mention]') : '';
   }
-  async function plan(text,profile={},history=[],parent) {
+  async function plan(text,profile={},history=[],parent,recording=false) {
     if(!advice.enabled() || !text || text.length>1600 || parent?.aborted) return render(null,profile);
     const latestUtterance=safe(text);
     if(!latestUtterance)return render(null,profile);
@@ -43,10 +43,10 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
     // durable transcript, settings or model-selected identities.
     const recent=history.slice(-6).flatMap(t=>typeof t?.content==='string' ?
       [{speaker:t.role==='assistant'?'Nora':'participant',text:safe(t.content).slice(-300)}] : []);
-    const timeout=AbortSignal.timeout(timeoutMs);
+    const timeout=AbortSignal.timeout(recording?4000:timeoutMs);
     const signal=parent ? AbortSignal.any([timeout,parent]) : timeout;
     try {
-      const value=await Promise.race([assess({dialogue:{recent,latestUtterance},signal}),
+      const value=await Promise.race([assess({dialogue:{recent,latestUtterance},signal,recording}),
         new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}))]);
       return render(signal.aborted?null:value,profile);
     }catch{return render(null,profile);}

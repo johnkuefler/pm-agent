@@ -391,7 +391,15 @@ async function resolveChannelNames(channelIds) {
 
 // Upload privately first. Recheck the signed DM immediately before Slack
 // receives a destination. No channel, filename or URL comes from the model.
-async function shareVideoDraft(channel, bytes, authorize, request = fetch) {
+async function shareVideoDraft(channel, bytes, authorize, request = fetch, tutorial) {
+  const title=tutorial?.title||'A note from Nora';
+  const url=tutorial?.url;
+  if(typeof title!=='string'||title.length>90||/[<>@\r\n]/.test(title)||
+    (url&&(!/^https:\/\//.test(url)||/[<>|\s]/.test(url))))throw Error('Invalid tutorial metadata');
+  const comment=tutorial ? 'Here’s your private walkthrough.'+
+    (tutorial.example?' I used a sample workspace.':'')+
+    (url?' <'+url+'|Source guide>':' I used the steps in your message.') :
+    'Here’s your video draft. I’ve kept it here for you to review.';
   if (!/^D[A-Z0-9]+$/.test(channel) || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > 12e6) throw Error('Invalid preview');
   async function call(method, values) {
     const response = await request('https://slack.com/api/' + method, {
@@ -403,15 +411,15 @@ async function shareVideoDraft(channel, bytes, authorize, request = fetch) {
     if (!response.ok || !result.ok) throw Error('Preview delivery unavailable');
     return result;
   }
-  const pending = await call('files.getUploadURLExternal',{filename:'Nora.mp4',length:String(bytes.length)});
+  const pending = await call('files.getUploadURLExternal',{filename:tutorial?'Nora-tutorial.mp4':'Nora.mp4',length:String(bytes.length)});
   if (!/^F[A-Z0-9]+$/.test(pending.file_id) || new URL(pending.upload_url).origin !== 'https://files.slack.com')
     throw Error('Unverified file destination');
   const upload = await request(pending.upload_url,{method:'POST',body:bytes,headers:{'Content-Type':'video/mp4'},
     signal:AbortSignal.timeout(15000),redirect:'error'});
   if (!upload.ok || !await authorize()) throw Error('Preview withheld');
   const published = await call('files.completeUploadExternal',{channel_id:channel,
-    files:JSON.stringify([{id:pending.file_id,title:'A note from Nora'}]),
-    initial_comment:'Here’s your video draft. I’ve kept it here for you to review.'});
+    files:JSON.stringify([{id:pending.file_id,title}]),
+    initial_comment:comment});
   if (published.files?.[0]?.id !== pending.file_id) throw Error('Unverified preview receipt');
   return pending.file_id;
 }

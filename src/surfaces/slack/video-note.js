@@ -8,10 +8,23 @@ const connectionId='native-nora-video', toolName='private_video_draft';
 const isVideo=job=>job.connection_id===connectionId && job.tool_name===toolName;
 const fallback='I couldn’t verify a private recording. Send me a new DM with who it’s for and what you want them to hear.';
 function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
-  history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render}) {
+  social,personal,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {
   const safe=text=>typeof text==='string' && text.length<=1600 && !financial(text)
     && !/(?:https?:|www\.|[<>@\\{}]|\b(?:password|passcode|secret|token|api key)\b)/i.test(text);
-  async function request(event,source,decision) {
+  // Run the same appraisal before the workflows being demonstrated.
+  // "Show me how to create a task" inside a video request isn't a write.
+  const screened=new WeakSet();
+  async function inbound(event,source) {
+    if(event?.channel_type!=='im'||event.type!=='message'||event.subtype||event.files?.length||
+      event.thread_ts||!safe(event.text)||!/\b(video|clip|loom|screencast|tutorial)\b/i.test(event.text)||
+      !signedActor(event,source))return null;
+    screened.add(source);
+    const decision=await social.plan(event.text,personal.profile(source),[],undefined,true);
+    if(decision.kind==='record'&&await request(event,source,decision,true))return '';
+    return null;
+  }
+  async function request(event,source,decision,early=false) {
+    if(!early&&screened.has(source))return false;
     if(decision.kind!=='record'||!event||!signedActor(event,source)||event.subtype||event.file_ids?.length
         || event.thread_ts || !/^D[A-Z0-9]+$/.test(event.channel) || !safe(event.text))return false;
     const {channel,user,ts}=event;
@@ -24,7 +37,7 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       // Queue a reference, never the private request or a proposed audience.
       await queue({connectionId,toolName,origin,label:'your private video draft',
         args:{ts,digest:hash(event.text),level:decision.level,plain:decision.plain}});
-      message='I’m making a short video draft. I’ll put it here for you to review.';
+      message='I’ll check the details first. If I can verify them, I’ll put the video here for you to review.';
     }catch{ /* No queue receipt means no promise. */ }
     await post({channel,inboundTs:ts},message);
     return true;
@@ -38,12 +51,29 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       return m && !m.edited && !m.bot_id && !m.subtype && m.user===o.requester && m.ts===args.ts
         && safe(m.text) && hash(m.text)===args.digest ? m.text : null;
     };
+    let producingTutorial=false;
     try{
       const text=await current();
       if(!text)return {message:fallback};
       const speaker=voice || require('./video-voice');
       const style=profiles[args.level].instruction+(args.plain?' Plain delivery without jokes.':'');
-      const script=await speaker.write(text,style);
+      const plan=speaker.plan?await speaker.plan(text,style):{intent:'record',script:await speaker.write(text,style)};
+      if(['slack','teamwork','supplied','guide'].includes(plan.intent)){
+        producingTutorial=true;
+        const lesson=await require('./tutorial/guide').prepare({plan,text,style,safe,origin:o,sources,ask});
+        if(!lesson)return {message:'I couldn’t verify all the steps, so I held off recording. In a new DM, ask for a video and include the steps or the exact Confluence page title.'};
+        const allowed=async()=>Boolean(await current()&&(!lesson.valid||await lesson.valid()));
+        const production=produce||require('./tutorial/production');
+        if(!await current())return {message:fallback};
+        const takes=await production.narrate(lesson,speaker,style,o.team+'/'+o.requester,safe);
+        const bytes=await production.render(lesson,takes);
+        if(!await allowed())return {message:fallback};
+        producingTutorial=false;
+        const file=await share(o.channel,bytes,allowed,undefined,{title:lesson.title,url:lesson.url,example:lesson.kind!=='guide'});
+        return {file};
+      }
+      if(plan.intent!=='record')return {message:'I only make private drafts here. For a tutorial, ask me to make a video and tell me which process to show.'};
+      const script=plan.script;
       if(!safe(script)||/^skip\b/i.test(script)||script.length<25||script.length>355)
         return {message:'I need a little more direction. In one DM, ask me to record a short video and include the audience and main point. I’ll keep the draft private.'};
       const recording=await speaker.record(script,style,o.team+'/'+o.requester);
@@ -53,8 +83,11 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       if(!await current())return {message:fallback};
       const file=await share(o.channel,bytes,current);
       return {file};
-    }catch{throw Error('Private preview not confirmed');}
+    }catch{
+      if(producingTutorial)return {message:'I couldn’t finish and verify the recording. Nothing was shared. Please try the video request again.'};
+      throw Error('Private preview not confirmed');
+    }
   }
-  return {request,execute};
+  return {inbound,request,execute};
 }
 module.exports={videoNotes,isVideo,connectionId};

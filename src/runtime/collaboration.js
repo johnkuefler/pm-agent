@@ -234,7 +234,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     await post({channel:event.channel,thread:event.thread_ts,inboundTs:event.ts},reply);
     return true;
   }
-  return { jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
+  return { tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
     group, social:affect.social, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };
