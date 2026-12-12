@@ -1,7 +1,7 @@
 'use strict';
 
 // The same browser that handles practice tasks can demonstrate workspace
-// navigation. Keep native controls and layout, never capture the data rows.
+// navigation. Only locally generated records can appear in a recording.
 const {site}=require('./settings');
 const start='/app/projects';
 const allowed=/^\/app\/(?:time|work|projects|tasks|reports|planning)(?:\/[a-z][a-z-]*){0,3}$/;
@@ -14,11 +14,19 @@ function pathFor(raw){
 const controls='a[data-identifier^="side-nav-"],main nav a[href],main a[data-identifier*="-tab-"],main button[data-identifier$="-switch-button"],main button[data-identifier$="-stepper-nav-button-prev"],main button[data-identifier$="-stepper-nav-button-next"],main button[data-identifier$="-this-week-button"]';
 const words=/^(?:Home|Time|My work|Projects|Tasks|Planning|Reports|My timesheet|Company timesheet|All time|Approvals|Time approvals|Overview|Dashboard|Board|Table|List|Calendar|Sheet|Day|Week|Month|This week|Today|Workload|Schedule|Timeline|All projects|All tasks|All reports|Planned vs actual|Work|Activity|Summary|Events|Personal tasks|Starred|Completed|Categories|Templates|Upcoming|Late|Milestones|My tasks|Filters?|Search|Log time|Add project or task|Copy last week|Week total|Total|Date|Project|Task|Duration|Description|Add task|Start date|Due date|Priority|Assignee|Status|Group by|Name|Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/i;
 const isMenu=/^(Sheet|Calendar|Day|Week|Month)$/i;
+// A new native tab does not need its own action or script. Check the
+// visible text against both the UI identifier and its destination.
+function nativeTab(label,id,path){
+  if(!/^[a-z]+(?: [a-z]+){0,3}$/i.test(label)||label.length>34||!id.includes('-tab-'))return false;
+  if(/\b(?:delete|remove|logout|sign|submit|send|pay|invoice|finance|billing|settings|admin|private|invite|members|people|users|rates|costs|budget|profit)\b/i.test(label))return false;
+  const key=label.toLowerCase().replaceAll(' ','-');
+  return id.endsWith('-tab-'+key)&&path.endsWith('/'+key)&&allowed.test(path);
+}
 function control({href,id,label,tag}){
   if(tag==='A'){
     let path;
     try{path=pathFor(href);}catch{return;}
-    if(!allowed.test(path)||!words.test(label)||new URL(href).search||new URL(href).hash)return;
+    if(!allowed.test(path)||!(words.test(label)||nativeTab(label,id,path))||new URL(href).search||new URL(href).hash)return;
     if(id.startsWith('side-nav-'))return destinations.test(path)?'Sidebar: '+label:undefined;
     return 'Tab: '+label;
   }
@@ -28,9 +36,10 @@ function control({href,id,label,tag}){
   if(id.endsWith('-this-week-button')&&words.test(label))return label;
   if(id.endsWith('-switch-button')&&isMenu.test(label))return 'Open '+label+' menu';
 }
-function workspace(page){
+function workspace(page,demo){
+  let example=null;
   let menu=false;
-  const box={x:0,y:112,width:1184,height:620};
+  const box={x:0,y:112,width:1480,height:775};
   const state=()=>pathFor(page.url());
   async function startPage(){
     menu=false;
@@ -55,12 +64,31 @@ function workspace(page){
     for(const [i,item] of candidates.entries()){
       if(!item)continue;
       const label=control(item),x=item.x-crop.x,y=item.y-crop.y;
-      if(!label||x<0||x>1183||y<0||y>619||targets.has(label))continue;
+      if(!label||x<0||x>=crop.width||y<0||y>=crop.height||targets.has(label))continue;
       if(item.tag==='A'){
         const dest=new URL(item.href).pathname;
         if(dest===path||path.startsWith(dest+'/'))continue;
       }
       targets.set(label,{x,y,el:items.nth(i),href:item.href,id:item.id});
+    }
+    if(path==='/app/time/user'){
+      targets.delete('Next period');
+      targets.delete('Previous period');
+    }
+    if(!menu&&path==='/app/time/user'){
+      const add=async(label,el)=>{
+        if(!await el.count())return;
+        const r=await el.first().boundingBox();
+        if(!r)return;
+        const x=Math.round(r.x+r.width/2)-crop.x,y=Math.round(r.y+r.height/2)-crop.y;
+        if(x>0&&x<crop.width&&y>0&&y<crop.height)targets.set(label,{x,y,pointOnly:true});
+      };
+      const main=page.locator('main').first();
+      const text=t=>main.getByText(t,{exact:true}).filter({visible:true});
+      for(const label of [...demo.names,...demo.work])await add('Show '+label,text(label));
+      await add('Show day totals',text('Day total'));
+      await add('Show week total',text(require('./demo-screen').duration(demo.total)));
+      for(const label of ['Log time','Add project or task','Submit for approval'])await add('Point to '+label,text(label));
     }
     if(menu){
       for(const option of ['Sheet','Calendar','Day','Week','Month']){
@@ -85,12 +113,30 @@ function workspace(page){
       await page.waitForURL(u=>u.origin===site&&(u.pathname===target||u.pathname.startsWith(target+'/')),{timeout:6000});
     }
     await page.waitForTimeout(1150);
+    if(state()==='/app/time/user'&&!menu){
+      await page.waitForTimeout(800);
+      await page.evaluate(()=>{
+        const pane=[...document.querySelectorAll('main div')].find(e=>e.scrollHeight>e.clientHeight+250&&e.clientHeight>150);
+        if(pane)pane.scrollTop=7.7*pane.scrollHeight/24;
+      });
+    }
     state();
   }
   async function snap(){
     const {box:clip,view}=await discover();
+    example=null;
+    if(state()==='/app/time/user'){
+      const result=await require('./demo-screen').demoScreen(page,demo,clip,menu);
+      example={view:result.view,rows:demo.plan,total:demo.total,daily:demo.totals};
+      return result.frame;
+    }
     // Everything starts hidden. Allow only static navigation, tab and
     // toolbar labels. No time entries, totals, project rows or avatars.
+    const tabs=await page.locator('main a[data-identifier*="-tab-"]').evaluateAll(els=>els.map(e=>({
+      label:e.innerText.trim(),id:e.dataset.identifier,href:e.href,tag:e.tagName
+    })));
+    const verified=tabs.filter(t=>!words.test(t.label)&&control(t)).map(t=>t.label);
+    const pattern=verified.length?'(?:'+words.source+'|^(?:'+verified.join('|')+')$)':words.source;
     const mark=async()=>page.evaluate(({controls,pattern,menu})=>{
       const words=new RegExp(pattern,'i');
       for(const e of document.querySelectorAll('[data-nora-ui]'))e.removeAttribute('data-nora-ui');
@@ -104,7 +150,7 @@ function workspace(page){
         e.setAttribute('data-nora-ui','');
       }
       return document.querySelectorAll('[data-nora-ui]').length;
-    },{controls,pattern:words.source,menu});
+    },{controls,pattern,menu});
     if(await mark()<4)throw Error('Loading training view');
     const shield=await page.addStyleTag({content:
       'body * {transition:none !important;animation:none !important;visibility:hidden !important} body [data-nora-ui],body [data-nora-ui] * {visibility:visible !important;background-image:none !important} body *::before,body *::after {content:none !important} body :is(img,image,iframe,video,canvas,input,textarea,select,object,embed,foreignObject,svg text,svg use) {display:none !important}'});
@@ -114,7 +160,7 @@ function workspace(page){
       const visible=[...document.body.querySelectorAll('*')].filter(e=>getComputedStyle(e).visibility==='visible');
       return visible.length>0&&visible.every(e=>e.closest('[data-nora-ui]'))&&
         [...document.querySelectorAll('[data-nora-ui]')].every(e=>!e.textContent.trim()||valid.test(e.textContent.trim()));
-    },words.source);
+    },pattern);
     try{
       if(!await verify())throw Error('Unexpected workspace content');
       const data=await page.screenshot({type:'jpeg',quality:90,clip,caret:'hide'});
@@ -127,6 +173,6 @@ function workspace(page){
       await page.waitForTimeout(380);
     }
   }
-  return {start:startPage,controls:discover,click,snap,check:state};
+  return {start:startPage,controls:discover,click,snap,check:state,example:()=>example};
 }
 module.exports={workspace,control,pathFor};

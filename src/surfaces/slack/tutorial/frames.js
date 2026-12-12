@@ -358,8 +358,56 @@ function slack(step,p){
 let images=[]
 // Center the actual control before the click. The destination can have
 // a different crop, so release the pointer before showing that frame.
+function exampleScreen(j,p){
+  const clip=clips[j],hit=clip.pointer
+    const point=hit.pointOnly,after=!point&&p>=(clip.label.startsWith('Open ')? .74 : .46)
+  const sheet=clip.before==='Sheet',total=clip.label==='Show week total',days=clip.label==='Show day totals'
+  const row=point&&sheet&&clip.label.startsWith('Show ')&&!total&&!days
+  const x=40,y=129,k=1.24
+  label(j,headings[j])
+  shade(24,10,()=>rect(x,y,1184*k,620*k,22,paper))
+  group(()=>{
+    rect(x,y,1184*k,620*k,22);g.clip();g.translate(x,y);g.scale(k,k)
+    const rise=ease((p-.06)/.22),fall=ease((p-.77)/.22)
+    const focus=point?rise-fall:after?0:1
+      const entry=row&&clip.example.rows.find(r=>'Show '+r[0]===clip.label)
+      const blank=entry?entry.slice(2).indexOf(0):-1
+      const target=row?lerp(clip.pointer.x,614,ease((p-.12)/.24))+(blank>0?blank*99*ease((p-.45)/.21):0):days?614:hit.x
+    const z=1+focus*(row?.55:total?1.06:.76)
+    g.translate(-Math.min(1184*(z-1),Math.max(0,target*z-592)),-Math.min(620*(z-1),Math.max(0,hit.y*z-310)))
+    g.scale(z,z)
+    g.drawImage(images[after?images.length-1:0],0,0,1184,620)
+    if(after)return
+    const w=total?49:clip.label.startsWith('Choose ')?132:point?67:55
+    const a=point?rise-fall:1
+    alpha(a,()=>{
+        if(row||days){
+          rect(days?508:12,hit.y-(row?18:19),days?651:1140,row?47:38,9,'#1c82e612','#2d61d9',2)
+          rect(target-38,hit.y-14,76,32,7,'#ffca4220','#df8800',2)
+        }
+      else rect(hit.x-w,hit.y-17,w*2,34,9,'#f4b83b21','#e39200',2.3)
+      const approach=ease((p-.01)/.22)
+      pointer(target+30*(1-approach),hit.y+9+25*(1-approach))
+    })
+  })
+  text('TEAMWORK',1703,210,28,'Black',sea,'center')
+  text('Step '+(j+1)+' of '+clips.length,1703,278,39,'Bold',paper,'center')
+  const gap=Math.min(36,284/clips.length)
+  clips.forEach((_,i)=>rect(1703+gap*(i-clips.length/2)+3,327,gap-6,8,4,i<=j?sea:'#ffffff44'))
+  text('Sample data',1703,410,28,'Med','#dae4ff','center')
+    if(row||days||total){
+      const r=row&&clip.example.rows.find(r=>'Show '+r[0]===clip.label)
+      const minutes=total?clip.example.total:days?clip.example.daily[0]:r?.[2]
+      if(minutes){
+        text(total?'WEEK TOTAL':days?'MONDAY TOTAL':'MONDAY',1703,492,23,'Black',sea,'center')
+        text([Math.floor(minutes/60)?Math.floor(minutes/60)+'h':'',minutes%60?minutes%60+'m':''].filter(Boolean).join(' '),1703,555,54,'Black',paper,'center')
+        if(r)text(r[0],1703,607,25,'Bold',paper,'center',313)
+      }
+    }
+}
 function navigation(j,p){
-  const {pointer:hit,label:action}=clips[j],after=p>=.47
+  if(clips[j].example||clips[j].before)return exampleScreen(j,p)
+    const {pointer:hit,label:action}=clips[j],after=p>=(action.startsWith('Sidebar:')?.83:.47)
   const side=action.startsWith('Sidebar:')&&!after
   label(j,'Teamwork   /   Step '+(j+1)+' of '+clips.length)
   const x=70,w=1460
@@ -369,32 +417,32 @@ function navigation(j,p){
   const target=after?clips[j+1]?.pointer:hit
   const tab=(after?clips[j+1]?.label:action)?.startsWith('Tab: ')
   const k=(side?2.74:after&&!target?1.23:tab?2.18:1.79)*(1+.06*ease(p/.38)*(after?0:1))
-  const left=target?Math.max(tab&&target.x>340?Math.min(256*k,target.x*k-170):0,Math.min(1184*k-w,target.x*k-w*.43)):0
+  const left=target?Math.max(tab&&target.x>265?Math.min(205*k,target.x*k-170):0,Math.min(1184*k-w,target.x*k-w*.43)):0
   const top=target?Math.max(0,Math.min(620*k-h,target.y*k-h*.48)):0
   group(()=>{
     rect(x,y,w,h,0,paper);g.clip()
     g.translate(x-left,y-top);g.scale(k,k)
     g.drawImage(images[after?images.length-1:0],0,0,1184,620)
     if(side){
-      line(255,0,255,620,hair,1)
-      text('Left sidebar',305,hit.y,16,'Bold',dim)
-      icon('left',286,hit.y,17,tw,2.4)
+      line(205,0,205,620,hair,1)
+      text('Left sidebar',255,hit.y,16,'Bold',dim)
+      icon('left',236,hit.y,17,tw,2.4)
     }
     if(!after){
       const a=ease((p-.02)/.26)
       const size=side?107:action.startsWith('Choose ')?149:Math.min(88,Math.max(37,width(action.replace(/^Tab: /,''),15,'Med')/2+14))
       alpha(a,()=>rect(hit.x-size,hit.y-19,size*2,38,9,'#ffb82716','#e69000',1.8))
-      alpha(1-cl((p-.37)/.08),()=>pointer(hit.x+50*(1-a),hit.y+60*(1-a)))
+        alpha(1-cl((p-(side?.74:.37))/.08),()=>pointer(hit.x+50*(1-a),hit.y+60*(1-a)))
     }
   })
   line(x,y,x+w,y,hair);line(x,y+h,x+w,y+h,hair)
-  const count=clips.length,cell=Math.min(358,1350/count)
-  clips.forEach(({label},i)=>{
+  const count=clips.length,cell=Math.min(358,1350/Math.min(4,count))
+  clips.slice(0,4).forEach(({label},i)=>{
     const px=x+71+cell*i
     dot(px,800,21,i===j?tw:i<j?sea:'#dce3fa')
     if(i<j)icon('check',px,800,22,ink,3)
     else text(String(i+1),px,800,21,'Bold',i===j?paper:dim,'center')
-    text(label.replace(/^(Sidebar|Tab): /,''),px+37,800,29,'Bold',i===j?tw:dim,'left',cell-85)
+    text(headings[i],px+37,800,29,'Bold',i===j?tw:dim,'left',cell-85)
   })
   if(count<4)text('Private data hidden',x+w-60,800,24,'Med',dim,'right')
 }

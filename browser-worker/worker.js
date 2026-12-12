@@ -60,12 +60,12 @@ function connect(){
       }else if(cmd.op==='connections'&&accounts&&!session){
         result=await accounts.manage(cmd);
       }else if(cmd.op==='open'&&accounts&&!session){
-        const active=await accounts.open(cmd.space);
+        const active=await accounts.open(cmd.space,cmd.scenario);
         session=active.worker;
         result=active.first;
         idle=setTimeout(end,60000);
       }else{
-        if(cmd.op==='open'&&!session&&!hosted)session=await launch(cmd.space);
+        if(cmd.op==='open'&&!session&&!hosted)session=await launch(cmd.space,undefined,cmd.scenario);
         if(!session)throw Error('Not open');
         result=await session.perform(cmd);
         idle=setTimeout(end,60000);
