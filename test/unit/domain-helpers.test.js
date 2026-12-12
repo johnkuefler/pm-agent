@@ -155,6 +155,12 @@ test('the request-driven prompt preserves Nora concise PM voice', () => {
   assert.match(prompt, /current provider state/i);
 });
 
+test('old project names do not select unscoped local summaries in Slack',()=>{
+  const build=helpers.buildSystemPrompt;
+  assert.doesNotMatch(build.toString(),/loadProjects\(|projectNeedle/);
+  assert.doesNotMatch(build(null,{conversationText:'A task on the previous project'}),/\[Relevant projects\]/);
+});
+
 test('only a direct Slack mention invites a social reply without a question or work result', () => {
   const text = 'I got you a special shooter for the Christmas party tomorrow so you can really get in the spirit!';
   const build = (directMention, conversationText = text) => helpers.buildSystemPrompt(null,
