@@ -1,0 +1,114 @@
+'use strict';
+
+const {signIn}=require('./teamwork-login');
+const {launch}=require('./session');
+
+function connections(store,login=signIn,start=launch){
+  let pending;
+  const now=()=>new Date().toISOString();
+  const update=fields=>{
+    const entries=store.read();
+    if(!entries.teamwork)throw Error('Missing connection');
+    entries.teamwork={...entries.teamwork,...fields,checked:now()};
+    store.write(entries);
+  };
+  const reset=async()=>{const old=pending;pending=null;await old?.close().catch(()=>{});};
+  function status(){
+    const entries=store.read();
+    const accounts=Object.entries(entries).map(([id,{label,enabled,state,checked}])=>({
+      id,label,enabled,state:state==='challenge'&&(!pending||pending.until<Date.now())?'expired':state,checked
+    }));
+    return {accounts,...store.ticket()};
+  }
+  async function renew(code){
+    const item=store.read().teamwork;
+    if(!item?.enabled)throw Error('Connection disabled');
+    if(!code&&Date.now()-(item.lastAttempt||0)<30000)throw Error('Please wait');
+    const challenge=pending;
+    if(code){
+      if(!challenge||challenge.until<Date.now())throw Error('Expired');
+      pending=null;
+    }else await reset();
+    // A failed automatic renewal stops further attempts until an operator
+    // intervenes. Never let a stream of DMs repeatedly submit a bad login.
+    update({session:null,state:'expired',lastAttempt:Date.now()});
+    const result=code?await challenge.verify(code):await login(item);
+    if(result.verify){
+      pending={...result,until:Date.now()+120000};
+      update({state:'challenge'});
+      return;
+    }
+    if(!result.session)throw Error('Sign-in incomplete');
+    update({state:'unverified',session:result.session});
+    return result.session;
+  }
+  async function open(space){
+    const item=store.read().teamwork;
+    if(!item?.enabled||!item.session)throw Error('Training login required');
+    const attempt=async session=>{
+      const w=await start(space,session);
+      try{
+        const first=await w.perform({op:'open'});
+        update({state:'connected'});
+        return {worker:w,first};
+      }catch(e){
+        const expired=w.signedOut();
+        await w.close().catch(()=>{});
+        if(expired)return null;
+        update({state:'unavailable'});
+        throw e;
+      }
+    };
+    let result=await attempt(item.session);
+    if(!result){
+      const fresh=await renew();
+      if(fresh)result=await attempt(fresh);
+      if(!result){
+        if(fresh)update({state:'expired',session:null});
+        throw Error('Training login required');
+      }
+    }
+    return result;
+  }
+  async function manage({action,id,box}){
+    if(action==='status')return status();
+    const entries=store.read();
+    if(action==='save'){
+      const {label,email,password,platform}=store.open(box,action);
+      if(typeof email!=='string'||!/^.{1,254}$/.test(email)||typeof password!=='string'||!password.length||password.length>512)
+        throw Error('Invalid account');
+      if(platform==='teamwork'){
+        if(!/^[^\s@]+@[^\s@]+$/.test(email))throw Error('Invalid email');
+        await reset();
+        entries.teamwork={label:'Teamwork training',email,password,enabled:true,state:'saved',checked:null,
+          lastAttempt:entries.teamwork?.lastAttempt||0};
+      }else if(platform==='reserve'&&typeof label==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,46}$/.test(label)&&Object.keys(entries).length<24){
+        entries[require('node:crypto').randomUUID()]={label,email,password,enabled:false,state:'reserved',checked:null};
+      }else throw Error('Unsupported platform');
+      store.write(entries);
+    }else if(!Object.hasOwn(entries,id))throw Error('Unknown account');
+    else if(action==='remove'){
+      if(id==='teamwork')await reset();
+      delete entries[id];
+      store.write(entries);
+    }else if(id!=='teamwork')throw Error('No adapter for account');
+    else if(action==='pause'||action==='resume'){
+      await reset();
+      update({enabled:action==='resume',session:null,state:action==='resume'?'saved':'paused'});
+    }else if(action==='test'||action==='verify'){
+      if(!entries.teamwork.enabled)throw Error('Paused');
+      if(action==='verify'){
+        const {code}=store.open(box,action);
+        if(!/^\d{6}$/.test(code))throw Error('Invalid code');
+        await renew(code);
+      }else if(!entries.teamwork.session)await renew();
+      if(store.read().teamwork.session){
+        const {worker}=await open('launch');
+        await worker.close();
+      }
+    }else throw Error('Unsupported operation');
+    return status();
+  }
+  return {open,manage};
+}
+module.exports={connections};

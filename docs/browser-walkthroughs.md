@@ -4,7 +4,15 @@ A verified staff member can send Nora a fresh private Slack DM such as "Can you 
 
 The default is the fictional Website launch project. Naming LimeLight Learn selects its onboarding practice task. Use only fictional data in these projects. The recording browser can change views, open a sample task, inspect details and preview available repeat choices. It can point at Apply. It cannot save, type arbitrary text, navigate to a supplied link or run general browser jobs. Unsupported requests may be declined. Slack scheduling illustrations and Confluence checklists still use their existing separate formats.
 
-## One-time setup on the training computer
+## Nora Connections and the hosted worker
+
+Open Settings, then Nora Connections. Connect Teamwork with the dedicated email and password for the training account. Save and test opens the Website launch project on the hosted worker. Enter a verification code only if prompted. A connected status means a scoped capture passed at the displayed time. Use Test for a new check. Pause clears the saved session and disables new recording. Enable then Test to sign back in. Replace login invalidates the old session. Remove deletes the local grant and stored account from the current vault. Use Teamwork itself to invalidate outstanding sessions at the provider. Other stored entries have no browser permissions.
+
+The operator API requires both dashboard authentication factors configured, the signed operator header and a bearer header. Web Crypto seals credentials to an ephemeral worker key with a one-use ticket. The app relays only ciphertext. The worker stores AES-256-GCM encrypted accounts and browser state in /data/nora/connections.v1, separately from the Railway variable NORA_CONNECTIONS_KEY. Keep this random 32-byte base64 key exclusive to the worker and protect the service and backups. A lost key requires re-enrollment. Do not replace the key while records exist. No password retrieval tool or plaintext export is provided. A saved session is used only in ephemeral contexts. An expired browser session allows one automatic sign-in. Challenges, failed logins or changed pages require operator attention. No MFA seeds are stored.
+
+Deploy browser-worker as its own Railway service with the directory as build root, the included Dockerfile, one replica, persistent /data volume and sleeping disabled. No public domain is needed. After the initial worker boot, run `gosu node node worker.js pair` in /app on the worker. Copy only the public key to NORA_BROWSER_PUBLIC_KEY on the app and redeploy it. Verify the hosted browser in Settings and check a project both before and after restart. Changes to the standalone worker require a separate deployment. Never mount a user's Chrome profile. No app API keys or other provider credentials belong on this service.
+
+## Alternative local development worker
 
 Use a dedicated training login with access limited to the training projects. Install Chrome and Node 24. From browser-worker run the following commands.
 

@@ -2567,8 +2567,10 @@ const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: a
 });
 
 const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
+const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
+require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, requireAuth, requireOperatorAuth});
 const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
-  browser:require('./src/runtime/browser-bridge').browserBridge(server),
+  browser:trainingBrowser,
   social:collaboration.social, personal:collaboration.personal,
   queue:enqueueDeferredJob, post:postScopedSlack, financial:containsFinancialContent, sources:collaboration.tutorialSources});
 
