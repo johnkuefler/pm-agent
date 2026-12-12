@@ -1,7 +1,7 @@
 'use strict';
 const {enabled,voicePolicy,guidance,cues}=require('./policy');
 const {valid}=require('../affect/judgment');
-const hold=' Approval of a part never authorizes a release. For suggested next steps favor reversible preparation. Keep holds intact. Never advise publishing, sending or launching without explicit approval of that specific step.';
+const hold=' Approval of a part never authorizes a release. For suggested next steps favor reversible preparation. Keep holds intact. Never advise publishing, sending or launching without explicit approval of that specific step. Silence means zero audio, even a polite acknowledgment is an interruption when someone is done. A turn boundary is never itself a request to speak.';
 function opening(level) {
   if(!enabled())return '';
   return ' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)

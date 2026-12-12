@@ -117,6 +117,27 @@ test('voice decisions come from the current acoustic turn only, including late a
   await delay(8);assert.deepEqual(observed,['work']);
 });
 
+test('small speech gaps preserve the final assessment, stale closing can only extend listening',async t=>{
+  const queue=[];
+  const f=fixture(input=>new Promise(resolve=>queue.push({input,resolve})),{acoustic:true});
+  t.after(f.reset);
+  const close={event:'routine',move:'close',initiative:false,focus:'current',issueIndex:-1};
+  f.resume(true);f.fragment('That');f.pause(false);await delay(10);
+  assert.equal(queue.length,0);
+  f.resume(false);f.fragment(' settles it.',0);f.pause(false);await delay(10);
+  assert.equal(queue.length,1);
+  f.resume(false);f.fragment(' One more',0);f.pause(false);await delay(10);
+  f.fragment(' question?',0);await delay(10);assert.equal(queue.length,1);
+  f.pause(true);await delay(10);
+  assert.equal(queue.length,2);
+  assert.match(queue[1].input.turn,/One more question/);
+  queue[0].resolve(close);await delay(10);
+  assert.equal(f.decision(),null);assert.equal(f.checkingClose(),true);
+  queue[1].resolve({...close,move:'work'});await delay(10);
+  assert.equal(f.decision().move,'work');assert.equal(f.checkingClose(),false);
+  f.resume(true);assert.equal(f.checkingClose(),false);
+});
+
 test('returning to an older issue uses its own risk and never crosses a reset', async t => {
   const results = [['setback',-1],['progress',-1],['resolved',1],['resolved',0]];
   const memories = [];
