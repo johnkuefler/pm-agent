@@ -7,7 +7,7 @@ const {createServer}=require('node:http');
 const WebSocket=require('ws');
 const {browserBridge}=require('../../src/runtime/browser-bridge');
 const {rehearse}=require('../../src/runtime/browser-session');
-const {network,samples}=require('../../browser-worker/teamwork');
+const {network,samples,prepareView}=require('../../browser-worker/teamwork');
 const {site}=require('../../browser-worker/settings');
 const {provision}=require('../../scripts/prepare-training-project');
 
@@ -90,5 +90,32 @@ test('a different view or control during capture invalidates the rehearsal',asyn
     const rpc=async cmd=>cmd.op==='open'?view:{...view,frames:[view.still],pointer:{x:40,y:5},...(cmd.capture?changed:{})};
     const run=await rehearse(rpc,'learn',(_,actions)=>actions.length?'finish':'List view',AbortSignal.timeout(3000));
     await assert.rejects(run.record(),/changed/);
+  }
+});
+test('an empty training Table recovers through the same project List only',async()=>{
+  const sample=samples.launch;
+  for(const mode of ['healthy','empty','wrong project','unexpected tab','missing task','wrong destination']){
+    let clicks=0,reads=0;
+    const task={waitFor:async()=>{
+      if(mode!=='healthy'&&(!clicks||mode==='missing task'))throw Object.assign(Error('no row'),{name:'TimeoutError'});
+    }};
+    const main={
+      innerText:async()=>mode==='wrong project'?'Other':sample.title,
+      getByText:(label,opts)=>{
+        assert.equal(opts.exact,true);
+        if(label===sample.task)return {first:()=>task};
+        assert.equal(label,'List');
+        return {filter:()=>({first:()=>({click:async()=>{clicks++;}})})};
+      }
+    };
+    const check=()=>prepareView(main,sample,()=>{
+      reads++;
+      if(clicks)return mode==='wrong destination'?'Board':'List';
+      return mode==='unexpected tab'?'Board':'Table';
+    });
+    if(mode==='empty'||mode==='healthy')assert.equal(await check(),mode==='empty');
+    else await assert.rejects(check());
+    assert.equal(clicks,['empty','missing task','wrong destination'].includes(mode)?1:0);
+    if(mode==='healthy')assert.equal(reads,0);
   }
 });

@@ -56,6 +56,7 @@ async function launch(key,state) {
           }
           if(!frames.length)frames.push(await snap());
         }else await wait(900);
+        await app.settle(label);
         await wait(400);
       }
       const {view,targets}=await app.controls();

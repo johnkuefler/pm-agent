@@ -24,7 +24,21 @@ function network(method,raw,document,sample){
 const views=['Table','List','Board'];
 const frequencies=['Daily','Every weekday (Mon-Fri)','Weekly','Monthly','Yearly','Every X days','On selected days'];
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// A fresh browser may open a Table shell without task rows. Prefer the
+// native List in the same project over relaxing capture rules for embeds.
+async function prepareView(main,sample,state){
+  const task=main.getByText(sample.task,{exact:true}).first();
+  try{await task.waitFor({timeout:8000});return false;}
+  catch(error){
+    if(error.name!=='TimeoutError'||state()!=='Table'||!(await main.innerText()).includes(sample.title))throw error;
+  }
+  await main.getByText('List',{exact:true}).filter({visible:true}).first().click({timeout:3500});
+  await task.waitFor({timeout:11000});
+  if(state()!=='List')throw Error('Unexpected training view');
+  return true;
+}
 function adapter(page,sample){
+  let tableUnavailable=false;
   const main=page.locator('main').first(),project='/app/projects/'+sample.id+'/tasks/';
   const task='/app/tasks/'+sample.taskId;
   const byId=id=>page.locator('[data-identifier="'+id+'"]').filter({visible:true}).first();
@@ -38,7 +52,7 @@ function adapter(page,sample){
   }
   async function start(){
     await page.goto(site+'/app/projects/'+sample.id,{waitUntil:'domcontentloaded',timeout:25000});
-    await main.getByText(sample.task,{exact:true}).first().waitFor({timeout:18000});
+    tableUnavailable=await prepareView(main,sample,state);
     // Some workspaces present an onboarding prompt after the app hydrates.
     const dismiss=page.locator('[data-identifier="ai-chat-promo-dialog-maybe-later"],[role=dialog] button:text-is("Dismiss")').filter({visible:true});
     await wait(4000);
@@ -51,7 +65,7 @@ function adapter(page,sample){
       }else stable=0;
     }
     if(stable<4)throw Error('Training page unavailable');
-    await page.mouse.move(600,360);
+    await page.mouse.move(2,2);
   }
   async function clip(){
     state();
@@ -72,7 +86,7 @@ function adapter(page,sample){
       // Reject unexpected text anywhere in the actual crop, including
       // floating portals. Only known training copy and UI labels can pass.
       const permitted=new Set((sample.title+' '+sample.list+' '+sample.task+' '+
-        'Press escape then tab leave editor to set repeat task menu cancel options future occurrences Loading close Expand Full screen off change Add choose a select date frequency create Apply priority None every weekday interval recurring in year next days week month years recurring show preview stop set Tasks Home Projects Table Feedback Tour Automate Dashboard List Board Timeline Time Finance Schedule More Search Filter Incomplete Completed All tasks Group Add task list lists Admin No active in this name Assignee Due date Priority Logged time Tags Log a tags Estimated Start timer Edit Details Custom fields Dependencies Integrations Proofs Subtasks subtask logs Files comment followers reminders description estimate L N NA '+
+        'Notify Press escape then tab leave editor to set repeat task menu cancel options future occurrences Loading close Expand Full screen off change Add choose a select date frequency create Apply priority None every weekday interval recurring in year next days week month years recurring show preview stop set Tasks Home Projects Table Feedback Tour Automate Dashboard List Board Timeline Time Finance Schedule More Search Filter Incomplete Completed All tasks Group Add task list lists Admin No active in this name Assignee Due date Priority Logged time Tags Log a tags Estimated Start timer Edit Details Custom fields Dependencies Integrations Proofs Subtasks subtask logs Files comment followers reminders description estimate L N NA '+
         'Ask AI about project Build your board stages to start moving through workflow custom Apply a set Repeat repeats Does repeat not When should it stop repeating end Ends on Preview Cancel Daily Every weekday Mon Fri selected days weekly monthly yearly weeks months years X only weekdays future occurrences dates occurrences frequency '+
         'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Wed Thu Fri Sat Sun January February March April May June July August September October November December Jan Feb Mar Apr May Jun Jul Aug Sep Sept Oct Nov Dec h m Today Tomorrow Yesterday hours minutes '+
         'LimeLight Learn creates unassigned practice tasks here No automated Fleet execution or client delivery').toLowerCase().match(/[a-z]+/g));
@@ -102,7 +116,7 @@ function adapter(page,sample){
     }
     const text=(name,root=page)=>root.getByText(name,{exact:true}).filter({visible:true});
     if(view!=='task'){
-      for(const v of views)if(view!==v)await offer(v+' view',text(v,main));
+      for(const v of views)if(view!==v&&!(v==='Table'&&tableUnavailable))await offer(v+' view',text(v,main));
       if(view!=='Board'){
         await offer('Open sample task',text(sample.task,main));
         await offer('Focus '+sample.list,text(sample.list,main));
@@ -127,6 +141,12 @@ function adapter(page,sample){
     }
     return {targets,box,view};
   }
-  return {start,controls,check,clip};
+  async function settle(label){
+    if(label==='Open sample task'){
+      await page.waitForURL(site+task,{timeout:5500});
+      await byId('td-toolbar-repeats-button').waitFor({timeout:4500});
+    }
+  }
+  return {start,controls,check,clip,settle};
 }
-module.exports={adapter,samples,network};
+module.exports={adapter,samples,network,prepareView};
