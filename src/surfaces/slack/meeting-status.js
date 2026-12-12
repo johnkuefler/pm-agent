@@ -19,15 +19,15 @@ function meetingStatus({ store, serialize, permitted, slack, statusReceipt, now 
       let ts = m.messageTs;
       try {
         if (!ts && m.clientMsgId) {
-          const method = m.origin.thread ? 'conversations.replies' : 'conversations.history';
+          const method = 'conversations.history';
           const page = await slack(method, { channel: m.origin.channel, oldest: String(m.created / 1000 - 1),
-            ...(m.origin.thread ? { ts: m.origin.thread } : {}), limit: 100 }, 'get').catch(() => null);
+            limit: 100 }, 'get').catch(() => null);
           ts = page?.messages?.find(message => message.client_msg_id === clientMsgId)?.ts;
         }
         if (!permitted(m.origin)) return;
         if (ts) await slack('chat.update', { ...payload, ts });
         else {
-          const receipt = await slack('chat.postMessage', { ...payload, thread_ts: m.origin.thread, client_msg_id: clientMsgId });
+          const receipt = await slack('chat.postMessage', { ...payload, client_msg_id: clientMsgId });
           ts = receipt.ts;
         }
         if (!ts) throw new Error('Slack did not acknowledge the status message.');

@@ -25,7 +25,7 @@ for(const [channel,thread] of [['D123',null],['D123','900.123'],['G1',null],['C2
     const f=setup(channel,thread);
     const job=JSON.parse(JSON.stringify(await f.bindJob()));
     assert.equal(await f.deliver(job,'result'),true);
-    assert.deepEqual(f.sent,[[channel,'result',f.target.thread_ts]]);
+    assert.deepEqual(f.sent,[[channel,'result',null]]);
   });
 }
 test('no alternate recipient on rejection, exception or missing receipt',async()=>{

@@ -99,7 +99,7 @@ test('scheduled Slack delivery posts once through the bot and completes the task
   assert.equal(first.body.ok, true);
   assert.equal(first.body.delivery.provider, 'slack_bot');
   assert.deepEqual(ctx.calls.deliveries, [{
-    channel: 'D123', text: 'Eight tasks are open.', threadTs: '1787768000.001',
+    channel: 'D123', text: 'Eight tasks are open.', threadTs: null,
   }]);
   assert.equal(ctx.getTasks()[0].status, 'done');
   assert.equal(ctx.getTasks()[0].delivery.ts, '1787769000.001');

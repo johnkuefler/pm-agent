@@ -171,8 +171,8 @@ function createAmbientBanter({ expression, participation, loadMarkers, mutateMar
         }, { strict: true });
         if (!reserved) return finish({ status: 'reply_limit' });
         // Keep a channel exchange inline, and an existing thread inside that same thread.
-        const receipt = gif ? await send(event.channel, reply, event.thread_ts, { gifId: gif.id })
-          : await send(event.channel, reply, event.thread_ts);
+        const receipt = gif ? await send(event.channel, reply, undefined, { gifId: gif.id })
+          : await send(event.channel, reply, undefined);
         await mutateMarkers(markers => { Object.assign(markers[STATE_KEY], {
           status: receipt?.ok ? 'sent' : 'delivery_uncertain', last_reply_ts: receipt?.ts || null,
           last_reply_gif_id: receipt?.gif_id || null,

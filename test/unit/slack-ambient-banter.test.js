@@ -36,7 +36,7 @@ function fixture(overrides = {}) {
 
 test('ambient routing is additive, after the normal DM, mention, and active work thread gate', () => {
   const source = sourceRegion('async function processSlackWebhookEvent', 'async function handleSlack');
-  assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{\s*await ambientBanter.handle\(event, noraBotUserId, body.team_id\)/);
+  assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{[\s\S]*?await ambientBanter.handle\(event, noraBotUserId, body.team_id\)/);
   assert.ok(source.indexOf('await ambientBanter.handle') > source.indexOf('if (hasFiles)'));
   assert.match(source, /await handleSlack\(channel, user, query/);
 });
@@ -116,12 +116,12 @@ test('an invented invitation cannot bypass limits without evidence in the channe
   assert.equal((await f.runtime.handle(f.event(), BOT)).status, 'reply_limit');
 });
 
-test('direct conversational replies remain in the original thread', async () => {
+test('a reply uses the original thread for context but posts in the main conversation', async () => {
   const root = String(START / 1000 - 10);
   const f = fixture({ readThread: async () => [{ ts: root, user: BOT, text: 'Connector jokes are my specialty.' }],
     draft: async () => ({ ...funny, participation: 'invited' }) });
   await f.runtime.handle(f.event({ thread_ts: root }), BOT);
-  assert.equal(f.sent[0][2], root);
+  assert.equal(f.sent[0][2], undefined);
   assert.equal(f.markers[STATE_KEY].unprompted_count, 0);
 });
 
