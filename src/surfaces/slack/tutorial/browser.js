@@ -51,4 +51,4 @@ async function review({clips,text,style,safe,ask=inspect,signal=AbortSignal.time
      !safe(steps.map(s=>s.heading+' '+s.line).join(' ')))return;
   return {kind:'browser',title,clips,headings:steps.map(s=>s.heading),lines:steps.map(s=>s.line)};
 }
-module.exports={walkthrough,review};
+module.exports={walkthrough,review,inspect,object};

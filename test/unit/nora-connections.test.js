@@ -82,7 +82,7 @@ test('operator route rejects ambient auth, plaintext and arbitrary instructions'
   process.env.NORA_API_KEY='fake-key';process.env.DASHBOARD_PASSWORD='test-operator';
   const calls=[];
   app.use(require('express').json());
-  registerConnections(app,{...auth,bridge:{watch:()=>({phase:'idle'}),ready:()=>true,run:fn=>fn(cmd=>{
+  registerConnections(app,{...auth,browserTasks:{list:async()=>[],decide:async()=>false},bridge:{watch:()=>({phase:'idle'}),ready:()=>true,run:fn=>fn(cmd=>{
     calls.push(cmd);return {accounts:[],nonce:'f'.repeat(48),spki:'A'.repeat(560),secret:'hidden'};
   })}});
   const server=app.listen(0,'127.0.0.1');
@@ -94,7 +94,11 @@ test('operator route rejects ambient auth, plaintext and arbitrary instructions'
   const headers={Authorization:'Bearer fake-key','Content-Type':'application/json'};
   assert.equal((await fetch(url,{headers})).status,401);
   assert.equal((await fetch(url+'/watch',{headers})).status,401);
+  assert.equal((await fetch(url+'/approvals',{headers})).status,401);
+  assert.equal((await fetch(url+'/approvals',{headers,method:'POST',body:'{}'})).status,401);
   headers['X-Nora-Operator-Token']=auth.createOperatorToken();
+  assert.deepEqual(await (await fetch(url+'/approvals',{headers})).json(),[]);
+  assert.equal((await fetch(url+'/approvals',{headers,method:'POST',body:'{}'})).status,409);
   const view=await fetch(url+'/watch',{headers});
   assert.equal(view.headers.get('cache-control'),'no-store');
   assert.deepEqual(await view.json(),{phase:'idle'});

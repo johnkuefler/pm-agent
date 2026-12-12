@@ -2568,7 +2568,9 @@ const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: a
 
 const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
-require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, requireAuth, requireOperatorAuth});
+const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
+  access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
+require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, requireAuth, requireOperatorAuth});
 const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
   browser:trainingBrowser,
   social:collaboration.social, personal:collaboration.personal,
@@ -2579,7 +2581,7 @@ const jobOutcome = require('./src/surfaces/slack/job-outcome');
 const assignments = require('./src/surfaces/slack/assignments').assignments({db,store:collaboration.store,
   bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent,
   agency:collaboration.agency,enabled:()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1'});
-const jobDelivery = jobReceipts({db,dispatch,validate:assignments.validate,render:job=>jobOutcome.render(job,renderJobResult)});
+const jobDelivery = jobReceipts({db,dispatch,validate:job=>jobOutcome.isBrowser(job)?browserTasks.validate(job):assignments.validate(job),render:job=>jobOutcome.render(job,renderJobResult)});
 async function deliverJobResult(job, { ok, result }) {
   if (job.origin?.request_ts) return jobDelivery.deliver(job.id);
   const output=jobOutcome.render({...job,status:ok?'done':'failed',result},renderJobResult);
@@ -2619,6 +2621,7 @@ async function processNextJob() {
   try {
     if (job.origin?.request_ts && !await authorizedJob(job.origin)) throw new Error('Audience authorization changed.');
     result = jobOutcome.isBrief(job) ? await assignments.execute(job)
+      : jobOutcome.isBrowser(job) ? await browserTasks.execute(job)
       : isVideo(job) ? await privateVideo.execute(job)
       : job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
       ? await TEAMWORK_TOOLS.find(t => t.definition.name === SUBTASK_MOVE_TOOL).execute(job.args || {}, { timeoutMs: DEFERRED_JOB_TIMEOUT_MS })
@@ -3637,6 +3640,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
     ?? await privateVideo.inbound(event, sourceAttestation)
+    ?? await browserTasks.handle(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)
     ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
@@ -3978,6 +3982,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const toolSetupStartedAt = Date.now();
     const toolDefs = [];
     const toolExecutors = {};
+    if (attachLiveTools && channelType==='im' && !calendarEdit) browserTasks.attach(toolDefs,toolExecutors,sourceAttestation,text);
     // Web search is attached only to direct operational turns.
     if (attachLiveTools && isDirect) toolDefs.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 3 });
     if (attachLiveTools && teamworkEnabled() && !calendarEdit) {

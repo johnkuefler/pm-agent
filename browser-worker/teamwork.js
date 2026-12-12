@@ -1,7 +1,7 @@
 'use strict';
 
 // This adapter grants individual UI affordances, never an action sequence.
-// The worker accepts no URLs, selectors, JavaScript, arbitrary text or writes.
+// The worker accepts no URLs, selectors, JavaScript, arbitrary text or general writes.
 const {site}=require('./settings');
 const samples={
   launch:{id:1732274,title:'Nora training | Website launch',list:'Launch week',taskId:41936171,task:'Check the contact form'},
@@ -86,7 +86,7 @@ function adapter(page,sample){
       // Reject unexpected text anywhere in the actual crop, including
       // floating portals. Only known training copy and UI labels can pass.
       const permitted=new Set((sample.title+' '+sample.list+' '+sample.task+' '+
-        'Notify Press escape then tab leave editor to set repeat task menu cancel options future occurrences Loading close Expand Full screen off change Add choose a select date frequency create Apply priority None every weekday interval recurring in year next days week month years recurring show preview stop set Tasks Home Projects Table Feedback Tour Automate Dashboard List Board Timeline Time Finance Schedule More Search Filter Incomplete Completed All tasks Group Add task list lists Admin No active in this name Assignee Due date Priority Logged time Tags Log a tags Estimated Start timer Edit Details Custom fields Dependencies Integrations Proofs Subtasks subtask logs Files comment followers reminders description estimate L N NA '+
+        'Low Medium High Notify Press escape then tab leave editor to set repeat task menu cancel options future occurrences Loading close Expand Full screen off change Add choose a select date frequency create Apply priority None every weekday interval recurring in year next days week month years recurring show preview stop set Tasks Home Projects Table Feedback Tour Automate Dashboard List Board Timeline Time Finance Schedule More Search Filter Incomplete Completed All tasks Group Add task list lists Admin No active in this name Assignee Due date Priority Logged time Tags Log a tags Estimated Start timer Edit Details Custom fields Dependencies Integrations Proofs Subtasks subtask logs Files comment followers reminders description estimate L N NA '+
         'Ask AI about project Build your board stages to start moving through workflow custom Apply a set Repeat repeats Does repeat not When should it stop repeating end Ends on Preview Cancel Daily Every weekday Mon Fri selected days weekly monthly yearly weeks months years X only weekdays future occurrences dates occurrences frequency '+
         'Monday Tuesday Wednesday Thursday Friday Saturday Sunday Mon Tue Wed Thu Fri Sat Sun January February March April May June July August September October November December Jan Feb Mar Apr May Jun Jul Aug Sep Sept Oct Nov Dec h m Today Tomorrow Yesterday hours minutes '+
         'LimeLight Learn creates unassigned practice tasks here No automated Fleet execution or client delivery').toLowerCase().match(/[a-z]+/g));
