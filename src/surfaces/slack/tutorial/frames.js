@@ -382,7 +382,7 @@ function navigation(j,p){
     }
     if(!after){
       const a=ease((p-.02)/.26)
-      const size=side?107:Math.min(88,Math.max(37,width(action.replace(/^Tab: /,''),15,'Med')/2+14))
+      const size=side?107:action.startsWith('Choose ')?149:Math.min(88,Math.max(37,width(action.replace(/^Tab: /,''),15,'Med')/2+14))
       alpha(a,()=>rect(hit.x-size,hit.y-19,size*2,38,9,'#ffb82716','#e69000',1.8))
       alpha(1-cl((p-.37)/.08),()=>pointer(hit.x+50*(1-a),hit.y+60*(1-a)))
     }
