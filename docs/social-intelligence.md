@@ -14,7 +14,22 @@ In a one-to-one Slack DM, ask Nora to make a short video and say who it is for a
 
 The current turn must be signed and the staff DM verified. The existing deferred worker receives a message reference and digest. It checks the original text and DM binding again before recording and sharing. A changed, deleted, or expired request cannot be fulfilled. The writer sees only that message and has no tools. Spoken words are checked against the script before rendering. A single private Slack attachment returns to the original DM. There is no automatic distribution step.
 
-The clip uses the meeting voice, six audio-driven avatar poses and a seasonal background. No second meeting session is opened. Railpack installs FFmpeg and Lato at runtime. For local rendering use FFmpeg with libx264, libass and WebP support. Slack needs files:write and im:history. Only an actual recording job incurs script and voice usage. The short clip format does not record screens, show live client data or replace individually produced demonstrations.
+The clip uses the meeting voice, six audio-driven avatar poses and a seasonal background. No second meeting session is opened. Railpack installs FFmpeg and Lato at runtime. For local rendering use FFmpeg with libx264, libass and WebP support. Slack needs files:write and im:history. Only an actual recording job incurs script and voice usage. Personal notes use a direct-to-camera layout. Tutorials use the same signed request, expression setting, queue, voice, approved avatar and private upload.
+
+## Tutorial videos in Slack
+
+In a new one-to-one DM, ask for an actual video and name the process. Examples include
+
+- "Can you make a video for the new PMs showing how to set up a repeating task in Teamwork?"
+- "Make me a quick Loom on how to schedule a Slack message for later."
+- "Make a training video about our kickoff process using the Confluence guide."
+- "Make a video showing how to prepare a brief. Start with a blank brief. Add the project goals. Bring it to kickoff for review."
+
+The first two examples animate sample interfaces based on [Teamwork’s repeating tasks guide](https://support.teamwork.com/projects/project-sections/working-with-repeating-tasks) and [Slack's desktop scheduling instructions](https://slack.com/help/articles/201457107-Send-schedule-and-draft-messages). The Teamwork example uses a daily repeat ending Friday. Neither lesson opens a browser, changes a task or sends a scheduled message. Update the illustration and timing in src/surfaces/slack/tutorial/frames.js when revising a built-in lesson.
+
+Other processes use an animated checklist with two to five narrated steps. Provide the steps as plain text or name a Confluence procedure. For Confluence the requester needs an existing DM resource grant and enabled knowledge retrieval. Nora checks up to three complete pages through the shared knowledge service, requires a supporting passage for each step from one matching page and independently reviews the whole sequence. Deleted, changed, partial, restricted or unverifiable sources block delivery. A page title is sufficient. Links, files and replies in threads cannot start recording. Review the private draft before sharing.
+
+Rendering uses an isolated local canvas process and FFmpeg with no provider credentials. Limits include two concurrent takes, two extra takes total, approximately 100 seconds of audio, 720p at 24 fps and 12 MB per file. Check the encoded streams, frame count, duration and full decode before private upload. The queue stores references and a digest, never the video, narration or Confluence body. Normal completion and errors clean up temporary files. The original request expires after 30 minutes. A restart or uncertain Slack receipt suppresses automatic reposts.
 
 ## Slack conversations
 

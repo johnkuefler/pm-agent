@@ -2568,7 +2568,8 @@ const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: a
 
 const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
-  queue:enqueueDeferredJob, post:postScopedSlack, financial:containsFinancialContent});
+  social:collaboration.social, personal:collaboration.personal,
+  queue:enqueueDeferredJob, post:postScopedSlack, financial:containsFinancialContent, sources:collaboration.tutorialSources});
 
 const {jobReceipts,requestJobId} = require('./src/runtime/job-receipts');
 const jobOutcome = require('./src/surfaces/slack/job-outcome');
@@ -3632,6 +3633,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     });
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
+    ?? await privateVideo.inbound(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)
     ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
