@@ -240,3 +240,114 @@ test('the social limit counts all recent turns even when only the latest exchang
   assert.equal(f.prompts.length,0);
   assert.equal(f.sent.length,0);
 });
+
+function groupRequest(text,overrides={}) {
+  const event={...base,channel:'C123',channel_type:'mpim',text};
+  delete event.thread_ts;
+  const calls=[];
+  const f=setup(event,{
+    identity:async id=>({id,fullMember:true,name:'Current Speaker'}),
+    readChannel:async()=>f.rows,
+    groupAssistant:{
+      scope:()=>({revision:'r1',resources:[],catalog:{},actions:[]}),
+      answer:async opts=>{calls.push(opts);return {text:'Try a hometown tour.'};},
+    },
+    decide:async packet=>{f.prompts.push(packet);return 'WORK';},
+    ...overrides,
+  });
+  f.rows.splice(0,2,
+    {user:'NORA',bot_id:'B',subtype:'file_share',files:[{url_private:'private-link'}],
+      text:'Here is the welcome video.',ts:String(Number(ts)-43200)},
+    {user:'U3',text:'Thank you for doing that.',ts:String(Number(ts)-42100)});
+  return {...f,event,calls};
+}
+
+test('an overnight group request after a video gets one main answer with the current speaker and no DM context',async()=>{
+  const f=groupRequest('Nora I liked that. Can you suggest a few ideas for a virtual team hangout?');
+  await Promise.all([f.run(),f.run()]);
+  assert.deepEqual(f.sent,[['C123','Try a hometown tour.']]);
+  assert.equal(f.prompts[0].groupDM,true);
+  assert.deepEqual(f.calls[0].groupSpeaker,{name:'Current Speaker'});
+  assert.deepEqual(f.calls[0].history,[{answer:'Here is the welcome video.'},
+    {question:'Thank you for doing that.',sameRequester:false}]);
+  assert.equal(f.edits[0].inboundText,'');
+  assert.ok(f.marks.some(r=>r.metadata.reason==='group_answer' && !r.response_text));
+});
+
+test('a name or Slack tag can start a cold group DM, even at zero emotion with social replies paused',async()=>{
+  for(const name of ['Nora','<@NORA>']){
+    const f=groupRequest(name+' can you draft a short invitation?',{
+      expression:()=>profiles[0],participation:{limited:async()=>true,mayRespond:()=>false},
+    });
+    f.rows.splice(0,2);
+    assert.equal(await f.run(),false);
+    assert.equal(f.sent.length,1);
+    assert.equal(f.prompts[0].allowBanter,false);
+    assert.deepEqual(f.calls[0].history,[]);
+    assert.ok(!f.calls[0].question.includes('<@'));
+  }
+});
+
+test('a short overnight follow-up can continue the group exchange, but side conversations stay quiet',async()=>{
+  const f=groupRequest('Why?');
+  await f.run();
+  assert.equal(f.sent.length,1);
+  const cold=groupRequest('Why?');
+  cold.rows[0].ts=String(Number(ts)-31*86400);
+  await cold.run();
+  assert.equal(cold.prompts.length,0);
+  const side=groupRequest('Lee, what did you think of Nora’s video?',{decide:async()=> 'SKIP'});
+  await side.run();
+  assert.equal(side.calls.length,0);
+  assert.equal(side.sent.length,0);
+});
+
+test('group answers never expose private grants, honor revocation and cannot inherit actions',()=>{
+  const {groupReadScope}=require('../../src/runtime/access-context');
+  const cfg={workspace:'T',actors:{U:{resources:['private','shared'],actions:['meet']}},
+    resources:{private:{title:'private'},shared:{title:'shared'}},channels:{}};
+  const o={team:'T',channel:'C',user:'U',direct:true};
+  assert.deepEqual(groupReadScope(cfg,o,true).catalog,{});
+  cfg.channels.C={resources:['shared'],actions:['meet']};
+  const scope=groupReadScope(cfg,o,true);
+  assert.deepEqual(scope.resources,['shared']);
+  assert.deepEqual(scope.catalog,{shared:cfg.resources.shared});
+  assert.deepEqual(scope.actions,[]);
+  assert.deepEqual(groupReadScope(cfg,o,false).resources,[]);
+  assert.deepEqual(groupReadScope(cfg,{...o,user:'other'},true).resources,[]);
+  assert.equal(groupReadScope(cfg,{...o,team:'other'},true),null);
+  cfg.actors.U.revoked=true;
+  assert.equal(groupReadScope(cfg,o,true),null);
+  cfg.actors.U.revoked=false;
+  cfg.channels.C.revoked=true;
+  assert.equal(groupReadScope(cfg,o,true),null);
+});
+
+test('group work rejects unsigned, altered, stale, restricted, automated, external and file requests',async()=>{
+  for(const change of [
+    f=>f.event.text='Nora please do something else',
+    f=>f.services.clock=()=>now+130000,
+    f=>f.services.identity=async id=>({id,fullMember:false}),
+    f=>f.services.identity=async()=>({id:'wrong',fullMember:true}),
+    f=>f.event.bot_id='B', f=>f.event.user_team='other', f=>f.event.files=[{}],
+    f=>f.services.readChannel=async()=>null, f=>f.services.groupAssistant.scope=()=>null,
+  ]){
+    const f=groupRequest('Nora can you help?');change(f);await f.run();
+    assert.equal(f.calls.length,0);assert.equal(f.sent.length,0);
+  }
+  const f=groupRequest('Nora can you help?');await f.run(null);
+  assert.equal(f.calls.length,0);
+});
+
+test('no group delivery after access or context changes, unverified writes, mentions or financial output',async()=>{
+  for(const change of [
+    f=>{f.services.groupAssistant.scope=()=>({revision:'r2'});return 'A suggestion.';},
+    f=>{f.rows[0].text='Edited.';return 'A suggestion.';},
+    f=>{f.rows.push({...base,ts:String(Number(ts)+1)});return 'A suggestion.';},
+    ()=> 'I created the Teamwork task.',()=> 'The fee is $400.',()=> '<!channel> Hello!',
+  ]){
+    const f=groupRequest('Nora can you create a Teamwork task?');
+    f.services.groupAssistant.answer=async()=>({text:change(f)});
+    await f.run();assert.equal(f.sent.length,0);
+  }
+});
