@@ -96,6 +96,8 @@ function adapter(page,sample){
         if(!node.nodeValue.trim()||!node.parentElement?.checkVisibility({visibilityProperty:true}))continue;
         range.selectNodeContents(node);
         if(!intersects(range.getBoundingClientRect()))continue;
+        if(['Press Escape, then Tab, to leave the editor','No tasks need to be completed before this task',
+          'Same day of the month','Same day of the week','End of each month'].includes(node.nodeValue.trim()))continue;
         if(/@|https?:|\$|[^\x00-\x7F\u2010-\u2026\u00a0\u00b7]/i.test(node.nodeValue)||
           (node.nodeValue.toLowerCase().match(/[a-z]+/g)||[]).some(w=>!permitted.has(w)))return false;
       }
@@ -127,7 +129,28 @@ function adapter(page,sample){
       if(await card.isVisible()){
         const choices=await Promise.all(frequencies.map(async f=>[f,await text(f).count()]));
         if(choices.filter(([,count])=>count).length>1){
-          for(const [f,count] of choices)if(count)await offer(f,text(f).last());
+          const list=page.getByRole('listbox').filter({hasText:'Every weekday'}).last();
+          const entries=await list.getByRole('option').all();
+          if(!entries.length){
+            for(const [f,count] of choices)if(count)await offer(f,text(f).last());
+          }else{
+            // Discover interval choices below the fold. Reveal the option in a
+            // separate, replayable shot before the learner sees it selected.
+            const names=await list.getByRole('option').allInnerTexts();
+            for(const [i,el] of entries.entries()){
+              const name=names[i]?.trim();
+              if(!frequencies.includes(name)&&!/^Every \d{1,2} (days|weeks|months)$/.test(name))continue;
+              await offer(name,el);
+              if(!targets.has(name)){
+                const anchor=await list.evaluate(e=>{
+                  const r=e.parentElement.getBoundingClientRect();
+                  return {x:r.right-12,y:r.top+r.height/2};
+                });
+                if(anchor.x>=box.x&&anchor.y>=box.y&&anchor.x<box.x+box.width&&anchor.y<box.y+box.height)
+                  targets.set('Scroll to '+name,{el,x:anchor.x-box.x,y:anchor.y-box.y,reveal:true});
+              }
+            }
+          }
         }else{
           await offer('Choose repeat frequency',byId('task-repeat-options-card-frequency'));
           await offer('Preview',text('Preview',card));

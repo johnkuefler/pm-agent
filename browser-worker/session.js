@@ -42,7 +42,8 @@ async function openContext(key,state,demo,exercise) {
     page.setDefaultTimeout(2200);
     await ctx.routeWebSocket('**/*',ws=>ws.close());
     const priority=workspace||exercise?null:require('./priority-action').priorityAction(page,sample);
-    await ctx.route('**/*',async route=>{
+    await ctx.route('**/*',route=>handleRoute(route).catch(()=>route.abort('failed').catch(()=>{})));
+    async function handleRoute(route){
       const req=route.request(),which=network(req.method(),req.url(),req.isNavigationRequest(),sample);
       if(work&&await work.route(route))return;
       if(demo&&which==='read'&&req.method()==='GET'&&!req.isNavigationRequest()){
@@ -71,7 +72,7 @@ async function openContext(key,state,demo,exercise) {
       if(priority?.allow(req))return route.continue();
       if(which==='local')return route.fulfill({json:{STATUS:'OK'}});
       return which==='read'?route.continue():route.abort('blockedbyclient');
-    });
+    }
     const app=work||(workspace?require('./workspace').workspace(page,demo):adapter(page,sample));
     let steps=0;
     async function snap(){
@@ -102,7 +103,8 @@ async function openContext(key,state,demo,exercise) {
         const {x,y,el,pointOnly}=action;
         pointer={x,y,pointOnly,terminal:action.terminal};
         await page.mouse.move(box.x+x,box.y+y,{steps:6});
-        if(workspace&&!pointOnly)await app.click(action,label);
+        if(action.reveal)await el.scrollIntoViewIfNeeded({timeout:2000});
+        else if(workspace&&!pointOnly)await app.click(action,label);
         else if(workspace)await page.mouse.move(1,1);
         else if(!pointOnly)await el.click({timeout:2300});
         // Record the actual transition, not just an illustration of it.

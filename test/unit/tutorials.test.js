@@ -291,6 +291,38 @@ test('public documentation requires a supported article and a fresh read before 
   }
 });
 
+test('signed public practice request replays privately and never falls back to a checklist',async t=>{
+  for(const mode of ['ok','offline','edited','rejected','changed','revoked']){
+    const f=fixture(t,'Make a short video showing how to type in <https://example.org/try> please.');
+    f.plan.intent='public';
+    let round=0,step=0;
+    f.deps.browser={ready:()=>mode!=='offline',run:fn=>fn(async cmd=>{
+      if(cmd.op==='studioOpen'){
+        assert.equal(cmd.url,'https://example.org/try');
+        round++;step=0;
+      }else{
+        assert.equal(cmd.op,'studioAct');
+        assert.equal(cmd.action.verb,step?'point':'type');
+        step++;
+      }
+      if(mode==='edited'&&round===2)f.event.edited={};
+      const revision=step?round===2&&mode==='changed'?'changed':'filled':'empty';
+      return {revision,still:'/9j/'+revision,controls:[]};
+    })};
+    f.deps.authorized=async()=>mode!=='revoked'||round<2;
+    f.deps.ask=async(_,d)=>d.actions?{approved:mode!=='rejected',title:'Try the editor',
+      step1:{heading:'Enter text',line:'Click in the editor and type Draft.'},
+      step2:{heading:'Check',line:'Look for Draft in the preview.'}}:
+      {verb:step?'point':'type',label:step?'Check text':'Enter text',value:step?'':'Draft',x:250,y:90,setup:false};
+    await f.enqueue();
+    assert.equal(f.jobs.length,1);assert.doesNotMatch(JSON.stringify(f.jobs),/example.org/);
+    await f.execute();
+    assert.equal(f.sent.length,mode==='ok'?1:0);
+    if(mode==='ok')assert.ok(f.sent[0].meta.studio);
+    assert.equal(f.calls.length,0);
+  }
+});
+
 test('browser recording is replayed and reviewed in a staff DM with no guide fallback',async t=>{
   for(const mode of ['ok','offline','revoked','edited','rejected','unsafe','changed']){
     const f=fixture(t,'Can you make a Teamwork video showing List view?');
@@ -305,7 +337,8 @@ test('browser recording is replayed and reviewed in a staff DM with no guide fal
     })};
     f.deps.authorized=async()=>mode!=='revoked'||cmds.length<2;
     f.deps.ask=async(_,data)=>data.options?{action:data.previousActionsInOrder.length?'finish':'List view'}:
-      {approved:mode!=='rejected',title:'List view',step1:{heading:'Switch',line:mode==='unsafe'?'$100':'Click List to switch views.'}};
+      {approved:mode!=='rejected',title:'List view',step1:{heading:'Switch',line:mode==='unsafe'?'$100':'Click List to switch views.'},
+        step2:{heading:'Check your view',line:'Look for the rows in List view.'}};
     await f.enqueue();
     const result=await f.execute();
     assert.equal(f.calls.length,0);
