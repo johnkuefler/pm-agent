@@ -34,7 +34,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
     }
     tile.dataset.portrait = 'true';
     report('');
-    tile.style.backgroundImage = 'url("/assets/approved-avatar/portrait.webp?v=holiday1")';
+    tile.style.backgroundImage = 'url("/assets/approved-avatar/portrait.webp?v=holiday2")';
     tile.style.backgroundSize = 'cover';
     tile.textContent = '';
     if (!animation) return;
@@ -47,10 +47,11 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
       showStatic();
     }
     const layer = document.createElement('div');
+    layer.style.visibility = 'hidden';
     tile.replaceChildren(layer);
     try {
       const loaded = await Promise.race([
-        import('/assets/approved-avatar/renderer.js?v=holiday1').then(async m => {
+        import('/assets/approved-avatar/renderer.js?v=holiday2').then(async m => {
           controller.signal.throwIfAborted();
           const instance = await m.createRenderer(layer, { signal: controller.signal, onFailure: fallback });
           if (version !== generation) { instance.dispose?.(); throw new Error('Replaced'); }
@@ -61,6 +62,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
       if (typeof loaded.setLevel !== 'function' || typeof loaded.setState !== 'function') throw new Error('Unsupported renderer');
       renderer = loaded;
       renderer.setState(state);
+      layer.style.visibility = 'visible';
       rendererChanged(renderer.kind);
     } catch {
       fallback();

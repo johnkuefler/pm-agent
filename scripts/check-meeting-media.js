@@ -13,11 +13,12 @@ const root = path.resolve(__dirname, '..');
   const files = { '/voice-agent': 'meeting-avatar.html', '/assets/js/meeting-portrait.js': 'public/js/meeting-portrait.js',
     '/assets/nora-profile.png': 'public/nora-profile.png',
     '/assets/approved-avatar/renderer.js': 'public/approved-avatar/renderer.js',
+    '/assets/approved-avatar/portrait.webp': 'public/approved-avatar/portrait.webp',
     '/assets/approved-avatar/nora.glb': 'public/approved-avatar/nora.glb' };
   const server = createServer(async (req,res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
     if (!files[pathname]) { res.writeHead(404).end(); return; }
-    const mime = { '.js':'application/javascript', '.png':'image/png', '.glb':'model/gltf-binary' };
+    const mime = { '.js':'application/javascript', '.png':'image/png', '.webp':'image/webp', '.glb':'model/gltf-binary' };
     res.setHeader('Content-Type', mime[path.extname(pathname)] || 'text/html');
     res.end(await fs.readFile(path.join(root, files[pathname])));
   });

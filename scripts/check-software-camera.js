@@ -14,7 +14,7 @@ async function run() {
     if (!address) {
       const express = require('express'), path = require('node:path'), app = express();
       app.use('/assets', express.static(path.resolve('public')));
-      app.get('/voice-agent', (_req, res) => res.sendFile(path.resolve('meeting-avatar.html')));
+      app.get('/voice-agent', (_req, res) => res.sendFile('meeting-avatar.html', { root: path.resolve('.') }));
       server = app.listen(0, '127.0.0.1');
       await new Promise(resolve => server.once('listening', resolve));
       address = 'http://127.0.0.1:' + server.address().port + '/voice-agent';
@@ -42,12 +42,14 @@ async function run() {
     });
     await page.goto(target.href);
     await page.waitForFunction(() => document.querySelector('#status').textContent === 'Listening' &&
-      document.querySelector('canvas.nora-model')?.width === 400);
+      document.querySelector('canvas.nora-model')?.width === 720);
     assert.equal(renderer, 'software-3d');
     const tile = page.locator('#avatar');
     // Compare the rendered canvas alone, excluding the speaking/muted tile styles.
     const canvas = tile.locator('canvas');
     await page.addStyleTag({ content: '#avatar { transform:none !important; transition:none !important; box-shadow:none !important; }' });
+    const preview = process.env.NORA_ZOOM_PREVIEW;
+    if (preview) await page.screenshot({ path: preview + '-listening.png' });
     const closed = await canvas.screenshot();
     const pcm = Buffer.alloc(24000 * 2 * 4);
     for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(9700*Math.sin(i*220*2*Math.PI/24000)), i*2);
@@ -56,10 +58,12 @@ async function run() {
     await page.waitForTimeout(200);
     // Keep tile geometry fixed so only mesh pixels contribute to this comparison.
     const open = await canvas.screenshot();
+    if (preview) await page.screenshot({ path: preview + '-speaking.png' });
     relay.send(JSON.stringify({ type: 'nora.mute', muted: true }));
     await page.waitForFunction(() => document.querySelector('#status').textContent.includes('Voice muted'));
     await page.waitForTimeout(160);
     const muted = await canvas.screenshot();
+    if (preview) await page.screenshot({ path: preview + '-muted.png' });
     assert.notDeepEqual(open, muted);
     assert.deepEqual(muted, closed);
     console.log('Software 3D initialized, playback changed the rendered mesh, and mute restored the closed pose.');

@@ -21,6 +21,7 @@ async function run() {
     const result = await page.evaluate(async () => {
       const { createRenderer } = await import('/assets/approved-avatar/renderer.js');
       const renderer = await createRenderer(document.querySelector('#stage'));
+      if (renderer.kind !== 'webgl-3d') throw Error('Pose baking requires WebGL');
       const source = document.querySelector('#stage canvas');
       const sheet = document.createElement('canvas');
       sheet.width = 6 * 448;
@@ -31,14 +32,18 @@ async function run() {
         renderer.setState('speaking');
         ctx.drawImage(source, i * 448, 0, 448, 448);
       }
-      renderer.dispose();
+      // Render the same neutral frame at camera resolution for loading or context loss.
+      // The Slack video strip is a separate asset.
+      source.style.width = source.style.height = '900px';
+      renderer.setState('listening');
       const portrait = document.createElement('canvas');
-      portrait.width = portrait.height = 448;
-      const portraitCtx = portrait.getContext('2d');
-      portraitCtx.fillStyle = '#5465a8';
-      portraitCtx.fillRect(0, 0, 448, 448);
-      portraitCtx.drawImage(sheet, 0, 0, 448, 448, 0, 0, 448, 448);
-      return { poses: sheet.toDataURL('image/webp', .92), portrait: portrait.toDataURL('image/webp', .92) };
+      portrait.width = portrait.height = 900;
+      const still = portrait.getContext('2d');
+      still.fillStyle = '#5568aa';
+      still.fillRect(0, 0, 900, 900);
+      still.drawImage(source, 0, 0);
+      renderer.dispose();
+      return { 'zoom-poses': sheet.toDataURL('image/webp', .95), portrait: portrait.toDataURL('image/webp', .96) };
     });
     for (const [name, data] of Object.entries(result)) {
       fs.writeFileSync(path.resolve('public/approved-avatar', name + '.webp'), Buffer.from(data.split(',')[1], 'base64'));
