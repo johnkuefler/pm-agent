@@ -1,6 +1,6 @@
 // Small WebGL renderer for Nora's packaged glTF 2.0 mesh. All attributes, textures and
 // expression targets live inside the GLB, which can also be opened in a standard 3D editor.
-const MODEL = new URL('./nora.glb?v=holiday1', import.meta.url);
+const MODEL = new URL('./nora.glb?v=holiday2', import.meta.url);
 const vertex = `
 attribute vec3 position;
 attribute vec3 normal;
@@ -11,7 +11,7 @@ uniform vec3 pivot;
 varying vec3 n;
 varying vec2 uv;
 void main() {
-  vec3 p = position + jawDelta * jawWeight + blinkDelta * blinkWeight;
+  vec3 p = position + jawDelta * jawWeight + blinkDelta * (blinkWeight * 1.1);
   mat3 ry = mat3(cos(yaw),0.,-sin(yaw), 0.,1.,0., sin(yaw),0.,cos(yaw));
   mat3 rx = mat3(1.,0.,0., 0.,cos(pitch),sin(pitch), 0.,-sin(pitch),cos(pitch));
   mat3 rz = mat3(cos(roll),sin(roll),0., -sin(roll),cos(roll),0., 0.,0.,1.);
@@ -19,13 +19,14 @@ void main() {
   p = rotation * (p - pivot) + pivot;
   p.y += breath;
   n = rotation * normal;
-  uv = texcoord;
+  // As the lid covers the iris, sample skin above the lash line.
+  uv = texcoord + vec2(0., max(-.0064, blinkDelta.y * .55) * blinkWeight);
   float scale = 2.27 / max(1., .84/aspect);
   float perspective = 1. - p.z * .29;
   gl_Position = vec4((p.x+.005)*scale/aspect, (p.y-.431)*scale, -p.z, perspective);
 }`;
 const fragment = `
-precision mediump float;
+precision highp float;
 varying vec3 n;
 varying vec2 uv;
 uniform sampler2D pigment;
@@ -35,11 +36,8 @@ void main() {
   vec3 nn = normalize(n);
   vec3 color = painted ? pow(texture2D(pigment, uv).rgb,vec3(2.2)) : base;
   float lit = max(dot(nn, normalize(vec3(-.46,.78,.85))),0.);
-  float rim = pow(1. - clamp(nn.z,0.,1.), 2.);
-  float sheen = pow(max(dot(nn, normalize(vec3(-.39,.52,1.))),0.), 24.);
-  float dark = 1. - smoothstep(.02, .4, color.r+color.g);
-  vec3 shaded = color * (.57 + .58*lit) + rim * vec3(.013,.016,.042)
-    + sheen * mix(vec3(.023,.020,.019),vec3(.007,.011,.022),dark);
+  // The portrait texture already contains studio lighting.
+  vec3 shaded = color * (.98 + .02 * lit);
   gl_FragColor = vec4(pow(max(shaded,vec3(0.)),vec3(1./2.2)),1.);
 }`;
 
@@ -80,7 +78,7 @@ function link(gl, resources) {
 // Hosted meeting cameras may have no GPU. These six poses come from this exact model.
 async function createPoseRenderer(layer, signal) {
   const image = new Image();
-  image.src = new URL('./poses.webp?v=holiday1', import.meta.url).href;
+  image.src = new URL('./zoom-poses.webp?v=holiday2', import.meta.url).href;
   await image.decode();
   signal?.throwIfAborted();
   const face = document.createElement('div');
@@ -107,7 +105,7 @@ async function createSoftwareRenderer(layer, signal, onFailure) {
   const canvas = document.createElement('canvas');
   canvas.className = 'nora-model';
   const surface = canvas.transferControlToOffscreen();
-  const worker = new Worker(new URL('./software-renderer.js?v=holiday1', import.meta.url), { type: 'module' });
+  const worker = new Worker(new URL('./software-renderer.js?v=holiday2', import.meta.url), { type: 'module' });
   let settled = false, disposed = false, timer, rejectInit;
   function dispose() {
     if (disposed) return;
@@ -151,7 +149,7 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
   canvas.className = 'nora-model';
   layer.className = 'nora-studio';
   layer.append(canvas);
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false });
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true });
   if (!gl) {
     canvas.remove();
     try { return await createSoftwareRenderer(layer, signal, onFailure); }
@@ -246,7 +244,7 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
     function draw(time, force = false) {
       if (disposed || (!force && time-last < 32)) return;
       last = time;
-      const ratio = Math.min(devicePixelRatio || 1, 1.5, 1024/Math.max(canvas.clientWidth,canvas.clientHeight,1));
+      const ratio = Math.min(devicePixelRatio || 1, 1.5, 1254/Math.max(canvas.clientWidth,canvas.clientHeight,1));
       const w = Math.max(1, Math.round(canvas.clientWidth*ratio)), h = Math.max(1, Math.round(canvas.clientHeight*ratio));
       if (canvas.width !== w || canvas.height !== h) { canvas.width=w; canvas.height=h; }
       gl.viewport(0,0,w,h);
@@ -261,7 +259,7 @@ export async function createRenderer(layer, { signal, onFailure } = {}) {
       for (const p of parts) {
         const moving = p.head ? idle : 0;
         gl.uniform3f(u.pivot,0,.355,-.025);
-        gl.uniform1f(u.yaw, moving*(.045*Math.sin(t*.75) + (state === 'thinking' ? -.085 : 0)));
+        gl.uniform1f(u.yaw, moving*(.023*Math.sin(t*.75) + (state === 'thinking' ? -.018 : 0)));
         gl.uniform1f(u.pitch, moving*(.016*Math.cos(t*.8) + (state === 'listening' ? -.012 : 0)));
         gl.uniform1f(u.roll, moving*.012*Math.sin(t*.6));
         gl.uniform1f(u.breath, idle*.0018*Math.sin(t*1.45));

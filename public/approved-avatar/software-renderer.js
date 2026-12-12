@@ -1,7 +1,7 @@
 // Rasterize the packaged Nora mesh on a worker so camera rendering cannot stall meeting audio.
-import { unpack, expressionPosition } from './renderer.js?v=holiday1';
+import { unpack, expressionPosition } from './renderer.js?v=holiday2';
 
-const width = 400, height = 400;
+const width = 720, height = 720;
 let frame, depth, paint, texture, ctx, parts, still, state = 'listening', level = 0;
 const started = performance.now();
 
@@ -14,7 +14,7 @@ function attribute(model, raw, index) {
 }
 
 async function prepare(canvas) {
-  const response = await fetch(new URL('./nora.glb?v=holiday1', import.meta.url));
+  const response = await fetch(new URL('./nora.glb?v=holiday2', import.meta.url));
   if (!response.ok) throw new Error('Avatar mesh unavailable');
   const { model, raw } = unpack(await response.arrayBuffer());
   const image = model.images[0];
@@ -31,7 +31,7 @@ async function prepare(canvas) {
     for (const prim of mesh.primitives) {
       const get = index => attribute(model, raw, index);
       const pos = get(prim.attributes.POSITION), material = model.materials[prim.material].pbrMetallicRoughness;
-      parts.push({ pos, index: get(prim.indices), normal: get(prim.attributes.NORMAL), uv: get(prim.attributes.TEXCOORD_0),
+      parts.push({ pos, index: get(prim.indices), normal: get(prim.attributes.NORMAL), restUV: get(prim.attributes.TEXCOORD_0), uv: new Float32Array(pos.length / 3 * 2),
         jawDelta: get(expressionPosition(mesh, prim, 'jawOpen')), blinkDelta: get(expressionPosition(mesh, prim, 'blink')),
         head: head.children.includes(id),
         base: material.baseColorFactor.slice(0,3).map(v => 255 * Math.pow(v, 1/2.2)), textured: !!material.baseColorTexture,
@@ -46,18 +46,23 @@ async function prepare(canvas) {
 
 function project(part, seconds) {
   const move = !still && state !== 'disconnected' && part.head;
-  const yaw = (move ? .045*Math.sin(seconds*.75) - (state==='thinking' ? .085 : 0) : 0);
+  const yaw = (move ? .023*Math.sin(seconds*.75) - (state==='thinking' ? .018 : 0) : 0);
   const pitch = move ? .016*Math.cos(seconds*.8) - (state==='listening' ? .012 : 0) : 0;
   const roll = move ? .012*Math.sin(seconds*.6) : 0;
   const cy=Math.cos(yaw), sy=Math.sin(yaw), cx=Math.cos(pitch), sx=Math.sin(pitch), cz=Math.cos(roll), sz=Math.sin(roll);
   const blink = move ? Math.max(0, 1 - Math.abs((seconds+2.5)%4.9-.13)/.13) : 0;
   const jaw = state==='speaking' ? Math.min(1,level*1.55) : 0;
   const breath = still ? 0 : .0018*Math.sin(seconds*1.45);
-  const { pos, normal, jawDelta, blinkDelta, projected } = part;
+  const { pos, normal, jawDelta, blinkDelta, projected, restUV, uv } = part;
+  // Match the WebGL eyelid correction before interpolating across triangles.
+  for (let i=0, k=0; i<pos.length; i+=3, k+=2) {
+    uv[k] = restUV[k];
+    uv[k+1] = restUV[k+1] + (blinkDelta ? Math.max(-.0064, blinkDelta[i+1]*.55)*blink : 0);
+  }
   for (let i=0, out=0; i<pos.length; i+=3, out+=4) {
-    const x = pos[i] + (jawDelta ? jawDelta[i]*jaw : 0) + (blinkDelta ? blinkDelta[i]*blink : 0);
-    const y = pos[i+1] + (jawDelta ? jawDelta[i+1]*jaw : 0) + (blinkDelta ? blinkDelta[i+1]*blink : 0) - .355;
-    const z = pos[i+2] + (jawDelta ? jawDelta[i+2]*jaw : 0) + (blinkDelta ? blinkDelta[i+2]*blink : 0) + .025;
+    const x = pos[i] + (jawDelta ? jawDelta[i]*jaw : 0) + (blinkDelta ? blinkDelta[i]*blink*1.1 : 0);
+    const y = pos[i+1] + (jawDelta ? jawDelta[i+1]*jaw : 0) + (blinkDelta ? blinkDelta[i+1]*blink*1.1 : 0) - .355;
+    const z = pos[i+2] + (jawDelta ? jawDelta[i+2]*jaw : 0) + (blinkDelta ? blinkDelta[i+2]*blink*1.1 : 0) + .025;
     const rx=cy*x+sy*z, rz=-sy*x+cy*z, ry=cx*y-sx*rz, pz=sx*y+cx*rz-.025;
     const perspective=1/(1-pz*.29);
     projected[out] = (.5+(cz*rx-sz*ry+.005)*1.135*perspective)*width;
@@ -65,8 +70,16 @@ function project(part, seconds) {
     projected[out+2] = pz*perspective;
     const nx=normal[i], ny=normal[i+1], nz=normal[i+2];
     const light=Math.max(0, -.36*(cy*nx+sy*nz)+.62*ny+.68*(-sy*nx+cy*nz));
-    projected[out+3] = Math.pow(.57+.58*light,1/2.2);
+    projected[out+3] = Math.pow(.98+.02*light,1/2.2);
   }
+}
+
+// Bilinear sampling keeps the knit and hair stable during subpixel motion.
+function sample(tex, offset, stride, u, v) {
+  const a = tex[offset] + u * (tex[offset+4] - tex[offset]);
+  offset += stride;
+  const b = tex[offset] + u * (tex[offset+4] - tex[offset]);
+  return a + v * (b - a);
 }
 
 function rasterize(part) {
@@ -92,9 +105,11 @@ function rasterize(part) {
         let r=base[0], g=base[1], blue=base[2];
         if (textured) {
           const u=wa*uv[ia*2]+wb*uv[ib*2]+wc*uv[ic*2], v=wa*uv[ia*2+1]+wb*uv[ib*2+1]+wc*uv[ic*2+1];
-          const tx=Math.max(0,Math.min(tw-1,Math.floor(u*tw))), ty=Math.max(0,Math.min(th-1,Math.floor(v*th)));
-          const offset=(ty*tw+tx)*4;
-          r=tex[offset]; g=tex[offset+1]; blue=tex[offset+2];
+          const tx=Math.max(0,Math.min(tw-1.001,u*tw-.5)), ty=Math.max(0,Math.min(th-1.001,v*th-.5));
+          const left=Math.floor(tx), top=Math.floor(ty), offset=(top*tw+left)*4;
+          r=sample(tex,offset,tw*4,tx-left,ty-top);
+          g=sample(tex,offset+1,tw*4,tx-left,ty-top);
+          blue=sample(tex,offset+2,tw*4,tx-left,ty-top);
         }
         const dst=pixel*4;
         paint[dst]=r*light; paint[dst+1]=g*light; paint[dst+2]=blue*light; paint[dst+3]=255;

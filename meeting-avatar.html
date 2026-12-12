@@ -36,19 +36,22 @@
     .name { font-size: clamp(30px, 5vw, 52px); font-weight: 700; letter-spacing: -0.03em; }
     .status { font-size: clamp(16px, 2.5vw, 24px); color: #c9c4d8; }
     .identity:has(.avatar[data-portrait]) {
-      width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center;
-      justify-content: flex-end; gap: 5px; padding: 0 16px max(12px, 2.4vh);
-      background: radial-gradient(ellipse at 46% 30%, #28366b, #101935 62%, #090f24);
+      --studio: #5568aa;
+      position: relative; width: 100%; height: 100%; overflow: hidden;
+      background: var(--studio);
+      align-content: start; justify-items: start; gap: 0;
+      padding: 2.6vmin;
     }
     .avatar[data-portrait] {
-      width: min(88vw, 79vh, 720px); height: min(88vw, 79vh, 720px); flex: 0 0 auto;
-      border: 0; overflow: hidden; border-radius: 50%; transform: none; margin-bottom: 8px;
-      box-shadow: 0 0 0 1px #7584be55, 0 14px 50px #05091966;
+      position: absolute; bottom: 0; left: 50%; translate: -50% 0;
+      width: min(100vh, 145vw); height: min(100vh, 145vw);
+      border: 0; border-radius: 0; transform: none; transition: none;
+      background: var(--studio); box-shadow: none;
     }
     .avatar[data-portrait] > div, .nora-model { display: block; width: 100%; height: 100%; }
     .nora-poses {
       width: 100%; height: 100%;
-      background: url('/assets/approved-avatar/poses.webp?v=holiday1') left center / 600% 100% no-repeat;
+      background: url('/assets/approved-avatar/zoom-poses.webp?v=holiday2') left center / 600% 100% no-repeat;
       transform-origin: center bottom;
     }
     @media (prefers-reduced-motion: no-preference) {
@@ -57,26 +60,32 @@
       }
       @keyframes nora-breathe { to { transform: translateY(.35%) rotate(.35deg); } }
     }
-    .nora-studio {
-      background: radial-gradient(circle at 30% 29%, #f5d4b5 0%, #efcfb6 21%, transparent 21.2%),
-        radial-gradient(ellipse at 81% 94%, #8882d2, transparent 56%),
-        linear-gradient(135deg, #7383c8, #455a9d 62%, #394071);
+    .nora-studio { background: var(--studio); }
+    .identity:has([data-portrait]) .caption {
+      position: relative; color: white; background: rgb(18 29 67 / 66%);
+      padding: 1.1vmin 1.6vmin; border-radius: 1.4vmin;
+      max-width: 32vmin; display: grid; gap: .4vmin;
     }
-    .identity:has(.avatar[data-portrait]) .name { font-size: clamp(17px, 3.8vh, 34px); }
-    .identity:has(.avatar[data-portrait]) .status { font-size: clamp(12px, 2.45vh, 20px); text-align: center; }
-    @media (max-height: 270px) {
-      .avatar[data-portrait] { width: min(76vw, 64vh); height: min(76vw, 64vh); margin: 0; }
+    .identity:has([data-portrait]) .name { font-size: 2.65vmin; font-weight: 600; }
+    .identity:has([data-portrait]) .status { font-size: 2.2vmin; color: #eef3ff; }
+    .identity:has([data-portrait]) button { font-size: 2.2vmin; }
+    .caption { display: contents; }
+    @media (max-aspect-ratio: 1/1) {
+      .identity:has([data-portrait]) { align-content: end; }
+      .identity:has([data-portrait]) .caption { max-width: 55vmin; }
     }
   </style>
 </head>
 <body>
   <main class="identity" aria-label="Nora, meeting assistant">
     <div id="avatar" class="avatar" aria-hidden="true">N</div>
-    <div class="name">Nora · AI assistant</div>
-    <button id="retry" type="button" hidden>Retry voice connection</button>
-    <div id="status" class="status">Joining the conversation</div>
+    <div class="caption">
+      <div class="name">Nora · AI assistant</div>
+      <button id="retry" type="button" hidden>Retry voice connection</button>
+      <div id="status" class="status">Joining the conversation</div>
+    </div>
   </main>
-  <script src="/assets/js/meeting-portrait.js?v=holiday1"></script>
+  <script src="/assets/js/meeting-portrait.js?v=holiday3"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');
@@ -92,6 +101,7 @@
     let captureContext;
     let playbackContext;
     let playbackEnd = 0;
+    let lastSource, finishSpeech;
     let reconnectAttempt = 0;
     let muted = true;
     let captureStream, activeAttempt, reconnectTimer;
@@ -165,6 +175,8 @@
     }
 
     function stopPlayback() {
+      clearTimeout(finishSpeech);
+      lastSource = null;
       portrait.silence();
       analyser = null;
       playbackEnd = 0;
@@ -195,13 +207,20 @@
       // does not turn into gaps between syllables. Yield and mute still clear it.
       const clock = playbackContext.currentTime;
       const startAt = playbackEnd > clock ? playbackEnd : clock + 0.1;
+      clearTimeout(finishSpeech);
+      lastSource = source;
       source.start(startAt);
       playbackEnd = startAt + buffer.duration;
       setStatus('Speaking', 'speaking');
       source.onended = () => {
-        if (playbackContext && playbackContext.currentTime >= playbackEnd - 0.04) {
-          voiceStatus();
-        }
+        // Keep the last syllable visible until the delayed mouth catches up.
+        // Only the last source can finish this phrase. Mute and yield bypass the delay.
+        if (source !== lastSource) return;
+        finishSpeech = setTimeout(() => {
+          if (source !== lastSource) return;
+          lastSource = null;
+          if (avatarEl.classList.contains('speaking')) voiceStatus();
+        }, MOUTH_OFFSET_MS);
       };
     }
 
