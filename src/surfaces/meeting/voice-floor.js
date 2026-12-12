@@ -14,13 +14,13 @@ function pauseFor(words, fallback) {
   if (/\b(?:let me (?:think|see|finish)|give me (?:a (?:second|moment)|a sec)|hang on|hold on|one second|i'm thinking)$/.test(tail)) return 3500;
   if (/\b(?:um+|uh+|erm+|and|or|but|because|if|so|then|the|a|to|with|for|about|like|actually|first|second|third|next up|number (?:one|two|three))$/.test(tail)
     || /(?:\b(?:first|second|firstly|secondly|number (?:one|two))[, :]|\b(?:two|three|four|[234]) (?:things|questions|items)\b)/.test(tail) && !/[?]$/.test(tail)) return 2200;
-  if (tail.endsWith('?') || /\b(?:that's (?:it|all)|what do you think|over to you)$/.test(tail)) return 820;
+  if (tail.endsWith('?')) return 820;
   return fallback;
 }
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, endTurn, resume, pause, interrupt, now = Date.now, pauseMs = 1080 }) {
+function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
@@ -78,9 +78,8 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, interrupt, no
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
     }
-    // Spend the existing listening pause on interpretation. Never hold
-    // queued output waiting for the classifier or for late ASR.
-    if (holding && !paused && quietMs>=150) {paused=true;pause?.();}
+    if (holding && !paused && quietMs>=180) {paused=1;pause?.(false);}
+    if (holding && paused===1 && quietMs>=900) {paused=2;pause?.(true);}
     if (voiced && now() - lastDelivery < 500) {
       stats.yields++;
       send({ type: 'nora.yield' });
@@ -90,7 +89,8 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, interrupt, no
     // The two streams aren't frame-aligned. A candidate beginning on the
     // caller's final syllable is intact. Continuing human speech supersedes it.
     if (voiced && onset !== null && inputMs - quietMs - onset > 220) discard();
-    const threshold = holding ? pauseFor(words, pauseMs) : pauseMs;
+    const normal = holding ? pauseFor(words, pauseMs) : pauseMs;
+    const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
       // Count the pause even if the caller continues and finishes with a question.
       stats.extendedPauses++;

@@ -30,9 +30,15 @@ async function appraiseMeetingEvent({apiKey,prior,issues=prior?[{anchor:prior}]:
 
 function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, lifetimeMs = 60000, now = Date.now }) {
   let issues = [], turnContext = [], state = 'steady', words = '', lastEnd = -1;
-  let settle, expiry, pending, generation = 0, count = 0, turnCalls = 0;
+  let settle, expiry, generation = 0, count = 0, turnCalls = 0;
+  const pending=new Set();
+  function cancel() {
+    for(const request of pending)request.abort();
+    pending.clear();
+  }
   const starts = [];
   let paused=!acoustic, lastRequest=-1, decision=null, previousRisk=false;
+  let settled=!acoustic, possibleClose=false;
 
   function express(next, openRisk = false) {
     if (state === next && previousRisk === openRisk) return;
@@ -44,13 +50,15 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     generation++;
     clearTimeout(settle);
     clearTimeout(expiry);
-    pending?.abort();
+    cancel();
     issues = [];
     turnContext = [];
     words = '';
     lastEnd = -1;
     decision=null;
     paused=!acoustic;
+    settled=!acoustic;
+    possibleClose=false;
     turnCalls = 0;
     express('steady');
   }
@@ -62,16 +70,21 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     starts.push(now());
     count++;
     turnCalls++;
-    pending?.abort();
+    if(!acoustic)cancel();
     const request = new AbortController();
-    pending = request;
+    pending.add(request);
     const deadline = setTimeout(() => request.abort(), 3500);
     try {
       const recent = turnContext.filter(issue => now() - issue.at < lifetimeMs);
       const result = await classify({ prior: recent[0]?.turn || null, issues: recent.map(({ anchor, turn }) =>
         anchor === turn ? { anchor } : { anchor, latest: turn }), turn, signal: request.signal });
-      if (request.signal.aborted || revision !== generation || !available() || !events.includes(result?.event)
+      if (request.signal.aborted || !available() || !events.includes(result?.event)
           || !Number.isInteger(result.issueIndex) || result.issueIndex < -1 || result.issueIndex >= recent.length) return;
+      // A caption can finish after the sound stops. Only the most recent
+      // revision can suppress speech. A plausible closing can buy one short
+      // pause for the revised assessment, never a veto over a question.
+      if(!decision && valid(result))possibleClose=['close','pause'].includes(result.move);
+      if (revision!==generation)return;
       if(valid(result)) {
         decision=result;
         onDecision?.(result);
@@ -93,7 +106,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
         express(next, openRisk);
       }
     } catch { /* A slow or unavailable classifier must never block speech. */ }
-    finally { clearTimeout(deadline); if (pending === request) pending = null; }
+    finally { clearTimeout(deadline); pending.delete(request); }
   }
   function hear(event) {
     if (!available() || typeof event.delta !== 'string' || !Number.isFinite(event.end_ms)) return;
@@ -104,8 +117,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
       return;
     }
     if (event.end_ms < lastEnd) return;
-    if (lastEnd < 0 || event.start_ms - lastEnd > 1800) {
-      pending?.abort();
+    if (lastEnd < 0 || (!acoustic && event.start_ms - lastEnd > 1800)) {
+      cancel();
       words = '';
       turnContext = issues;
       turnCalls = 0;
@@ -113,6 +126,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     }
     lastEnd = event.end_ms;
     words = (words + event.delta).slice(-700);
+    const punctuation=acoustic && /^[.,!…]+$/.test(event.delta.trim());
+    if(punctuation && !/[.!…]/.test(event.delta))return;
+    if(punctuation && turnCalls)return;
     decision=null;
     generation++;
     clearTimeout(settle);
@@ -121,7 +137,12 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     schedule();
   }
   function schedule() {
-    if(!paused || !words.trim())return;
+    if(!words.trim())return;
+    const clause=acoustic && /[.!?…]$/.test(words.trim());
+    if(!paused)return;
+    // Brief gaps often occur before the caption has caught up to the audio.
+    // Save both attempts when there is only a tiny fragment to interpret.
+    if(!settled && (turnCalls || (!clause && words.trim().length<12)))return;
     const revision=generation;
     clearTimeout(settle);
     settle=setTimeout(()=>void assess(words.trim(),revision),settleMs).unref();
@@ -129,14 +150,17 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   // Audio boundaries revoke earlier results even before the next ASR token.
   function resume(newTurn) {
     paused=false;
+    settled=!acoustic;
+    if(newTurn)possibleClose=false;
     decision=null;
     generation++;
-    pending?.abort();
+    if(newTurn)cancel();
     clearTimeout(settle);
     if(newTurn) {words='';turnContext=issues;turnCalls=0;lastEnd=-1;}
   }
-  function pause() {paused=true;schedule();}
-  return {hear,reset,resume,pause,decision:()=>decision};
+  // Reserve the second attempt for sustained silence, never a mid-word gap.
+  function pause(final=true) {paused=true;settled=final;schedule();}
+  return {hear,reset,resume,pause,decision:()=>decision,checkingClose:()=>possibleClose && !decision};
 }
 
 module.exports = { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery };

@@ -33,7 +33,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,sig
     ' First identify the operation in the latest message. Any request to change records, send, schedule, reschedule, move or perform work takes precedence as change_requested. Use lookup_requested for external facts and calendar availability. individual_item for one deliverable, one project, or narrowing the next step on an existing topic. other_person for anyone else. personal_task_list ONLY for an actual request to choose across the speaker’s work queue (move prioritize), including a general first step when overloaded with unspecified work. none for everything else, especially quotes, distress alone and hypotheticals. Never infer a request from earlier turns. Any follow-up question needing live facts or dates must be work, even after thanks.');
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({model:'gpt-5.4-mini',store:false,reasoning_effort:'none',max_completion_tokens:90,
+    body:JSON.stringify({model:voice?'gpt-5.4-nano':'gpt-5.4-mini',store:false,reasoning_effort:'none',max_completion_tokens:90,
       messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(dialogue)}],
       response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema:{
         type:'object',additionalProperties:false,properties,required:Object.keys(properties)

@@ -28,6 +28,19 @@ test('speech cues adjust the pause on the audio clock and late cues cannot reope
   }
 });
 
+test('only a tentative closing extends the normal pause, never a question, and the hold is bounded',()=>{
+  for(const [text,checking,ms] of [['question?',true,820],['another turn',false,1080],['closing',true,2040]]) {
+    const sent=[],phases=[];
+    const floor=createVoiceFloor({current:()=>true,send:e=>sent.push(e),pause:final=>phases.push(final),checkingClose:()=>checking});
+    floor.input(packet(900));floor.hear(text);
+    floor.output({type:'session.output_transcript.delta',delta:'answer'});
+    floor.input(packet(0,ms-20));
+    assert.deepEqual(sent,[]);
+    floor.input(packet(0));assert.equal(sent.length,1);
+    assert.deepEqual(phases,ms<900?[false]:[false,true]);
+  }
+});
+
 test('a caller resuming after a thinking pause invalidates the tentative opening', () => {
   const sent = [];
   const floor = createVoiceFloor({current:()=>true, send:e=>sent.push(e)});
