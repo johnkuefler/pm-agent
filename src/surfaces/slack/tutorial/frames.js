@@ -4,7 +4,7 @@
 // 1920 by 1080 design grid, including the cursor and caption safe area.
 const {createCanvas,loadImage,Path2D}=require('@napi-rs/canvas')
 const fs=require('node:fs'),{spawn}=require('node:child_process'),{once}=require('node:events')
-const {kind,title,headings,markers,clips,chapters,captions,level,workspace}=JSON.parse(fs.readFileSync('frames.json','utf8'))
+const {kind,title,headings,markers,clips,chapters,captions,level,workspace,examples}=JSON.parse(fs.readFileSync('frames.json','utf8'))
 const fontSpec=(size,font)=>({Black:900,Bold:700,Med:600,Reg:400}[font]||400)+' '+size+'px "Lato", "Segoe UI", sans-serif'
 const W=1920,H=1080,pi=Math.PI,canvas=createCanvas(1280,720)
 let g=canvas.getContext('2d'), t=0, n=0
@@ -270,7 +270,7 @@ function guide(step,p){
   label(step,'Step '+(step+1)+' of '+chapters.length)
   shade(36,12,()=>rect(73,120,1640,785,30,paper))
   rect(73,120,560,785,30,'#e7edff')
-  text('YOUR CHECKLIST',126,212,24,'Black',tw)
+  text('ILLUSTRATED GUIDE',126,212,24,'Black',tw)
   headings.forEach((h,i)=>{
     const y=326+i*108
     if(step===i)rect(104,y-42,502,82,20,paper)
@@ -281,7 +281,11 @@ function guide(step,p){
   })
   const h=headings[step],u=ease(p*7)
   move(684,0,()=>{
-    text('0'+(step+1),0,252,80,'Black',tw)
+    if(examples?.[step]){
+      text('EXAMPLE',0,200,23,'Black',teal)
+      rect(0,236,803,78,14,'#e0f9f3')
+      text(examples[step],24,275,32,'Bold',teal,'left',750)
+    }else text('0'+(step+1),0,252,80,'Black',tw)
     text(h,0,371,59,'Bold',ink,'left',871)
     rect(0,426,750*u+1,7,3,sea)
     let line='',y=522
@@ -452,11 +456,12 @@ function browser(j,p){
   const {pointer:hit}=clips[j],starts=clips[j-1]?.pointer||{x:95,y:460}
   const k=1490/1184
   const x=66,y=119
-    const index=Math.floor(cl((p-.34)/.24)*(images.length-1))
+    const index=images.length===2?Number(p>=.39):Math.floor(cl((p-.34)/.24)*(images.length-1))
   shade(36,14,()=>rect(x,y,1490,620*k,24,paper))
   group(()=>{
     rect(x,y,1490,620*k,24);g.clip()
     g.translate(x,y);g.scale(k,k)
+    if(hit.still){g.drawImage(images[0],0,0,1184,620);return}
     const focus=cl((p-.04)/.29)*cl((1-p)/.19)
       const zoom=1+ease(focus)*(hit.pointOnly?.63:.44)
       const anchorX=hit.pointOnly?cl((hit.x-285)/610)*1184:hit.x

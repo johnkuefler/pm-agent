@@ -11,12 +11,19 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   social,personal,browser,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {
   const safe=text=>typeof text==='string' && text.length<=1600 && !financial(text)
     && !/(?:https?:|www\.|[<>@\\{}]|\b(?:password|passcode|secret|token|api key)\b)/i.test(text);
+  const requestSafe=text=>{
+    if(safe(text))return true;
+    if(typeof text!=='string'||text.length>1600||financial(text))return false;
+    const page=require('./tutorial/studio').destination(text);
+    return !!page&&page.text!==text&&safe(page.text)&&
+      /\b(video|clip|loom|screencast|tutorial|screen recording)\b/i.test(page.text.replace('the public page at '+page.product,''));
+  };
   // Run the same appraisal before the workflows being demonstrated.
   // "Show me how to create a task" inside a video request isn't a write.
   const screened=new WeakSet();
   async function inbound(event,source) {
     if(event?.channel_type!=='im'||event.type!=='message'||event.subtype||event.files?.length||
-      event.thread_ts||!safe(event.text)||!/\b(video|clip|loom|screencast|tutorial)\b/i.test(event.text)||
+      event.thread_ts||!requestSafe(event.text)||!/\b(video|clip|loom|screencast|tutorial|screen recording)\b/i.test(event.text)||
       !signedActor(event,source))return null;
     screened.add(source);
     const decision=await social.plan(event.text,personal.profile(source),[],undefined,true);
@@ -26,7 +33,7 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   async function request(event,source,decision,early=false) {
     if(!early&&screened.has(source))return false;
     if(decision.kind!=='record'||!event||!signedActor(event,source)||event.subtype||event.file_ids?.length
-        || event.thread_ts || !/^D[A-Z0-9]+$/.test(event.channel) || !safe(event.text))return false;
+        || event.thread_ts || !/^D[A-Z0-9]+$/.test(event.channel) || !requestSafe(event.text))return false;
     const {channel,user,ts}=event;
     let message=fallback;
     try {
@@ -49,7 +56,7 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
           || !await authorized(o))return null;
       const m=(await history(o.channel,args.ts,1))?.[0];
       return m && !m.edited && !m.bot_id && !m.subtype && m.user===o.requester && m.ts===args.ts
-        && safe(m.text) && hash(m.text)===args.digest ? m.text : null;
+        && requestSafe(m.text) && hash(m.text)===args.digest ? m.text : null;
     };
     let producingTutorial=false;
     try{
@@ -57,15 +64,20 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       if(!text)return {message:fallback};
       const speaker=voice || require('./video-voice');
       const style=profiles[args.level].instruction+(args.plain?' Plain delivery without jokes.':'');
-      const plan=speaker.plan?await speaker.plan(text,style):{intent:'record',script:await speaker.write(text,style)};
+      const studio=require('./tutorial/studio'),source=studio.destination(text);
+      const plan=speaker.plan?await speaker.plan(source?.text||text,style):{intent:'record',script:await speaker.write(text,style)};
+      if(!safe(text)&&!['public','supplied'].includes(plan.intent))return {message:fallback};
       if(['slack','teamwork','supplied','guide','public'].includes(plan.intent)){
         producingTutorial=true;
         const live=plan.intent==='teamwork'||plan.intent==='public'&&plan.screen==='project'&&/\bteamwork\b/i.test(text);
         const footage=/\b(?:screen recording|record (?:your|the) (?:screen|browser)|real footage)\b/i.test(text);
-        const workspace=(plan.intent==='public'||plan.intent==='supplied'&&footage)&&/\bteamwork\b/i.test(text)&&!/\bmobile\b/i.test(text);
+        const workspace=!live&&(plan.intent==='public'||plan.intent==='supplied'&&footage)&&/\bteamwork\b/i.test(text)&&!/\bmobile\b/i.test(text);
         const assignments=(live||workspace)&&['assignments','comments'].includes(plan.screen);
         let lesson;
-        if(assignments){
+        if(source&&['public','supplied'].includes(plan.intent)){
+          lesson=await studio.record({source,style,bridge:browser,current,safe,ask});
+          if(!lesson)return {message:'I couldn’t verify the complete workflow in this practice session. I held off sending a partial recording.'};
+        }else if(assignments){
           lesson=await require('./tutorial/assignments').record({text,style,safe,current,bridge:browser,ask,comments:plan.screen==='comments'});
         }else if(live||workspace){
           const manual=plan.intent==='public'&&safe(plan.query)&&plan.query?
@@ -83,7 +95,7 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
         const bytes=await production.render(lesson,takes);
         if(!await allowed())return {message:fallback};
         producingTutorial=false;
-        const file=await share(o.channel,bytes,allowed,undefined,{title:lesson.title,url:lesson.url,example:lesson.kind!=='guide',...(lesson.kind==='browser'?{recorded:true}:{}),...(lesson.workspace?{workspace:true}:{}),...(lesson.clips?.some(c=>c.example)?{practice:true}:{})});
+        const file=await share(o.channel,bytes,allowed,undefined,{title:lesson.title,url:lesson.url,example:lesson.kind!=='guide',...(lesson.kind==='browser'?{recorded:true}:{}),...(lesson.workspace?{workspace:true}:{}),...(lesson.clips?.some(c=>c.example)?{practice:true}:{}),...(lesson.studio?{studio:true}:{})});
         return {file};
       }
       if(plan.intent!=='record')return {message:'I only make private drafts here. For a tutorial, ask me to make a video and tell me which process to show.'};

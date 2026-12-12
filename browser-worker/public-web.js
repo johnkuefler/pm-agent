@@ -25,22 +25,24 @@ async function address(host,lookup=dns.lookup){
     /^192\.0\.0\.|^192\.88\.99\.|^198\.(18|19)\./.test(r.address)))throw Error('Non-public address');
   return records[0].address;
 }
-async function request(u,body){
+async function request(u,body,asset=false){
   const host=await address(u.hostname);
   const headers={Accept:'text/html, application/xhtml+xml, text/plain','Accept-Encoding':'identity',
     'User-Agent':'Nora/1.0 (LimeLight Marketing staff browser)'};
+  if(asset)headers.Accept='text/css, text/javascript, application/javascript';
   if(body)Object.assign(headers,{'Content-Type':'application/x-www-form-urlencoded','Content-Length':Buffer.byteLength(body)});
   return new Promise((resolve,reject)=>{
     const req=https.request({hostname:host,servername:u.hostname,agent:false,headers:{...headers,Host:u.hostname},
       path:u.pathname+u.search,method:body?'POST':'GET',signal:AbortSignal.timeout(8500)},res=>{
       const status=res.statusCode,type=res.headers['content-type']||'',location=res.headers.location;
-      if(body||status!==200||!/^((text\/(html|plain))|application\/xhtml\+xml)\b/i.test(type)||res.headers['content-disposition']?.includes('attachment')){
+      const allowed=asset?/^(text\/css|(?:text|application)\/javascript)\b/i:/^((text\/(html|plain))|application\/xhtml\+xml)\b/i;
+      if(body||status!==200||!allowed.test(type)||res.headers['content-disposition']?.includes('attachment')){
         res.destroy();resolve({status,location});return;
       }
       let length=0;const chunks=[];
       res.on('data',part=>{
         length+=part.length;
-        if(length>2500000){res.destroy();reject(Error('Page too large'));return;}
+        if(length>(asset?7000000:2500000)){res.destroy();reject(Error('Page too large'));return;}
         chunks.push(part);
       }).on('error',reject).on('end',()=>resolve({status,type,html:Buffer.concat(chunks).toString('utf8')}));
     });
