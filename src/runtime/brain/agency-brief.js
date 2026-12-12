@@ -67,14 +67,15 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   }
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
-  async function project(p,signal,question="",target='') {
+  async function project(p,signal,question="",target='',prep=false) {
     const deadlines = asksNextDue(question);
     const today = require('../../lib/scheduling').agencyCalendar(new Date(now())).today;
     const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
     const window = deadlines ? '&includeCompletedTasks=false&orderBy=taskduedate&orderMode=asc&dueAfter=' + yesterday : '';
-    const search=target ? '&includeCompletedTasks=true&searchTerm='+encodeURIComponent(target) : window;
+    const search=prep ? '&includeCompletedTasks=false' : target ? '&includeCompletedTasks=true&searchTerm='+encodeURIComponent(target) : window;
     const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users'+search,{signal});
     const rows=(data.tasks||[]).filter(t=>sharedTask(t,data.included?.tasklists,p.id) && safe(t.name))
+      .filter(t=>!prep || (!t.completedAt && t.status!=='completed' && /^\d+$/.test(t.id)))
       .filter(t=>!target || norm(t.name)===target || norm(t.name).endsWith(' '+target))
       .filter(t=>!deadlines || t.dueDate && t.dueDate.slice(0,10)>=today && t.status!=='completed')
       .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
@@ -85,6 +86,13 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
       return {id:String(t.id),name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
     }).filter(t=>safe(JSON.stringify(t)) && safe(taskLine(t)));
+    if(prep){
+      // Retain the binding between each deliverable and its own link, date and
+      // assignees. A project-level excerpt lets the writer mix adjacent rows.
+      return safeRows.map(task=>({type:'teamwork',key:p.id,title:p.name,task,
+        url:new URL('/app/tasks/'+task.id,process.env.TEAMWORK_BASE_URL).href,
+        text:taskLine({...task,owners:''}),at:now()}));
+    }
     const candidates=safeRows.slice(0,6);
     const blocker=safeRows.find(t=>t.status==='blocked' && /^\d+$/.test(t.id));
     // Reserve one of the existing six sample slots for an explicit blocker.
@@ -97,13 +105,17 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       ...(deadlines && {nextDue:candidates[0] || null,upcoming:candidates,more:Boolean(data.meta?.page?.hasMore)}),
       ...(target && {matches:candidates,more:Boolean(data.meta?.page?.hasMore)})};
   }
-  async function fleet(r,a,signal) {
+  async function fleet(r,a,signal,prep=false) {
     const result=await invoke('fleet','list_agent_runs',{slug:a.slug,limit:5},signal);
     if (result.slug!==a.slug || !Array.isArray(result.runs)) throw new Error('Fleet agent changed');
-    const text=result.runs.filter(run=>safe(run.summary)).slice(0,2).map(run=>[run.finishedAt||run.startedAt,run.status,clean(run.summary).slice(0,650)].filter(Boolean).join(' | ')).join('\n');
+    const runs=result.runs.filter(run=>safe(run.summary)).slice(0,2);
+    if(prep)return runs.filter(run=>!/\b(?:quiet run|nothing to (?:act on|do)|no (?:new |actionable )?work|no[- ]op)\b/i.test(run.summary))
+      .map(run=>({type:'fleet',key:a.slug,title:r.name+' / '+a.slug,url:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs',
+        text:clean(run.summary).slice(0,650),at:now(),updated:run.finishedAt||run.startedAt}));
+    const text=runs.map(run=>[run.finishedAt||run.startedAt,run.status,clean(run.summary).slice(0,650)].filter(Boolean).join(' | ')).join('\n');
     return {type:'fleet',key:a.slug,title:r.name+' / '+a.slug,url:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs',text:text||'No recent shareable run summary.',at:now()};
   }
-  async function wiki(vault,signal) {
+  async function wiki(vault,signal,prep=false) {
     const idx=await invoke('wiki','wiki_index',{vault},signal);
     if (idx.vault!==vault || !Array.isArray(idx.pages)) throw new Error('Wiki binding changed');
     const eligible=idx.pages.filter(p=>/^[\w-]+(?:\/[\w-]+)*\.md$/i.test(p.path) && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path) && safe(p.title));
@@ -115,7 +127,9 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       const batch=await Promise.allSettled(eligible.slice(i,i+3).map(async p=>{
         const page=await invoke('wiki','wiki_read',{vault,path:p.path},signal);
         if(page.vault!==vault || page.path!==p.path || page.edit_is_stale || !safe(page.content)) return null;
-        const text=clean(page.content).slice(0,1400);
+        // The source list in wiki front matter can exceed the entire excerpt.
+        const body=prep ? page.content.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/,'') : page.content;
+        const text=clean(body).slice(0,1400);
         if (!safe(text)) return null;
         return {type:'wiki',key:vault,title:p.title,url:'https://dashboard.tools.limelightmarketing.com/strategy/wiki/v/'+vault+'?path='+encodeURIComponent(p.path),
           text,at:now(),updated:p.updated_at};
@@ -230,16 +244,17 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     return {...counts,problems,covered,enrolled:Object.keys(accounts).length,updated:reg?.updated||null,meetings:reg?.inventory||0,matched:history.length};
   }
   return {warm,tick,health,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+    prepTasks:(p,signal)=>project(p,signal,'','',true),
     async prepareSources(client,signal){
-      const routes=[...client.projects.map(p=>['teamwork',()=>project(p,signal)]),
-        ...client.agents.map(a=>['fleet',()=>fleet(client,a,signal)]),...client.vaults.map(v=>['wiki',()=>wiki(v,signal)])];
+      const routes=[...client.projects.map(p=>['teamwork',()=>project(p,signal,'','',true)]),
+        ...client.agents.map(a=>['fleet',()=>fleet(client,a,signal,true)]),...client.vaults.map(v=>['wiki',()=>wiki(v,signal,true)])];
       const sections=[],missing=new Set();
       for(let i=0;i<routes.length;i+=4){
         signal.throwIfAborted();
         const results=await Promise.allSettled(routes.slice(i,i+4).map(([,fn])=>fn()));
         results.forEach((r,j)=>{
           const pages=r.status==='fulfilled'?[r.value].flat().filter(p=>safe(p?.text)&&safe(p.title)):[];
-          if(!pages.length)missing.add(routes[i+j][0]);
+          if(r.status==='rejected'||(!pages.length&&routes[i+j][0]==='wiki'))missing.add(routes[i+j][0]);
           sections.push(...pages);
         });
       }

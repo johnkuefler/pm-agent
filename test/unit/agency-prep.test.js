@@ -139,6 +139,63 @@ test('staff can ask naturally without accidentally invoking a write, calendar or
   for(const s of ['Get me ready for tomorrow’s Creative Candles meeting','Prep me for Creative Candles','Talking points for Creative Candles'])assert.ok(request(s));
   for(const s of ['yes','book my meeting','send meeting prep to Alex','upload a file before my meeting','read my password'])assert.equal(request(s),null);
 });
+test('prep binds live owners and dates to task links, skips quiet runs, reads past front matter and checks access again',async t=>{
+  const base=process.env.TEAMWORK_BASE_URL;
+  process.env.TEAMWORK_BASE_URL='https://example.com';
+  t.after(()=>{if(base===undefined)delete process.env.TEAMWORK_BASE_URL;else process.env.TEAMWORK_BASE_URL=base;});
+  const today=require('../../src/lib/scheduling').agencyCalendar().today;
+  const row={isPrivate:false,tasklistId:4,status:'new',dueDate:today,assignees:[{id:8}]};
+  const tasks=[{...row,id:10,name:'Review & launch'},{...row,id:11,name:'Restricted',isPrivate:true},
+    {...row,id:12,name:'salary details'},{...row,id:13,name:'Hidden',tasklistId:5},
+    {...row,id:14,name:'Done',status:'completed'},{...row,id:15,name:'Unsafe | <@U123>'},
+    {...row,id:16,name:'Artwork proof',status:'blocked',assignees:[],dueDate:null}];
+  const included={tasklists:{4:{projectId:'11',isPrivate:false},5:{projectId:'11',isPrivate:true}},users:{8:{firstName:'Chris',lastName:'Lee'}}};
+  const call=async(s,n)=>({structuredContent:s==='fleet'?{slug:'cc',runs:[{summary:'A quiet run with nothing to act on.'}]}:
+    n==='wiki_index'?{vault:'cc',pages:[{title:'Release notes',path:'release.md'}]}:
+    {vault:'cc',path:'release.md',content:'---\nsources: '+('metadata '.repeat(300))+'\n---\nReview the header before launch.'}});
+  const agency=agencyBriefs({financial,store:memory(),call,twGet:async path=>{
+    assert.match(path,/includeCompletedTasks=false/);
+    return {tasks,included};
+  }});
+  let attempts=0;
+  const prep=clientPrep({agency:{...agency,clients:()=>[client],read:async()=>null},financial,
+    documents:{read:async()=>[]},scopeNow:()=>null,ask:async(_,d)=>{
+      attempts++;
+      const [proof,launch,wiki]=d.evidence;
+      assert.equal(d.evidence.length,3);
+      assert.match(proof.text,/Artwork proof/);
+      assert.match(launch.text,/Review & launch/);
+      assert.doesNotMatch(launch.text,/Chris/);
+      assert.equal(wiki.text,'Review the header before launch.');
+      return {points:[{ref:proof.ref,quote:'Artwork proof',text:'Check what is holding up the artwork.'},
+        {ref:launch.ref,quote:'Review & launch',text:attempts===1?'This is due tomorrow.':'Check for final approval.'}],
+        question:'Who can unblock the artwork?'};
+    }});
+  const job={origin:{requester:'U1'},args:{ids:[client.id]}};
+  job.result=await prep.execute(job,{question:'Prep me for Creative Candles'},AbortSignal.timeout(3000));
+  assert.equal(attempts,2);
+  assert.match(job.result.text,/tasks\/10\|Review &amp; launch>  Chris Lee · new · due /);
+  assert.ok(job.result.text.includes(today));
+  assert.match(job.result.text,/tasks\/16\|Artwork proof>  No individual owner listed · blocked · no due date listed/);
+  assert.match(job.result.text,/Who can unblock/);
+  assert.doesNotMatch(job.result.text,/tomorrow|Restricted|salary|Hidden|Unsafe|quiet run|Fleet|metadata/);
+  assert.ok(await prep.validate(job));
+  tasks[0].assignees=[];assert.equal(await prep.validate(job),false);
+  tasks[0].assignees=row.assignees;included.tasklists[4].isPrivate=true;
+  assert.equal(await prep.validate(job),false);
+});
+test('meeting prep reserves space for transcript-backed decisions, risks and questions before long summaries',async()=>{
+  const f=people();await enroll({...f,apply:true});
+  f.store.data.set(keyFor('attendance','a'),{id:'a',verified:true,signedInOnly:true,accounts:[account],refreshAfter:Infinity});
+  const item={source_index:0,quote:'Discuss launch.',text:'Confirm launch.'};
+  const notes={summary:'background '.repeat(400),decisions:[item],risks:[item],todos:[item],
+    open_questions:[{...item,text:'Unsupported',quote:'Missing'},{...item,text:'salary'},item]};
+  const history=agencyHistory({...f,financial,db:{getState:async()=>({bot_id:'a',notes:{status:'ready',result:notes}}),
+    getTranscript:async()=>({bot_id:'a',ended:'2026-12-01',transcript:[{text:'Discuss launch.'}]})}});
+  const [page]=await history.pages([{id:'a'}],['U1'],undefined,1,{prep:true});
+  for(const key of ['Decision','Question','Risk','Follow-up'])assert.ok(page.text.slice(0,1800).includes(key+': Confirm launch.'));
+  assert.doesNotMatch(page.text,/Unsupported|salary/);
+});
 test('deleting the transcript after reading it blocks deferred delivery even with the same Zoom roster',async()=>{
   const f=people();await enroll({...f,apply:true});
   const row={id:'record',verified:true,signedInOnly:true,accounts:[account],refreshAfter:Infinity};
