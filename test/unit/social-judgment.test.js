@@ -80,6 +80,18 @@ test('a restatement has no project discovery instructions and keeps uncertainty 
   assert.equal(s.render(action('work',{workload:'speaker_statement'})).kind,'recall');
   assert.equal(s.render(action('recall',{workload:'change_requested'})).kind,'work');
 });
+test('recall retains a bounded referent when the assessor underestimates context',()=>{
+  const s=layer(),q='And what are we waiting on?';
+  const turns=[{role:'user',content:'Unrelated topic'},{role:'user',content:'The drawings are undecided.'},
+    {role:'assistant',content:'The headline is locked.'},{role:'user',content:q}];
+  const d=s.render(action('recall',{focus:'current'}));
+  assert.deepEqual(s.replyWindow(d,turns,q),turns.slice(1));
+  assert.deepEqual(s.replyWindow(s.render(action('listen')),turns,q),turns.slice(-1));
+  for(const content of ['passcode secret','https://private.test','x'.repeat(501),[{type:'tool_result'}]]){
+    turns[2].content=content;
+    assert.deepEqual(s.replyWindow(d,turns,q),turns.slice(-1));
+  }
+});
 test('conversation-only answers omit operational discovery and use the live expression level',()=>{
   const s=layer();
   for(const move of ['listen','celebrate','recall']){

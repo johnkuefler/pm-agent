@@ -3867,8 +3867,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const decision = await (appraisal || social.plan(text,profile,claudeMessages.slice(0,-1)));
     const conversationPolicy = slackConversationPolicy(decision);
     if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile)) return;
-    if (decision.currentOnly) claudeMessages = [{ role:'user', content:text }];
-    if (decision.lastOnly) claudeMessages = social.lastExchange(claudeMessages);
+    claudeMessages = social.replyWindow(decision,claudeMessages,text);
     // URL READING: gather links from the current message + the thread, fetch their real
     // content server-side, and feed it to her. This is what lets her actually read a page
     // someone shares instead of guessing from the link text.
