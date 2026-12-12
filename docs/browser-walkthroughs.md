@@ -12,6 +12,14 @@ The operator API requires both dashboard authentication factors configured, the 
 
 Deploy browser-worker as its own Railway service with the directory as build root, the included Dockerfile, one replica, persistent /data volume and sleeping disabled. No public domain is needed. After the initial worker boot, run `gosu node node worker.js pair` in /app on the worker. Copy only the public key to NORA_BROWSER_PUBLIC_KEY on the app and redeploy it. Verify the hosted browser in Settings and check a project both before and after restart. Changes to the standalone worker require a separate deployment. Never mount a user's Chrome profile. No app API keys or other provider credentials belong on this service.
 
+## Watch Nora
+
+Open Settings, Nora Connections, Watch Nora before or during a Teamwork video request. The read-only viewer follows the current browser job, including a colleague's training recording. It shows the latest approved training view and marks the next control during rehearsal and recording. It does not show the private request, expose credentials, start a job, display account tests or affect the browser lease. Authentication, challenge pages, transitions and unapproved screens are excluded. The viewer is for signed dashboard operators only.
+
+The server holds a single current image in memory for up to 12 seconds and discards it at the end of the lease or on disconnect. The read endpoint is uncached. The viewer polls only while open and visible, clearing its image on hide, close or loss of contact. Standby means no active browser recording. The private review, narration and video encoding can still be running after the browser closes.
+
+On a fresh browser, a Table shell without the training task can fall back to List within the same approved project. Table walkthroughs are unavailable when Teamwork cannot show verified task rows. Never relax the iframe or unknown-content exclusions to capture a blank view.
+
 ## Alternative local development worker
 
 Use a dedicated training login with access limited to the training projects. Install Chrome and Node 24. From browser-worker run the following commands.

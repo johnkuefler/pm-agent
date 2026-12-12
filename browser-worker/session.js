@@ -61,7 +61,9 @@ async function launch(key,state) {
       }
       const {view,targets}=await app.controls();
       const still=await snap();
-      return {view,options:[...targets.keys()],still,pointer,frames};
+      // Coordinates only. Keep locator objects inside this process.
+      const positions=Object.fromEntries([...targets].map(([key,{x,y}])=>[key,{x,y}]));
+      return {view,options:[...targets.keys()],positions,still,pointer,frames};
     }
     return {perform,close:()=>ctx.close(),signedOut:()=>page.url().startsWith(site+'/launchpad/login')||page.url().startsWith('chrome-error:')};
   }catch(e){await ctx.close();throw e;}

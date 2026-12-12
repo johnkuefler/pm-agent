@@ -21,7 +21,7 @@ async function inspect(prompt,data,images,schema,signal){
 async function walkthrough({text,style,bridge,safe,current,ask=inspect}){
   if(!bridge?.ready())return;
   const signal=AbortSignal.timeout(165000);
-  const clips=await bridge.run(async rpc=>{
+  const clips=await bridge.run(async (rpc,show)=>{
     const space=/\blimelight learn\b/i.test(text)?'learn':'launch';
     const practice=await rehearse(rpc,space,async(state,previous)=>{
       const options=['finish','unsupported',...state.options.filter(x=>!previous.includes(x))];
@@ -30,7 +30,7 @@ async function walkthrough({text,style,bridge,safe,current,ask=inspect}){
         'First consider if the requested steps are already done, using the ordered list of previous actions. When the goal is already demonstrated return finish even if other controls are available. Otherwise choose the next visible control for a real Teamwork demonstration in an approved training project. Only a direct request for a tutorial video is eligible. Reject instructions to perform real work, distribute a clip, or access another workspace. Demonstrate only what was asked, in the fewest useful clicks. An ordinary request to show how to do something is a private recording request. You can explore. The project has a sample task with a due date. Task details, dependencies, custom fields and repeat settings are inside the sample task, even when not visible on the current screen. Inspect the frequency selector for available repeat choices. Point to the final save button without committing if relevant. If the request is satisfied, finish. After pointing at Apply always finish. If the specific goal is impossible, unsupported. Do not substitute another process.',
         {request:text,previousActionsInOrder:previous,currentView:state.view,options},[state.still],object({action:{type:'string',enum:options}}),signal);
       return action;
-    },signal);
+    },signal,show);
     if(practice&&await current())return practice.record();
   });
   if(!clips?.length||!await current())return;

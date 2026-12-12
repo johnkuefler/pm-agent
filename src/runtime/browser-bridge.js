@@ -13,6 +13,7 @@ function browserBridge(server,key=process.env.NORA_BROWSER_PUBLIC_KEY) {
   if(pub.asymmetricKeyType!=='ed25519')return null;
   const wss=new WebSocketServer({noServer:true,maxPayload:3*1024*1024});
   let active,leased=false;
+  const preview=require('./browser-preview').browserPreview();
   function accept(socket){
     const nonce=randomBytes(32).toString('hex');
     const deadline=setTimeout(()=>socket.terminate(),5000);
@@ -29,7 +30,7 @@ function browserBridge(server,key=process.env.NORA_BROWSER_PUBLIC_KEY) {
         alive=false;socket.ping();
       },20000);
       socket.once('close',()=>{
-        clearInterval(beat);if(active===socket)active=null;
+        clearInterval(beat);if(active===socket){active=null;preview.clear();}
         pending?.reject(Error('Browser disconnected'));
       });
       socket.on('message',bytes=>{
@@ -58,12 +59,21 @@ function browserBridge(server,key=process.env.NORA_BROWSER_PUBLIC_KEY) {
   });
   return {
     ready:()=>Boolean(active&&!leased),
+    watch:revision=>active?preview.read(revision):{phase:'offline'},
     async run(fn){
       const socket=active;
       if(!socket||leased)throw Error('No available browser');
       leased=true;
-      try{return await fn(socket.rpc);}
-      finally{await socket.rpc({op:'close'}).catch(()=>socket.terminate());leased=false;}
+      let live=true;
+      try{return await fn(socket.rpc,(...args)=>{
+        if(live&&socket===active)preview.show(...args);
+      });}
+      finally{
+        live=false;
+        preview.clear();
+        await socket.rpc({op:'close'}).catch(()=>socket.terminate());
+        leased=false;
+      }
     }
   };
 }
