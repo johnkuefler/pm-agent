@@ -25,14 +25,14 @@ function agencyDocuments({store,knowledge,now=Date.now}) {
       await store.update(key,()=>({updated:now(),pages:records.length,clients:clientsById}));
     }
   }
-  async function read(client,scope,signal) {
+  async function read(client,scope,signal,unavailable=()=>{}) {
     if(!scope)return [];
     const sections=[],seen=new Set();
     for(const grant of scope.resources) {
       const r=scope.catalog[grant];
       if(r.type!=='confluence' || !r.cloudId)continue;
       const catalog=await store.read(catalogKey(r.cloudId));
-      if(!catalog || catalog.updated<=now()-2*HOUR)continue;
+      if(!catalog || catalog.updated<=now()-2*HOUR){unavailable();continue;}
       const ids=catalog.clients[client.id]||[];
       for(const id of (r.pageId?ids.filter(id=>id===String(r.pageId)):ids).slice(0,2)) {
         if(seen.has(id))continue;
@@ -42,7 +42,7 @@ function agencyDocuments({store,knowledge,now=Date.now}) {
           sections.push({type:'confluence',key:id,grant,revision:scope.revision,title:page.title,url:page.url,
             text:page.content.slice(0,1800),updated:page.updated,at:now()});
           seen.add(id);
-        }catch{signal?.throwIfAborted();}
+        }catch{signal?.throwIfAborted();unavailable();}
         if(sections.length>=2)return sections;
       }
     }

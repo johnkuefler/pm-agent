@@ -222,7 +222,12 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       if(state!=='healthy')problems.push({name:c.name,state,next:b?.next||null});
     }
     const history=Object.values(reg?.history||{}).flat();
-    return {...counts,problems,updated:reg?.updated||null,meetings:reg?.inventory||0,matched:history.length};
+    const dir=await store.read(require('./history-directory').directoryKey);
+    const attendance=(await store.scan('attendance')).map(r=>r.value);
+    const accounts=dir?.entries||{};
+    const covered=attendance.filter(r=>r.signedInOnly&&r.verified&&r.refreshAfter>now()&&
+      r.accounts.some(id=>Object.hasOwn(accounts,keyFor('zoomidentity',id)))).length;
+    return {...counts,problems,covered,enrolled:Object.keys(accounts).length,updated:reg?.updated||null,meetings:reg?.inventory||0,matched:history.length};
   }
   return {warm,tick,health,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
     async prepareSources(client,signal){

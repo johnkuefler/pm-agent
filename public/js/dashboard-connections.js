@@ -85,6 +85,7 @@ const loadConnections=(()=>{
       summary.textContent='Client knowledge · '+(stale?'Directory overdue · ':'')+data.healthy+' healthy · '+data.degraded+' degraded · '+data.failed+' failed';
       detail.textContent=['Directory refreshed '+new Date(data.updated).toLocaleString(),
         data.matched+' of '+data.meetings+' meeting records matched to one client. Attendance is checked separately.',
+        data.enrolled+' Zoom accounts enrolled for history. '+data.covered+' attendance records include an enrolled account.',
         ...data.problems.map(p=>p.name+' · '+p.state+(p.next?' · next check '+new Date(p.next).toLocaleTimeString():''))].join('\n');
     }catch{summary.textContent='Client knowledge unavailable';}
   }
