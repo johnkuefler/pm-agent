@@ -1,0 +1,212 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const {interactionQuality,reportKey} = require('../../src/runtime/interaction-quality');
+const {evaluate,historyKey} = require('../../src/runtime/interaction-evaluation');
+const {createVoiceFloor} = require('../../src/surfaces/meeting/voice-floor');
+const {voiceLookup} = require('../../src/surfaces/meeting/live-lookup');
+const hour=3600000, now=Date.parse('2026-12-12T15:15:00Z'), received=now-2*hour;
+const turn = (ms, fields={})=>({received_at:new Date(received),responded_at:new Date(received+ms),
+  channel_id:'D1',user_id:'U1',inbound_ts:'1.1',handling_status:'delivered',response_kind:'message',...fields});
+function memory() {
+  const state=new Map();
+  return {read:async key=>state.get(key),
+    scan:async kind=>[...state].filter(([k])=>k.startsWith('collab:'+kind+':')).map(([,value])=>({value})),
+    update:async(key,fn)=>{
+      const next=fn(state.get(key));
+      if (next) state.set(key,next);
+      return {changed:!!next,value:state.get(key)};
+    }};
+}
+
+test('Slack timing uses precise dates, separates deferred work by requester and follows verified delivery',async()=>{
+  const origin={kind:'slack',requester:'U1',channel:'D1',request_ts:'1.1'};
+  const job={origin,created_at:received,status:'done',delivery:{state:'delivered',at:received+9999},
+    connection_id:'native-nora-brief',label:'meeting prep'};
+  const rows=[turn(1999),turn(2999,{user_id:'U2'}),turn(3000,{channel_id:'D2'}),
+    turn(1000,{inbound_ts:'2.2',response_kind:'scoped_reply'}),turn(1,{response_kind:'meeting_status'}),
+    turn(2,{response_kind:'reaction'}),turn(50,{handling_status:'intentionally_skipped'}),
+    turn(-2,{responded_at:null,inbound_ts:'3.3'}),turn(3,{handling_status:'unconfirmed'})];
+  const {daily:d}=await evaluate(memory(),rows,[job],[],[],now);
+  assert.deepEqual(d,{replies:5,acks:1,fastAcks:1,preps:1,fastPreps:1,timed:3,fast:2,deliveryIssues:1});
+  for (const change of [{status:'failed'},{delivery:{state:'unconfirmed',at:received+22}}]) {
+    const {daily}=await evaluate(memory(),[turn(2000)],[{...job,...change}],[],[],now);
+    assert.deepEqual(daily,{replies:1,acks:1});
+  }
+  const {daily}=await evaluate(memory(),[turn(2000)],[{...job,delivery:{state:'delivered',at:received+10000}}],[],[],now);
+  assert.deepEqual(daily,{replies:1,acks:1,preps:1});
+});
+
+test('one receipt for different requests warrants investigation, multi-part replies and another channel do not',async()=>{
+  const fields={response_slack_timestamps:['1.2','1.3']};
+  const rows=[turn(1,fields),turn(2,{...fields,channel_id:'D2'}),turn(3,{inbound_ts:'1.4',response_slack_timestamps:['1.3']})];
+  const {daily}=await evaluate(memory(),rows,[],[],[],now);
+  assert.equal(daily.receiptConflicts,1);
+});
+
+test('closed hourly bins update late outcomes, exclude partial hours, survive gaps, and roll off at two weeks',async()=>{
+  const store=memory();
+  const row=turn(250);
+  const old={turns:3,expires:received+24*hour,private:'sensitive'};
+  const lookup={started:received,status:'started',question:'sensitive'};
+  const run=at=>evaluate(store,[row],[],[lookup],[old],at);
+  const a=await run(now);
+  assert.equal(a.current.hours,23);
+  assert.equal(a.current.submitted,undefined);
+  lookup.status='submitted'; lookup.sources=[['sensitive','secret']]; lookup.submittedAt=received+300;
+  const b=await run(now+300000);
+  assert.deepEqual(b.current,{hours:23,replies:1,fast:1,timed:1,turns:3,lookups:1,submitted:1,withSources:1,timedLookups:1,lookupMs:300});
+  await evaluate(store,[],[],[],[],now);
+  const c=await evaluate(store,[],[],[],[],now+168*hour);
+  assert.deepEqual(c.previous,b.current);
+  assert.equal(c.current.hours,23);
+  assert.doesNotMatch(JSON.stringify(await store.read(historyKey)),/private|sensitive|secret|D1/);
+  const e=await evaluate(store,[],[],[],[],now+337*hour);
+  assert.equal(e.previous.replies,undefined);
+  assert.ok(Object.keys((await store.read(historyKey)).bins).length<=336);
+});
+
+test('truncated history and still open hours do not become weekly evidence',async()=>{
+  const rows=Array.from({length:250},()=>turn(200));
+  const {daily,current,capped}=await evaluate(memory(),rows,[],[{status:'cancelled',started:now-1}],[],now);
+  assert.ok(capped);
+  assert.equal(daily.replies,250);
+  assert.equal(daily.lookups,1);
+  assert.deepEqual(current,{hours:1});
+});
+
+test('only approved evidence and verdicts reach storage, unknown and scoped replies stay distinct',async t=>{
+  const old=process.env.ANTHROPIC_API_KEY;
+  t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});
+  process.env.ANTHROPIC_API_KEY='test';
+  const store=memory();
+  const normal=turn(1000,{interaction_id:'secret',inbound_text:'Which day?',response_text:'Tomorrow.',
+    metadata:{quality:{correction:true,privateField:true,linked:'private',verifiedTasks:1}}});
+  const rows=[{...normal,inbound_text:'password is hidden'},{...normal,inbound_text:'rate details'},
+    {...normal,response_kind:'scoped_reply'},{...normal,metadata:{file_count:2}},normal];
+  const db={listSlackConversationAudit:async()=>rows,updateSlackConversationAudit:async(id,{metadata})=>{
+    assert.equal(metadata.assessment.accurate,'unknown');
+    assert.equal(metadata.assessment.private,undefined);
+  }};
+  let calls=0;
+  const quality=interactionQuality({store,db,now:()=>now,financial:s=>s.includes('rate'),review:async s=>{
+    calls++;
+    assert.deepEqual(s.evidence,{correction:true,verifiedTasks:1});
+    return {private:'sensitive',accurate:'secret',completed:'no',unwantedOffer:'yes',respectedPermissions:'no'};
+  }});
+  await quality.recordVoice({turns:4,lookupAudio:1,lookupSubmissions:2,private:'secret',quietTurns:-1});
+  await quality.tick();
+  const result=await store.read(reportKey);
+  assert.equal(calls,1);
+  assert.equal(result.reviewer,'reviewed');
+  assert.equal(result.evaluation.daily.reviewed,1);
+  assert.equal(result.evaluation.daily.socialConcerns,1);
+  assert.equal(result.evaluation.daily.permissionConcerns,1);
+  assert.equal(result.evaluation.daily.incomplete,1);
+  assert.equal(result.evaluation.daily.lookupSubmissions,2);
+  assert.equal(result.zoom.quietTurns,0);
+  assert.doesNotMatch(JSON.stringify(result),/private|sensitive|secret|Which day|Tomorrow|hidden|rate details/);
+  await quality.tick();
+  assert.equal(calls,1);
+  assert.equal((await store.read(reportKey)).reviewer,'idle');
+});
+
+function packet(level,ms=20) {
+  const buf=Buffer.alloc(ms*48);
+  for(let i=0;i<buf.length;i+=2)buf.writeInt16LE(level,i);
+  return buf.toString('base64');
+}
+const audio={type:'session.output_audio.delta',delta:packet(900)};
+
+test('live lookup timing ends before chat references and measures only subsequent audible output',async()=>{
+  let clock=received;
+  const store=memory();
+  const floor=createVoiceFloor({send:()=>{},current:()=>true,now:()=>clock});
+  const bridge=voiceLookup({bot:'private',store,scopeNow:()=>({revision:'r'}),available:()=>true,
+    now:()=>clock,send:()=>{},logger:{},onSubmitted:floor.submitted,
+    answer:async()=>{clock+=510;return {text:'sensitive',sources:[{resource:'wiki',documentId:'private'}]};},
+    references:async()=>{clock+=800;}});
+  floor.input(packet(800));floor.input(packet(0,1080));
+  clock+=419;
+  floor.output(audio);
+  bridge.hear({type:'session.input_transcript.delta',delta:'Who approves?',start_ms:0,end_ms:800});
+  await bridge.delegate({delegation:{id:'q',target:'client'}});
+  floor.output({type:'session.output_transcript.delta',delta:'caption'});
+  floor.output({...audio,delta:packet(0)});
+  assert.equal(floor.stats.lookupSubmissions,1);
+  assert.equal(floor.stats.lookupAudio,0);
+  floor.output(audio);floor.output(audio);
+  assert.equal(floor.stats.lookupAudio,1);
+  assert.equal(floor.stats.onsetSamples,1);
+  assert.equal(floor.stats.onsetFast,1);
+  const {daily}=await evaluate(store,[],[],(await store.scan('lookup')).map(x=>x.value),[floor.stats],now);
+  assert.equal(daily.lookupMs,510);
+  assert.equal(daily.withSources,1);
+  assert.doesNotMatch(JSON.stringify(daily),/private|sensitive|approves/);
+});
+
+test('mute, interruption, silent turns and session resets invalidate pending audio',()=>{
+  let clock=received,quiet=false;
+  const floor=createVoiceFloor({send:()=>{},current:()=>true,now:()=>clock,endTurn:()=>quiet?'quiet':undefined});
+  const turn=()=>{floor.input(packet(900,120));floor.input(packet(0,1080));};
+  turn();floor.submitted();floor.reset();floor.output(audio);
+  turn();floor.submitted();turn();clock+=420;floor.output(audio);
+  turn();floor.submitted();floor.suppress();floor.output(audio);
+  quiet=true;turn();floor.output(audio);
+  assert.equal(floor.stats.lookupAudio,0);
+  assert.equal(floor.stats.onsetSamples,1);
+  assert.equal(floor.stats.onsetFast,0);
+  assert.equal(floor.stats.quietTurns,2);
+});
+
+test('dashboard handles sparse data, partial weeks and untrusted model fields',async()=>{
+  const store=memory();
+  await interactionQuality({db:{listSlackConversationAudit:async()=>[]},store,now:()=>now}).tick();
+  const ctx={escHtml:String};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/dashboard-slack-log.js'),'utf8'),ctx);
+  const html=ctx.renderInteractionQuality(await store.read(reportKey));
+  assert.match(html,/No sample/);
+  assert.match(html,/23 \/ 168/);
+  assert.doesNotMatch(html,/undefined|NaN|Infinity/);
+  assert.match(ctx.renderInteractionQuality({status:'pending'}),/Waiting/);
+  const card=ctx.renderSlackConversation({metadata:{assessment:{accurate:'no',unwantedOffer:'no','<script>':'no'}}});
+  assert.match(card,/Review suggested · Accuracy/);
+  assert.doesNotMatch(card,/script|Unwanted offers/);
+});
+
+test('dashboard review filter stays local and includes only the selected judgments',async()=>{
+  const list={setAttribute(){}},status={value:'completion'};
+  const elements={'slack-log-list':list,'slack-log-status':status,'slack-log-summary':{}};
+  const conversations=['no','unknown','yes'].map((completed,i)=>turn(100,{inbound_text:'case'+i,
+    metadata:{assessment:{completed,unwantedOffer:i===2?'yes':'unknown'}}}));
+  const ctx={URLSearchParams,AbortController,escHtml:String,document:{getElementById:id=>elements[id]},
+    api:async path=>{
+      assert.doesNotMatch(path,/status=/);
+      return {ok:true,json:async()=>({conversations})};
+    }};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/dashboard-slack-log.js'),'utf8'),ctx);
+  await ctx.loadSlackLog();
+  assert.match(list.innerHTML,/case0/);
+  assert.doesNotMatch(list.innerHTML,/case1|case2/);
+  status.value='review';
+  await ctx.loadSlackLog();
+  assert.match(list.innerHTML,/case2/);
+  assert.doesNotMatch(list.innerHTML,/case1/);
+});
+
+test('model outage leaves deterministic evidence and aggregate follow-through available',async t=>{
+  const old=process.env.ANTHROPIC_API_KEY;
+  t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});
+  process.env.ANTHROPIC_API_KEY='test';
+  const store=memory();
+  const db={listSlackConversationAudit:async()=>[turn(3010,{inbound_text:'Question',response_text:'Answer'})]};
+  await store.update('collab:lookup:1',()=>({status:'started',started:received,expires:now+hour}));
+  await interactionQuality({db,store,financial:()=>false,now:()=>now,review:async()=>{throw Error('sensitive');}}).tick();
+  const r=await store.read(reportKey);
+  assert.equal(r.reviewer,'unavailable');
+  assert.equal(r.evaluation.daily.timed,1);
+  assert.equal(r.followThrough.zoom.stalledLookups,1);
+  assert.doesNotMatch(JSON.stringify(r),/sensitive|Question|Answer/);
+});

@@ -130,6 +130,10 @@
           <button class="btn btn-sm" type="button" onclick="loadSlackLog()">Refresh</button>
         </div>
 
+        <details class="interaction-review" id="interaction-review" ontoggle="loadInteractionQuality(this)">
+          <summary>Slack &amp; Zoom quality · Last 24 hours</summary>
+          <div id="interaction-quality" aria-live="polite">Loading review...</div>
+        </details>
         <form id="slack-log-filters" class="slack-log-filters" onsubmit="submitSlackLogFilters(event)">
           <div class="field-group slack-search-field">
             <label class="field-label" for="slack-log-search">Search conversations</label>
@@ -148,6 +152,8 @@
             <label class="field-label" for="slack-log-status">Outcome</label>
             <select id="slack-log-status" onchange="loadSlackLog()">
               <option value="">All outcomes</option>
+              <option value="review">Review suggested (latest 250)</option>
+              <option value="completion">Completion flags (latest 250)</option>
               <option value="delivered">Responded</option>
               <option value="no_response_needed">No response needed</option>
               <option value="intentionally_skipped">Intentionally skipped</option>

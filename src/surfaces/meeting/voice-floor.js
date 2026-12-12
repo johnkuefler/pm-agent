@@ -24,8 +24,15 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
-  const stats = {turns:0, yields:0, extendedPauses:0};
+  let waitingForAudio, lookupPending;
+  const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
+    lookupSubmissions:0, lookupAudio:0};
+  function submitted() {
+    stats.lookupSubmissions++;
+    lookupPending = true;
+  }
   function reset() {
+    waitingForAudio = lookupPending = false;
     words = '';
     paused = false;
     releasedAt = -Infinity;
@@ -50,7 +57,19 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
   function deliver(event, audible) {
     if (!current()) return;
     send(event);
-    if (audible) lastDelivery = now();
+    if (!audible) return;
+    lastDelivery = now();
+    // Count first audible relay output, including the caller's measured pause.
+    // Captions, silence and buffered audio that never left the relay do not qualify.
+    if (waitingForAudio !== false) {
+      stats.onsetSamples++;
+      if (waitingForAudio + lastDelivery - releasedAt < 1500) stats.onsetFast++;
+      waitingForAudio = false;
+    }
+    if (lookupPending) {
+      stats.lookupAudio++;
+      lookupPending = false;
+    }
   }
   function input(base64) {
     if (!current()) { reset(); return; }
@@ -75,6 +94,7 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
       else quietMs += ms;
     }
     if (voiced) {
+      waitingForAudio = lookupPending = false;
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
     }
@@ -102,6 +122,7 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
       extended = false;
       silent = endTurn?.(warned && !pending.length,words,pending.some(([,audible])=>audible)) === 'quiet';
       releasedAt = now();
+      waitingForAudio = silent ? false : quietMs;
       if (silent)stats.quietTurns=(stats.quietTurns||0)+1;
       words = '';
       if (!silent) for (const [event, audible] of pending) deliver(event, audible);
@@ -137,10 +158,11 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
   function suppress() {
     if (holding || silent || !current() || now()-releasedAt>=1200)return false;
     silent = true;
+    waitingForAudio = lookupPending = false;
     stats.quietTurns=(stats.quietTurns||0)+1;
     if (lastDelivery>=releasedAt) send({type:'nora.yield'});
     return true;
   }
-  return { input, output, reset, hear, suppress, stats };
+  return { input, output, reset, hear, suppress, submitted, stats };
 }
 module.exports = { createVoiceFloor };

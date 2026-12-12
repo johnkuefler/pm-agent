@@ -195,6 +195,7 @@ function createGptLiveMeetingRelay({
     const resetVoice = () => { floor.reset(); appraisal?.reset(); };
     session.resetMeetingAppraisal = resetVoice;
     const bridge = access?.bridge({ available: current, direct: session.direct === true,
+      onSubmitted: floor.submitted,
       discussion: () => canCatchUp() ? liveDiscussion(session, financial, access?.allowTranscript) : '',
       send: event => provider.send(JSON.stringify(event)) });
     const greetHuman = async () => {
