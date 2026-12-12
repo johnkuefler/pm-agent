@@ -118,3 +118,11 @@ test('a second intent decision must agree before a script can reach the recorder
     assert.equal(result,intent==='record'?line:'');
   }
 });
+test('a nonverbal smile cue is silent, while all actual words are verified',()=>{
+  const {captionWords}=require('../../src/surfaces/slack/video-voice');
+  const words=captionWords([{text:' [smi',at:0},{text:'le] Welcome',at:240},{text:' aboard!',at:600}]);
+  assert.deepEqual(words,[{text:'Welcome',at:240},{text:' aboard!',at:600}]);
+  assert.ok(matches('Welcome aboard.',words));
+  assert.ok(!matches('Welcome aboard.',captionWords([{text:' [smile] Welcome aboard tomorrow.'}])));
+  assert.ok(!matches('Welcome aboard.',captionWords([{text:' [private] Welcome aboard.'}])));
+});

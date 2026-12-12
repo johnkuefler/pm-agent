@@ -39,7 +39,7 @@ function record(line,style,actor){
       if(closed)return;
       closed=true;clearInterval(timer);clearTimeout(deadline);socket.terminate();
       if(!ok || !words.length || !size)return reject(Error('Recording unavailable'));
-      resolve({words,pcm:Buffer.concat(parts)});
+      resolve({words:captionWords(words),pcm:Buffer.concat(parts)});
     }
     const deadline=setTimeout(()=>finish(false),34000);
     const send=packet=>{
@@ -72,8 +72,21 @@ function record(line,style,actor){
     });
   });
 }
+// Live may annotate a take with a leading [smile], even split across
+// deltas. Remove only that direction. Keep each spoken word's original time
+// and still require every word to agree with the proposed script.
+function captionWords(words){
+  const prefix=words.map(w=>w.text).join('').match(/^\s*\[smile\]\s*/i);
+  if(!prefix)return words;
+  let remaining=prefix[0].length;
+  return words.flatMap(w=>{
+    const text=w.text.slice(remaining);
+    remaining=Math.max(0,remaining-w.text.length);
+    return text?[{...w,text}]:[];
+  });
+}
 const spoken=text=>text.toLowerCase().replace(/['’]/g,'').match(/[\p{L}\p{N}]+/gu)?.join(' ');
 function matches(line,words){
   return !!spoken(line) && spoken(line)===spoken(words.map(w=>w.text).join(''));
 }
-module.exports={write,record,matches};
+module.exports={write,record,matches,captionWords};
