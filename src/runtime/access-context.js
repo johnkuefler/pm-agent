@@ -34,6 +34,17 @@ function groupReadScope(cfg, origin, enabled) {
   const catalog = Object.fromEntries(resources.map(id => [id, shared.catalog[id]]));
   return {...seal(cfg || {}, resources, [], [team,channel]), catalog};
 }
+// A verified private job has its own signed request. The optional channel
+// follow-up rollout is unrelated to its destination or permissions.
+function deliveryRevision(cfg,origin,revision) {
+  if(!origin.direct || !cfg)return revision(origin);
+  if(origin.team!==cfg.workspace)return null;
+  const actor=own(cfg.actors,origin.user);
+  if(!actor)return revision(origin);
+  if(actor.revoked || actor.dmChannel!==origin.channel)return null;
+  if(actor.existingSlackTools!==true)return revision(origin);
+  return slackScope(cfg,origin)?.revision || null;
+}
 function meetingScope(cfg, request, roster) {
   if (!cfg || !request) return null;
   const origin = slackScope(cfg, request);
@@ -60,4 +71,4 @@ function seal(cfg, resources, actions, audience) {
   const revision = createHash('sha256').update(JSON.stringify([cfg, audience, resources, actions])).digest('hex');
   return { revision, resources, actions, audience, catalog: cfg.resources };
 }
-module.exports = { groupReadScope, policy, slackScope, meetingScope, enrolled };
+module.exports = { deliveryRevision, groupReadScope, policy, slackScope, meetingScope, enrolled };

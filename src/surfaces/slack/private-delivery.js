@@ -24,27 +24,33 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
       || (e.thread_ts || (e.channel_type === 'im' ? null : e.ts)) !== origin.thread_ts
       || (e.channel_type === 'im') !== e.channel.startsWith('D'))
       throw new Error('No verified Slack destination for this job.');
-    const target = { ...origin, team:s.team_id };
+    const target = { ...origin, team:s.team_id, request_ts:e.ts };
     const binding = await fingerprint(target);
     if (!binding) throw new Error('I could not verify this audience. Please ask in your private DM.');
     return { ...target, binding };
   }
-  async function deliver(job, text) {
+  async function dispatch(job, text) {
     const o = job.origin;
     try {
-      if (!await authorized(o)) throw new Error();
+      if (!await authorized(o)) return {state:'withheld'};
+      let withheld = false;
       if (!text || /<[@!]/.test(text) || (financial(text) && !(o.channel.startsWith('D') && approved(o.requester)))) {
+        withheld = true;
         text = 'I withheld the result because I could not safely share it here.';
       }
       const r = await send(o.channel, text, null);
-      if (r?.ok && r.channel === o.channel && r.ts) return true;
+      if (r?.ok && r.channel === o.channel && r.ts) return {state:withheld?'withheld':'delivered',ts:r.ts};
+      if (r?.ok === false && r.retry_safe && r.error === 'ratelimited') return {state:'retry'};
     } catch { /* Never log provider errors, URLs, identities or result text. */ }
     warn('unverified destination or receipt');
-    return false;
+    return {state:'unconfirmed'};
+  }
+  async function deliver(job, text) {
+    return (await dispatch(job,text)).state === 'delivered';
   }
   async function authorized(origin) {
     return Boolean(origin?.kind==='slack' && origin.binding && origin.binding===await fingerprint(origin));
   }
-  return { bind, deliver, authorized };
+  return { bind, deliver, dispatch, authorized };
 }
 module.exports = { privateDelivery };

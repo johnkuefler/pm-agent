@@ -184,19 +184,35 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
     async function notify(saved) {
       const message=saved.state==='verified' && !await authorize()
         ? 'Your Zoom task was processed. I could not verify current access to share its link.' : saved.notice;
-      const claim=await store.update(key,r=>r?.notice && !(r.notifyAfter>now()) ?
-        {...r,notifyAfter:now()+60000}:null);
+      // A dropped connection is ambiguous. Only an explicit refusal can
+      // re-open this send. A receipt retry must never create another task.
+      const claim=await store.update(key,r=>r?.notice && r.receiptId===saved.receiptId &&
+        r.delivery!=='sending' && !(r.notifyAfter>now()) ?
+        {...r,delivery:'sending',attempts:(r.attempts||0)+1,noticeAt:now()}:null);
       if (!claim.changed) return;
-      await receiptDm(saved.user,message,saved.receiptId);
-      await store.update(key,r=>r?.receiptId===saved.receiptId?{...r,notice:null}:null);
+      const {attempts}=claim.value;
+      let delivery='unconfirmed', receiptTs;
+      try {
+        const receipt=await receiptDm(saved.user,message,saved.receiptId);
+        if(receipt?.ok && receipt.ts && /^D[A-Z0-9]+$/.test(receipt.channel)){
+          delivery='delivered';receiptTs=receipt.ts;
+        }
+      } catch(error) {
+        if(error.retrySafe===true || error.response?.status===429)delivery=attempts<3?'retry':'failed';
+      }
+      await store.update(key,r=>r?.receiptId===saved.receiptId && r.delivery==='sending' ?
+        {...r,delivery,receiptTs,notice:delivery==='retry'?r.notice:null,notifyAfter:now()+60000*attempts}:null);
     }
-    if (row.notice) {await notify(row);return;}
+    if (row.notice) {
+      if(row.delivery!=='sending' && !(row.notifyAfter>now()))await notify(row);
+      return;
+    }
     if (!await ended(row.bot)) return;
     const transition=(state,extra={})=>store.update(key,r=>r?.version===row.version?{...r,state,...extra}:null);
     async function finish(change,notice) {
       const saved=await store.update(key,r=>{
         const state=change(r);
-        return state?{...r,state,evidence:[],code:null,notice,receiptId:randomUUID()}:null;
+        return state?{...r,state,evidence:[],code:null,notice,receiptId:randomUUID(),delivery:'ready',notifyAfter:0,attempts:0,resolvedAt:now()}:null;
       });
       if (saved.changed) await notify(saved.value);
     }

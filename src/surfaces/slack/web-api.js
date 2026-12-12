@@ -223,7 +223,7 @@ async function postSlackMessageReceipt(target, text, threadTs, { post = axios.po
   if (threadTs) payload.thread_ts = threadTs;
   const r = await post('https://slack.com/api/chat.postMessage', payload, {
     headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeout: 5000,
-  }).catch(e => ({ data: { ok: false, error: e.message } }));
+  }).catch(e => ({ data: { ok: false, error: e.response?.status===429?'ratelimited':e.message } }));
   return { ok: r.data?.ok === true, channel: r.data?.channel || channelId,
     ts: r.data?.ts || null, error: r.data?.error || null,
     ...(attachedGif ? { gif_id: attachedGif } : {}),

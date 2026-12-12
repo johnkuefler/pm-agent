@@ -123,7 +123,7 @@ function workingMemory({ store, access, financial, actorFor = signedActor }) {
   async function avoidHumor(team,user) {
     if (!team || !user) return true;
     const p=await store.read(keyFor('preferences',team+'/'+user));
-    return p?.humor==='off' || p?.tone==='direct';
+    return p?.humor==='off' || p?.tone==='direct' || p?.initiative==='minimal';
   }
   return {prepare, prompt, remember, profile, avoidHumor, style:source=>turns.get(source)?.style || defaultStyle};
 }

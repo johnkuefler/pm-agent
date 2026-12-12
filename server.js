@@ -2540,10 +2540,12 @@ function safelyCompleteToolExecution(executionId, status, resultOrError) {
 }
 
 async function enqueueDeferredJob({ connectionId, toolName, args, origin, label }) {
+  if (origin?.request_ts && !_dbReady) throw new Error('I cannot save this assignment safely right now.');
   if (connectionId === NATIVE_TEAMWORK_CONNECTION && !_dbReady) throw new Error('Task moves require the durable job queue; retry when storage is available.');
-  const id = `job-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+  const id = origin?.request_ts ? requestJobId(origin,connectionId,toolName,args)
+    : `job-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
   const job = { id, kind: (origin && origin.kind) || 'slack', connection_id: connectionId, tool_name: toolName, label: label || toolName, args: args || {}, origin: origin || {} };
-  if (_dbReady) { try { await db.enqueueJob(job); } catch (e) { if (connectionId === NATIVE_TEAMWORK_CONNECTION) throw e; console.warn('enqueueJob failed, using bounded memory fallback:', e.message); enqueueMemoryJob(job); } }
+  if (_dbReady) await db.enqueueJob(job);
   else enqueueMemoryJob(job);
   console.log(`🧵 Deferred job ${id} queued: ${toolName} (origin ${job.kind})`);
   return { id };
@@ -2556,11 +2558,11 @@ function renderJobResult(result, label) {
   try { text = typeof result === 'string' ? result : JSON.stringify(result); } catch { text = String(result); }
   const urls = [...new Set((text.match(/https?:\/\/[^\s"'`)\]]+/g) || []))].slice(0, 6);
   if (urls.length) return `here's ${label ? label.toLowerCase() : 'what you asked for'}:\n${urls.join('\n')}`;
-  return `done with ${label || 'that'}.` + (text && text.length < 500 ? ` ${text}` : '');
+  return 'The connector returned a result, but I could not verify completion. Check the destination before retrying.';
 }
 
-const { bind: bindJobOrigin, deliver: deliverJobMessage, authorized: authorizedJob } = require('./src/surfaces/slack/private-delivery').privateDelivery({
-  audience: collaboration.access.slackAudience, revision: collaboration.threadRevision, bot: () => noraBotUserId,
+const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: authorizedJob } = require('./src/surfaces/slack/private-delivery').privateDelivery({
+  audience: collaboration.access.slackAudience, revision: collaboration.jobRevision, bot: () => noraBotUserId,
   financial: containsFinancialContent, approved: isFinancialApproved, send: postSlackMessageReceipt,
 });
 
@@ -2568,15 +2570,16 @@ const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
   queue:enqueueDeferredJob, post:postScopedSlack, financial:containsFinancialContent});
 
-async function deliverJobResult(job, { ok, result, error }) {
-  if (isVideo(job)) return ok && result.file ? true : deliverJobMessage(job,
-    result?.message || 'I couldn’t verify the video draft. Please check this DM before trying again.');
-  const label = job.label || job.tool_name;
-  const text = ok
-    ? (job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
-      ? result.message : renderJobResult(result, label))
-    : 'I could not verify completion. Please check the destination before retrying to avoid a duplicate.';
-  return deliverJobMessage(job, text);
+const {jobReceipts,requestJobId} = require('./src/runtime/job-receipts');
+const jobOutcome = require('./src/surfaces/slack/job-outcome');
+const assignments = require('./src/surfaces/slack/assignments').assignments({db,store:collaboration.store,
+  bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent,
+  agency:collaboration.agency,enabled:()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1'});
+const jobDelivery = jobReceipts({db,dispatch,validate:assignments.validate,render:job=>jobOutcome.render(job,renderJobResult)});
+async function deliverJobResult(job, { ok, result }) {
+  if (job.origin?.request_ts) return jobDelivery.deliver(job.id);
+  const output=jobOutcome.render({...job,status:ok?'done':'failed',result},renderJobResult);
+  return output.file ? true : deliverJobMessage(job,output.text);
 }
 
 async function recoverInterruptedDeferredJobs() {
@@ -2587,7 +2590,7 @@ async function recoverInterruptedDeferredJobs() {
     const message = `the service restarted while ${label} was still in progress. I can't verify whether the provider completed it, so I did not retry it and risk doing it twice. please check the destination before asking me to retry.`;
     safelyCompleteToolExecution(job.origin?.action_execution_id, 'failed',
       'Service restart left the external action outcome unknown; automatic retry was suppressed.');
-    await deliverJobMessage(job, message).catch(error =>
+    await (job.origin?.request_ts ? jobDelivery.deliver(job.id) : deliverJobMessage(job, message)).catch(error =>
       console.warn(`Interrupted deferred job ${job.id} notice could not be delivered: ${error.message}`));
   }
   if (interrupted.length) {
@@ -2610,21 +2613,26 @@ async function processNextJob() {
     source: 'job-worker', meta: { step: job.tool_name || 'connector_tool', surface: job.kind || 'background' } });
   let result;
   try {
-    result = isVideo(job) ? await privateVideo.execute(job)
+    if (job.origin?.request_ts && !await authorizedJob(job.origin)) throw new Error('Audience authorization changed.');
+    result = jobOutcome.isBrief(job) ? await assignments.execute(job)
+      : isVideo(job) ? await privateVideo.execute(job)
       : job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
       ? await TEAMWORK_TOOLS.find(t => t.definition.name === SUBTASK_MOVE_TOOL).execute(job.args || {}, { timeoutMs: DEFERRED_JOB_TIMEOUT_MS })
       : await mcpManager.callTool(job.connection_id, job.tool_name, job.args || {}, { timeout: DEFERRED_JOB_TIMEOUT_MS });
+    if (jobOutcome.failed(job,result))
+      throw new Error('The provider did not verify this operation.');
   } catch (e) {
     const error = e.response?.data?.message || e.message || 'tool failed';
+    const failure = {status:'failed',error,...((isVideo(job) || job.connection_id===NATIVE_TEAMWORK_CONNECTION) && {result})};
     if (_dbReady) {
-      try { await db.finishJob(job.id, { status: 'failed', error }); }
+      try { await db.finishJob(job.id, failure); }
       catch (finishError) {
-        _pendingJobFinalizations.set(job.id, { status: 'failed', error });
+        _pendingJobFinalizations.set(job.id, failure);
         console.warn(`Deferred job ${job.id} failure outcome is pending persistence: ${finishError.message}`);
       }
     } else { job.status = 'failed'; pruneMemoryJobs(); }
     safelyCompleteToolExecution(job.origin?.action_execution_id, 'failed', error);
-    await deliverJobResult(job, { ok: false, error }).catch(deliveryError =>
+    await deliverJobResult(job, { ok: false, result:failure.result }).catch(deliveryError =>
       console.warn(`Deferred job ${job.id} failure notice could not be delivered: ${deliveryError.message}`));
     runtimeActivity.finish(jobActivity.id, { status: 'failed',
       detail: 'The deferred connector task failed without blocking the live response path.',
@@ -3624,6 +3632,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     });
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
+    ?? await assignments.handle(event, sourceAttestation)
     ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
     if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, privateReply);
@@ -6591,7 +6600,8 @@ async function completePostListenStartup(background) {
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
       args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
-    scheduleRecurringRuntimeJob('interaction-quality', 300000, args => collaboration.quality.tick(args), {initialDelayMs:25000,timeoutMs:30000});
+    scheduleRecurringRuntimeJob('interaction-quality', 300000, args => Promise.all([collaboration.quality.tick(args),
+      jobDelivery.recover(args.signal)]), {initialDelayMs:25000,timeoutMs:30000});
     scheduleRecurringRuntimeJob('post-call-tasks', 30000, args => collaboration.spokenTasks.tick(args), { initialDelayMs: 10000, timeoutMs: 90000 });
     scheduleRecurringRuntimeJob('meeting-assistance', 30000, args => meetingAssistance.tick(args),
       { initialDelayMs: 15000, timeoutMs: 110000 });

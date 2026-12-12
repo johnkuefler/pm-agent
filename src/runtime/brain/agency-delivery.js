@@ -136,7 +136,12 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
           {text:'I couldn’t verify a discussion point from the available records.',refs:[]};
       }
     } else summary=await synthesize(client.name,evidence,financial,signal,q);
-    if(overview && !citing)summary=riskNote(evidence,summary,options.previous,options.profile) || summary;
+    // Add at most one optional detail to an answer already requested.
+    // No ambient messages, reminders or private preferences in shared rooms.
+    if((overview || isPrep(q)) && !citing && !first.channel && options.privateDm && options.reserve) {
+      const note=riskNote(evidence,summary,options.previous,options.profile,isPrep(q));
+      if(note && !financial(note.text) && await options.reserve(note.warning))summary=note;
+    }
     const last=await audience();
     if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
@@ -189,6 +194,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
       const receipt=keyFor('agencydelivery',[origin.team,origin.channel,e.ts]);
       const claim=await store.update(receipt,v=>v?null:{expires:Date.now()+86400000});
       if(!claim.changed)return true;
+      let deliveryStarted=false;
       try {
         if(code){const ok=await access.redeem(code[1],origin);await post(origin,ok?'Your signed-in Zoom account is linked.':'That link could not be verified.');return true;}
         if(!client){await post(origin,'Which client is this for? I need a verified client and audience to share a brief.');return true;}
@@ -198,12 +204,17 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
         };
         const question=prepare ? 'Meeting prep. '+q : correction || q;
         const result=await respond(question,client,audience,AbortSignal.timeout(30000),citing || linked ? prev : undefined,
-          {profile:direct && personal?.profile?.(attestation),previous:active && prev.clientName===client.name && prev});
+          {privateDm:direct,profile:direct && personal?.profile?.(attestation),previous:active && prev.clientName===client.name && prev,
+            reserve:async marker=>{
+              const id=keyFor('briefwarning',[origin.team,origin.user,client.id,marker]);
+              return (await store.update(id,r=>r?.expires>Date.now()?null:{expires:Date.now()+86400000}).catch(()=>({}))).changed;
+            }});
         const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
         const bulletStyle=direct && personal?.style(attestation)?.includes('short bullets') && !/\b(?:paragraphs?|one sentence)\b/i.test(q);
         const sentences=result.text.split(/(?<=\.) (?=[A-Z])/);
         const formatted=bulletStyle && sentences.length>1 ? sentences.map(s=>'• '+s).join('\n') : result.text;
         const plain=formatted.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+        deliveryStarted=true;
         const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
         const tasks=taskPointers(result.sources);
         if(delivered?.ok && !result.clarify){
@@ -214,6 +225,9 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
         }
         if(result.sources.length && client.id!=='meetings')await reviews?.remember(origin,delivered,q,client.id);
       }catch{
+        // A bookkeeping failure after Slack accepted the answer is not a
+        // failed lookup. Never follow a delivered brief with a false apology.
+        if(deliveryStarted)return true;
         await store.update(topic,()=>({expires:0}));
         await post(origin,'I couldn’t verify a current brief and its audience for this request.');}
       return true;

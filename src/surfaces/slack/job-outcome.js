@@ -1,0 +1,26 @@
+'use strict';
+
+const {isVideo}=require('./video-note');
+const {NATIVE_CONNECTION,MOVE_TOOL}=require('../../integrations/teamwork-subtask-move');
+const isMove=job=>job.connection_id===NATIVE_CONNECTION && job.tool_name===MOVE_TOOL;
+const isBrief=job=>job.connection_id==='native-nora-brief' && job.tool_name==='portfolio_brief';
+
+function failed(job,result) {
+  if(!result || result.isError || result.error || result.verified===false || result.ok===false || result.success===false)return true;
+  if(isMove(job))return result.verified!==true;
+  if(isVideo(job))return !result.file;
+  if(isBrief(job))return !result.text || !result.inputs?.length;
+  return false;
+}
+
+function render(job,renderResult) {
+  const result=job.result;
+  if(job.status==='interrupted')return {text:'I lost confirmation during a restart. I did not retry the action. Please check the destination before retrying.'};
+  if(isMove(job) && result?.message)return {text:result.message};
+  if(isVideo(job) && result?.file)return {file:result.file};
+  if(isVideo(job) && result?.message)return {text:result.message};
+  if(isBrief(job))return {text:result?.text || 'I couldn’t verify a current briefing. No action was taken.'};
+  if(job.status!=='done')return {text:'I couldn’t verify completion. Please check the destination before retrying to avoid a duplicate.'};
+  return {text:renderResult(result,job.label || job.tool_name)};
+}
+module.exports={failed,render,isBrief,isMove};

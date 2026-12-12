@@ -76,7 +76,10 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
   async function tick({signal}={}) {
     const at = now();
     const rows = await db.listSlackConversationAudit({since:new Date(at-day).toISOString(),limit:250});
-    const sample = rows.find(r=>['message','thread_reply'].includes(r.response_kind) && r.handling_status==='delivered'
+    // Spend the existing single review on a correction or a failed verification
+    // before another routine success. No added model calls or user surveys.
+    const priority=r=>r.metadata?.quality?.correction || r.metadata?.quality?.uncertain;
+    const sample = [...rows.filter(priority),...rows.filter(r=>!priority(r))].find(r=>['message','thread_reply'].includes(r.response_kind) && r.handling_status==='delivered'
       && !r.metadata?.assessment && r.response_text && r.inbound_text && !r.metadata?.file_count
       && [r.inbound_text,r.response_text].every(s=>s.length<=1500 && !financial(s)
         && !/https?:\/\/\S*\?|@|password|secret|token|passcode|authorization|api key|link zoom|connect drive|\b[\da-f]{24,}\b/i.test(s)));
@@ -89,8 +92,11 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
       } catch { console.warn('Interaction review unavailable'); }
     }
     const recent = async kind => (await store.scan(kind)).map(r=>r.value).filter(v=>v.expires>at);
-    const [lookups,voice] = await Promise.all([recent('lookup'),recent('voicequality')]);
+    const [lookups,voice,tasks,jobs] = await Promise.all([recent('lookup'),recent('voicequality'),
+      recent('spokendraft'),db.recentJobs?.(100) || []]);
     const summary = report(rows,lookups,voice);
+    summary.followThrough=require('./follow-through').followThrough(rows,lookups,
+      jobs.filter(j=>Date.parse(j.created_at)>=at-day || ['queued','running'].includes(j.status)),tasks,at);
     await store.update(reportKey,()=>({...summary,at,windowHours:24,slackSampleLimit:250,expires:at+day}));
   }
   async function recordVoice(stats) {

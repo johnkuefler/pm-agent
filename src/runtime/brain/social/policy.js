@@ -61,7 +61,7 @@ function socialPreference(s) {
   const t=words(s).replace(/[.! ]+$/,'').replace(/^(?:please |remember (?:that )?)/,'');
   if (/^(?:no (?:more )?jokes|stop joking|ease up on (?:the )?jokes|turn off (?:jokes|humor)|keep it serious)(?: (?:please|with me|from now on))?$/.test(t)) return {humor:'off'};
   if (/^(?:jokes are (?:fine|ok|welcome)|turn (?:humor|jokes) (?:back )?on|i like (?:humor|jokes))$/.test(t)) return {humor:'welcome'};
-  if (/^(?:just answer (?:the question|what i ask)|no (?:extra |unsolicited )?suggestions|keep suggestions to a minimum|be less proactive)$/.test(t)) return {initiative:'minimal'};
+  if (/^(?:just answer (?:the question|what i ask)|no (?:extra |unsolicited )?suggestions|keep suggestions to a minimum|be less proactive|stop (?:nudging|pestering) me|no (?:more )?(?:nudges|extra suggestions))$/.test(t)) return {initiative:'minimal'};
   if (/^(?:be (?:more )?proactive|flag (?:risks|blockers) for me|i like (?:proactive )?suggestions)$/.test(t)) return {initiative:'helpful'};
   if (/^(?:always give me|i prefer|i like|always show me) (?:two |a few )?options$/.test(t)) return {choice:'options'};
   if (/^(?:i prefer (?:a |one )?recommendations?|always recommend one option|always give me your best recommendation)$/.test(t)) return {choice:'recommend'};
