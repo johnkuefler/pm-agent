@@ -2559,12 +2559,18 @@ function renderJobResult(result, label) {
   return `done with ${label || 'that'}.` + (text && text.length < 500 ? ` ${text}` : '');
 }
 
-const { bind: bindJobOrigin, deliver: deliverJobMessage } = require('./src/surfaces/slack/private-delivery').privateDelivery({
+const { bind: bindJobOrigin, deliver: deliverJobMessage, authorized: authorizedJob } = require('./src/surfaces/slack/private-delivery').privateDelivery({
   audience: collaboration.access.slackAudience, revision: collaboration.threadRevision, bot: () => noraBotUserId,
   financial: containsFinancialContent, approved: isFinancialApproved, send: postSlackMessageReceipt,
 });
 
+const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
+const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
+  queue:enqueueDeferredJob, post:postScopedSlack, financial:containsFinancialContent});
+
 async function deliverJobResult(job, { ok, result, error }) {
+  if (isVideo(job)) return ok && result.file ? true : deliverJobMessage(job,
+    result?.message || 'I couldn’t verify the video draft. Please check this DM before trying again.');
   const label = job.label || job.tool_name;
   const text = ok
     ? (job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
@@ -2604,7 +2610,8 @@ async function processNextJob() {
     source: 'job-worker', meta: { step: job.tool_name || 'connector_tool', surface: job.kind || 'background' } });
   let result;
   try {
-    result = job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
+    result = isVideo(job) ? await privateVideo.execute(job)
+      : job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
       ? await TEAMWORK_TOOLS.find(t => t.definition.name === SUBTASK_MOVE_TOOL).execute(job.args || {}, { timeoutMs: DEFERRED_JOB_TIMEOUT_MS })
       : await mcpManager.callTool(job.connection_id, job.tool_name, job.args || {}, { timeout: DEFERRED_JOB_TIMEOUT_MS });
   } catch (e) {
@@ -3874,6 +3881,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const profile = dmProfile || (await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {});
     const decision = await (appraisal || social.plan(text,profile,claudeMessages.slice(0,-1)));
     const conversationPolicy = slackConversationPolicy(decision);
+    if (dmProfile && decision.kind === 'record' && await privateVideo.request(
+      {...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision)) return;
     if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile)) return;
     claudeMessages = social.replyWindow(decision,claudeMessages,text);
     // URL READING: gather links from the current message + the thread, fetch their real

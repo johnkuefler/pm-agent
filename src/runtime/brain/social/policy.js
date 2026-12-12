@@ -1,5 +1,6 @@
 'use strict';
 
+const care=require('./care');
 const enabled = () => process.env.NORA_SOCIAL_ENABLED !== '0';
 const words = s => String(s || '').trim().toLowerCase().replace(/[’]/g,"'").replace(/\s+/g,' ');
 const guidance = {
@@ -11,13 +12,15 @@ const guidance = {
   close:'Let them have the last word. Return [silence] for a closing without a request.',
   pause:'End the banter now. Return [silence] unless there is a distinct request.',
 };
-const baseline='Keep holds intact. Approval of part of a deliverable never implies permission to launch, publish or send. Favor reversible next steps. Use only relevant evidence for this request. Include at most one new, time-saving observation if it materially changes the next step. Skip repeated advice, unsolicited offers and closing questions. Preserve required clarifications and confirmations.';
+const baseline='Keep holds intact. Approval of part of a deliverable never implies permission to launch, publish or send. Favor reversible next steps. Use only relevant evidence for this request. Include at most one new, time-saving observation if it materially changes the next step. Skip repeated advice, unsolicited offers and closing questions. Never describe a planned video as recorded or shared. Preserve required clarifications and confirmations.';
 const voicePolicy='When invited, share good news in one beat without offering work. For strain, listen or use what was said to make one step easier. Own mistakes, correct only the disputed detail. A closing needs no reply. Leave decisions with the caller. Never initiate work.';
-const threadPolicy='If included and allowBanter is true, also consider a light acknowledgment (REACT tada or REACT heart), or CARE followed by one supportive sentence without unsolicited advice. When someone speaks to you personally and shares what mattered about your contribution, prefer CARE in your own words. Answer the substance warmly and specifically. This is different from a bare thanks or people talking about you. Do not require a tag. Match the meaning and intensity in context. Avoid reacting to ambiguous, private or sensitive news. PAUSE for a request to stop participating. SKIP for a closing or handoff. Prioritize a substantive request over a social cue.';
+const threadPolicy=care.standard+' If included and allowBanter is true, also consider a light acknowledgment (REACT tada or REACT heart), or CARE followed by one supportive sentence without unsolicited advice. When someone speaks to you personally and shares what mattered about your contribution, prefer CARE in your own words. Answer the substance warmly and specifically. This is different from a bare thanks or people talking about you. Do not require a tag. Match the meaning and intensity in context. Avoid reacting to ambiguous, private or sensitive news. PAUSE for a request to stop participating. SKIP for a closing or handoff. Prioritize a substantive request over a social cue.';
 
 const cues={
   listen: 'Listen. Just one kind acknowledgment, without assumptions, questions, humor, advice, offers or tying it to older work.',
   recall: 'Restate only what they told you, briefly. Do not infer a project, source, meeting or client, ask for more details, or offer work.',
+  compose:care.craft,
+  record:'If a private clip cannot be made in this conversation, draft the words and explain that recording requires a direct message with the audience and gist. Do not claim to have made it.',
   chat: 'Respond naturally and briefly. No unsolicited work.',
   celebrate: guidance.win, close: guidance.close, pause: guidance.pause, prepare: guidance.prep, prioritize: guidance.prioritize
 };
@@ -25,12 +28,17 @@ function plan(assessment, profile={}) {
   const {event,focus,initiative,workload,subject}=assessment || {};
   let move=assessment?.move;
   if(workload==='speaker_statement' && move==='work')move='recall';
-  if(workload==='change_requested' || (workload==='lookup_requested' && move!=='prepare')
+  if((workload==='change_requested' && !['compose','record'].includes(move)) || (workload==='lookup_requested' && move!=='prepare')
      || (move==='prioritize' && (workload!=='personal_task_list'||subject!=='speaker_alone')))move='work';
-  const optional=initiative===true && profile.initiative!=='minimal' && ['work','prepare','prioritize'].includes(move);
+  const optional=care.extra({move,event,initiative},profile);
   const conversational=['listen','celebrate','recall','chat','pause','close'].includes(move);
-  const standalone=move==='work' && workload==='none';
-  const hint=[conversational ? 'This is a conversation. Answer directly from what the person said. Their words are evidence of what they told you. Keep tentative statements tentative. Preserve the distinction between settled and open in one sentence. Do not discuss tools, access or verification, solicit assignments, claim live facts or carry out actions.' : baseline, !conversational && 'Never assume the subject from an old receipt, link or unrelated exchange. If no project is identified, answer from the statement itself or ask which project they mean when necessary.', cues[move], !conversational && event==='repair' && guidance.repair,
+  const standalone=['compose','record'].includes(move) || (move==='work' && workload==='none');
+  const drafting=['compose','record'].includes(move);
+  const hint=[care.standard,optional && care.initiative,optional && move==='compose' && care.scene,
+    drafting ? 'Produce a draft only. Do not use tools, claim actions or invent commitments.'
+      : conversational ? 'Answer directly from what the person said. Keep tentative statements tentative. Distinguish settled from open. Do not discuss tools, solicit assignments, claim live facts or carry out actions.' : baseline,
+    !conversational && !drafting && 'Never assume the subject from an old receipt, link or unrelated exchange. If no project is identified, answer from the statement itself or ask which project they mean when necessary.',
+    cues[move], !conversational && event==='repair' && guidance.repair,
     event==='strain' && guidance.support,
     !optional && 'Do not volunteer additional work or advice.',
     (profile.humor==='off'||profile.tone==='direct') && 'Use plain, kind language without jokes or emoji.',
@@ -43,7 +51,7 @@ function plan(assessment, profile={}) {
   return {kind:move||'work',event,optional,conversational,hint,
     personal:move==='prioritize' && assessment.workload==='personal_task_list',
     currentOnly:(conversational || standalone) && focus==='current',
-    localOnly:conversational && focus==='current', lastOnly:(conversational || standalone) && focus==='last'};
+    localOnly:(conversational || drafting) && focus==='current', lastOnly:(conversational || standalone) && focus==='last'};
 }
 
 // Explicit, durable setting commands require an exact match in a verified DM.

@@ -127,11 +127,11 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
         await store.update(id,prev=>({...prev,status:'processed'}));
         return;
       }
-      if (allowOperationalHandoff && (result.handoff === 'teamwork' || deniesTeamworkCapability(result.text))) {
+      if (allowOperationalHandoff && (result.handoff === 'teamwork' || result.handoff === 'record' || deniesTeamworkCapability(result.text))) {
         const workflow = keyFor('workflow', [origin.team, origin.channel, origin.user]);
         await store.update(workflow, prev => prev?.eventTime === Number(event.ts) ? { ...prev, knowledge: false } : null);
-        await store.update(id, prev => ({ ...prev, status: 'routed_to_teamwork' }));
-        return 'teamwork';
+        await store.update(id, prev => ({ ...prev, status: result.handoff==='record' ? 'routed_to_private_draft' : 'routed_to_teamwork' }));
+        return 'handoff';
       }
       const refs = result.sources.map(s => '<' + s.url + '|' + String(s.title).replace(/[<>|&]/g, ' ').slice(0, 180) + '>');
       const delivered = await post(origin, [result.text, refs.join(' · ')].filter(Boolean).join('\n'));
@@ -150,7 +150,7 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
       });
       await store.update(id, prev => ({ ...prev, status: 'delivered', receipt: delivered?.ts || null }));
     });
-    return disposition !== 'teamwork';
+    return disposition !== 'handoff';
   }
   return { inbound, legacy, knowledgeTurn };
 }

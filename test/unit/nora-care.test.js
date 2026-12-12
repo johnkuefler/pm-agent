@@ -1,0 +1,107 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createHmac}=require('node:crypto');
+const {verifySlackRequest}=require('../../src/runtime/source-attestation');
+const care=require('../../src/runtime/brain/social/care');
+const {opening,voiceTurn}=require('../../src/runtime/brain/social/voice');
+const {plan,threadPolicy}=require('../../src/runtime/brain/social/policy');
+const {valid}=require('../../src/runtime/brain/affect/judgment');
+const {slackConversationPolicy}=require('../../src/surfaces/slack/conversation-policy');
+const {videoNotes}=require('../../src/surfaces/slack/video-note');
+const {shareVideoDraft}=require('../../src/surfaces/slack/web-api');
+const {matches}=require('../../src/surfaces/slack/video-voice');
+const {poses,subtitles}=require('../../src/surfaces/slack/video-render');
+const action=(move,changes={})=>({move,event:'routine',workload:'none',initiative:true,subject:'we_or_our',focus:'current',...changes});
+
+test('patience persists through the temperature range and does not authorize extras',()=>{
+  for(let i=0;i<=10;i++)assert.ok(opening(i).includes(care.standard));
+  assert.ok(threadPolicy.includes(care.standard));
+  for(const m of ['work','close','celebrate','listen','recall','prioritize','compose','chat']){
+    const d=plan(action(m),{initiative:'minimal'});
+    assert.ok(d.hint.includes(care.standard));
+    assert.ok(!d.hint.includes(care.initiative) && !d.hint.includes(care.scene));
+  }
+  for(const move of ['listen','celebrate','close','pause','chat','recall'])assert.equal(plan(action(move)).optional,false);
+  assert.equal(plan(action('work',{event:'repair'})).optional,false);
+  assert.ok(voiceTurn(action('work'),6,{}).hint.includes(care.initiative));
+  assert.deepEqual(voiceTurn(action('work'),0,{}),{});
+});
+test('meaningful communication can warrant a scene, never an automatic recording',()=>{
+  const d=plan(action('compose',{workload:'change_requested'}));
+  assert.ok(d.hint.includes(care.scene));
+  assert.equal(d.kind,'compose');
+  assert.equal(slackConversationPolicy(d).attachLiveTools,false);
+  assert.equal(plan(action('compose',{workload:'lookup_requested'})).kind,'work');
+  assert.equal(plan(action('compose',{initiative:false})).hint.includes(care.scene),false);
+  assert.equal(slackConversationPolicy(plan(action('record',{workload:'change_requested'}))).attachLiveTools,false);
+  for(const patch of [{subject:'quoted_or_hypothetical'},{focus:'conversation'},{workload:'lookup_requested'}])
+    assert.equal(valid(action('record',patch)),false);
+});
+const text='Make a short video welcoming our new teammates, who are learning Teamwork.';
+const line='Please ask as often as you need. We’d rather help again than have you guess.';
+function fixture(change={},overrides={}){
+  const clock=()=>1797038625000;
+  const event={type:'message',channel:'D2',user:'U1',ts:'1797038624.123',channel_type:'im',text,...change};
+  const body={event,team_id:'T1',event_id:'E1'},rawBody=JSON.stringify(body),timestamp=String(clock()/1000);
+  const signature='v0='+createHmac('sha256','test').update('v0:'+timestamp+':'+rawBody).digest('hex');
+  const source=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(clock())}).attestation;
+  const sent=[],jobs=[],posts=[];
+  const decision={kind:'record',level:4,plain:false};
+  let claimed;
+  const voice={write:async()=>line,record:async()=>({words:[{text:line,at:0}]}),matches};
+  const deps={clock,authorized:async()=>true,bind:async o=>({...o,team:'T1',binding:'test'}),
+    financial:t=>t.includes('$'),store:{update:async(_,fn)=>{const next=fn(claimed);if(next)claimed=next;return {changed:Boolean(next)};}},
+    queue:async({connectionId,toolName,args,origin})=>jobs.push({connection_id:connectionId,tool_name:toolName,args,origin}),
+    post:async(...args)=>posts.push(args),history:async()=>[event],voice,render:async()=>Buffer.from('clip'),
+    share:async(channel,data,check)=>{assert.ok(await check());sent.push([channel,data.toString()]);return 'F1';},...overrides};
+  const v=videoNotes(deps);
+  return {event,source,decision,sent,jobs,posts,voice,request:()=>v.request(event,source,decision),execute:()=>v.execute(jobs[0])};
+}
+test('only one verified sender DM receives a draft, queue holds a digest',async()=>{
+  const f=fixture();await f.request();await f.request();await f.request();
+  assert.equal(f.jobs.length,1);
+  assert.equal(JSON.stringify(f.jobs).includes('Teamwork'),false);
+  assert.deepEqual(await f.execute(),{file:'F1'});
+  assert.deepEqual(f.sent,[['D2','clip']]);
+});
+test('no recording from enthusiasm, unverified requests, threads or shared rooms',async()=>{
+  for(const patch of [{channel_type:'mpim'},{channel_type:'group',channel:'C1'},{thread_ts:'1.1'},{text:'$50'},{text:'https://example.org'}]){
+    const f=fixture(patch);assert.equal(await f.request(),false);assert.equal(f.jobs.length,0);
+  }
+  const f=fixture();f.decision.kind='compose';await f.request();f.decision.kind='record';f.event.text+=' altered';
+  await f.request();assert.equal(f.jobs.length,0);
+});
+test('edits, audience changes, hallucinated audio and rejected scripts withhold the preview',async()=>{
+  let checks=0;
+  for(const overrides of [{history:async()=>[]},{authorized:async()=>++checks<2},{history:async()=>[{user:'U1',ts:'1797038624.123',text,edited:{}}]}]){
+    const f=fixture({},overrides);await f.request();assert.ok((await f.execute()).message);assert.equal(f.sent.length,0);
+  }
+  const f=fixture();await f.request();
+  f.voice.record=async()=>({words:[{text:line+' I sent it.'}]});
+  await assert.rejects(f.execute());assert.equal(f.sent.length,0);
+  f.voice.write=async()=>'SKIP';assert.ok((await f.execute()).message);assert.equal(f.sent.length,0);
+});
+test('Slack file completion needs a fresh grant, a private target and matching receipt',async()=>{
+  const calls=[];
+  const api=async(url,options)=>{
+    calls.push({url,options});
+    return {ok:true,json:async()=>({ok:true,file_id:'F1',upload_url:'https://files.slack.com/preview',files:[{id:'F1'}]})};
+  };
+  const send=(ch,allowed)=>shareVideoDraft(ch,Buffer.from('clip'),async()=>allowed,api);
+  await assert.rejects(send('G1',true));assert.equal(calls.length,0);
+  await assert.rejects(send('D2',false));assert.equal(calls.length,2);
+  assert.equal(await send('D2',true),'F1');
+  assert.equal(calls.at(-1).options.body.get('channel_id'),'D2');
+  assert.equal(calls.at(-1).options.body.has('thread_ts'),false);
+  assert.equal(calls[1].options.headers.Authorization,undefined);
+});
+test('motion targets the mouth only and captions reject control sequences',()=>{
+  const pcm=Buffer.alloc(6000);pcm.fill(13,2000,4000);
+  const changes=poses(pcm).trim().split('\n');
+  assert.ok(changes.length>1 && changes.every(x=>x.includes('crop@mouth')));
+  assert.throws(()=>subtitles([{text:'{override}',at:0}],2000));
+  assert.match(subtitles([{text:'Welcome!',at:0}],2010),/Welcome!/);
+  assert.equal(matches('We’d love that.',[{text:"We'd love that!"}]),true);
+});

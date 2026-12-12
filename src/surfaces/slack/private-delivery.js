@@ -32,7 +32,7 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
   async function deliver(job, text) {
     const o = job.origin;
     try {
-      if (o?.kind !== 'slack' || !o.binding || o.binding !== await fingerprint(o)) throw new Error();
+      if (!await authorized(o)) throw new Error();
       if (!text || /<[@!]/.test(text) || (financial(text) && !(o.channel.startsWith('D') && approved(o.requester)))) {
         text = 'I withheld the result because I could not safely share it here.';
       }
@@ -42,6 +42,9 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
     warn('unverified destination or receipt');
     return false;
   }
-  return { bind, deliver };
+  async function authorized(origin) {
+    return Boolean(origin?.kind==='slack' && origin.binding && origin.binding===await fingerprint(origin));
+  }
+  return { bind, deliver, authorized };
 }
 module.exports = { privateDelivery };

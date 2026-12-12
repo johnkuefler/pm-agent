@@ -13,7 +13,7 @@ function makeProfile(level) {
     : 'Use your full emotional range when warranted. Be openly delighted, concerned or relieved about concrete events.';
   return Object.freeze({ level, allowBanter:level > 0, gifProbability:Math.min(.65, level * .075),
     instruction:'Emotional expression '+level+'/10. '+style
-      +(level ? ' When someone explicitly says they are struggling, acknowledge it briefly and offer one manageable next step.' : '')
+      +' Stay patient with repeated questions. If they just want to be heard, listen without trying to fix it.'
       +' Keep routine exchanges brief. Preserve facts, uncertainty and approvals.' });
 }
 
