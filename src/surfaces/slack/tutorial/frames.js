@@ -4,7 +4,7 @@
 // 1920 by 1080 design grid, including the cursor and caption safe area.
 const {createCanvas,loadImage,Path2D}=require('@napi-rs/canvas')
 const fs=require('node:fs'),{spawn}=require('node:child_process'),{once}=require('node:events')
-const {kind,title,headings,markers,clips,chapters,captions,level}=JSON.parse(fs.readFileSync('frames.json','utf8'))
+const {kind,title,headings,markers,clips,chapters,captions,level,workspace}=JSON.parse(fs.readFileSync('frames.json','utf8'))
 const fontSpec=(size,font)=>({Black:900,Bold:700,Med:600,Reg:400}[font]||400)+' '+size+'px "Lato", "Segoe UI", sans-serif'
 const W=1920,H=1080,pi=Math.PI,canvas=createCanvas(1280,720)
 let g=canvas.getContext('2d'), t=0, n=0
@@ -356,7 +356,50 @@ function slack(step,p){
 // Keep the recording on its native aspect ratio. Time the short real
 // screen capture to the narrated action, holding the end state to explain it.
 let images=[]
+// Center the actual control before the click. The destination can have
+// a different crop, so release the pointer before showing that frame.
+function navigation(j,p){
+  const {pointer:hit,label:action}=clips[j],after=p>=.47
+  const side=action.startsWith('Sidebar:')&&!after
+  label(j,'Teamwork   /   Step '+(j+1)+' of '+clips.length)
+  const x=70,w=1460
+  rect(x,139,w,733,32,'#f1f5ff')
+  text(headings[j],x+58,226,62,'Black',ink,'left',1260)
+  const y=310,h=418
+  const target=after?clips[j+1]?.pointer:hit
+  const tab=(after?clips[j+1]?.label:action)?.startsWith('Tab: ')
+  const k=(side?2.74:after&&!target?1.23:tab?2.18:1.79)*(1+.06*ease(p/.38)*(after?0:1))
+  const left=target?Math.max(tab&&target.x>340?Math.min(256*k,target.x*k-170):0,Math.min(1184*k-w,target.x*k-w*.43)):0
+  const top=target?Math.max(0,Math.min(620*k-h,target.y*k-h*.48)):0
+  group(()=>{
+    rect(x,y,w,h,0,paper);g.clip()
+    g.translate(x-left,y-top);g.scale(k,k)
+    g.drawImage(images[after?images.length-1:0],0,0,1184,620)
+    if(side){
+      line(255,0,255,620,hair,1)
+      text('Left sidebar',305,hit.y,16,'Bold',dim)
+      icon('left',286,hit.y,17,tw,2.4)
+    }
+    if(!after){
+      const a=ease((p-.02)/.26)
+      const size=side?107:Math.min(88,Math.max(37,width(action.replace(/^Tab: /,''),15,'Med')/2+14))
+      alpha(a,()=>rect(hit.x-size,hit.y-19,size*2,38,9,'#ffb82716','#e69000',1.8))
+      alpha(1-cl((p-.37)/.08),()=>pointer(hit.x+50*(1-a),hit.y+60*(1-a)))
+    }
+  })
+  line(x,y,x+w,y,hair);line(x,y+h,x+w,y+h,hair)
+  const count=clips.length,cell=Math.min(358,1350/count)
+  clips.forEach(({label},i)=>{
+    const px=x+71+cell*i
+    dot(px,800,21,i===j?tw:i<j?sea:'#dce3fa')
+    if(i<j)icon('check',px,800,22,ink,3)
+    else text(String(i+1),px,800,21,'Bold',i===j?paper:dim,'center')
+    text(label.replace(/^(Sidebar|Tab): /,''),px+37,800,29,'Bold',i===j?tw:dim,'left',cell-85)
+  })
+  if(count<4)text('Private data hidden',x+w-60,800,24,'Med',dim,'right')
+}
 function browser(j,p){
+  if(workspace)return navigation(j,p)
   label(j,'Teamwork   /   '+headings[j])
   const {pointer:hit}=clips[j],starts=clips[j-1]?.pointer||{x:95,y:460}
   const k=1490/1184

@@ -185,6 +185,83 @@ test('named page outranks broad matches and cannot silently fall back after a de
   assert.ok(!await f.run());
   assert.deepEqual(read,['42']);
 });
+test('a supplied Teamwork process or an internal guide never gets forced into a practice project',async t=>{
+  for(const intent of ['supplied','guide']){
+    const f=fixture(t,'Make a Teamwork video for kickoff. '+content);
+    f.plan.intent=intent;
+    f.deps.browser={ready:()=>assert.fail('Unexpected browser')};
+    await f.enqueue();
+    assert.equal((await f.execute()).file,'F1');
+    assert.equal(f.calls.length,intent==='supplied'?0:4);
+  }
+});
+
+test('the timesheet DM uses the workspace, rehearses and records navigation, then verifies again',async t=>{
+  const f=fixture(t,'Can you make a tutorial video for me on how to view my timesheet in teamwork?');
+  f.plan.intent='public';
+  const labels=['Sidebar: Time','Tab: My timesheet'],commands=[];
+  let step;
+  f.deps.browser={ready:()=>true,run:fn=>fn(async cmd=>{
+    commands.push(cmd);
+    if(cmd.op==='open')step=0;
+    else if(labels[step]===cmd.label)step++;
+    else throw Error('Wrong navigation');
+    return {view:['/app/projects','/app/time/all','/app/time/user'][step],options:labels.slice(step,step+1),
+      pointer:{x:10,y:20},still:'/9j/still',frames:cmd.capture?['/9j/frame']:[]};
+  })};
+  f.deps.ask=async(_,d)=>d.options?{action:labels[d.previousActionsInOrder.length]||'finish'}:
+    {approved:true,title:'View your timesheet',step1:{heading:'Open Time',line:'Click Time in the sidebar.'},
+      step2:{heading:'My timesheet',line:'Select the My timesheet tab at the top.'}};
+  await f.enqueue();
+  assert.equal((await f.execute()).file,'F1');
+  assert.deepEqual(commands.map(c=>c.space??c.capture),['workspace',false,false,'workspace',true,true]);
+  assert.equal(f.sent[0].meta.workspace,true);
+  assert.equal(f.calls.length,0);
+});
+
+test('public documentation requires a supported article and a fresh read before sharing',async t=>{
+  const {article}=require('../../src/surfaces/slack/tutorial/public-guide');
+  const source='https://support.google.com/docs/answer/1234';
+  for(const url of ['http://support.google.com/docs/answer/1234','https://support.google.com.bad.site/docs/answer/1234',
+    'https://support.google.com:444/docs/answer/1234','https://support.google.com/redirect','https://localhost/docs/answer/1234',
+    'https://limelightmarketing4.teamwork.com/app/time','https://support.google.com@localhost/docs/answer/1234'])
+    assert.equal(article(url),undefined);
+  for(const mode of ['ok','changed','edited','no citation','unrelated','failed']){
+    const f=fixture(t,'Make me a video of how to freeze a row in Google Sheets.');
+    f.plan.intent='public';f.plan.query='Google Sheets freeze row';
+    let reads=0;
+    f.deps.sources.manualTransport={
+      post:async(_,options)=>{
+        const body=JSON.parse(options.body);
+        assert.equal(body.tools[0].external_web_access,false);
+        assert.equal(body.input,f.plan.query);
+        return {ok:true,json:async()=>({status:'completed',output:[
+          {type:'web_search_call',status:'completed'},
+          {type:'message',content:[{text:source,annotations:mode==='no citation'?[]:
+            [{type:'url_citation',url:source+'?utm_source=openai#id'}]}]}
+        ]})};
+      },
+      get:async(url,opts)=>{
+        reads++;
+        assert.equal(opts.maxRedirects,0);assert.equal(url,source);
+        const version=mode==='changed'?reads:1;
+        return {status:mode==='failed'?302:200,headers:{'content-type':'text/html'},
+          data:'<title>Sheets</title><article>'+version+'<script>fake</script>'+content.repeat(4)+'</article>'};
+      }
+    };
+    f.deps.ask=async(_,d)=>{
+      if(d.sources){assert.doesNotMatch(d.sources[0].passages[0].body,/fake/);return draft;}
+      if(mode==='edited')f.event.edited={};
+      return {approved:mode!=='unrelated'};
+    };
+    await f.enqueue();await f.execute();
+    assert.equal(f.sent.length,mode==='ok'?1:0);
+    if(mode==='ok'){assert.equal(reads,3);assert.equal(f.sent[0].meta.url,source);}
+    if(mode==='no citation')assert.equal(reads,0);
+    assert.equal(f.calls.length,0);
+  }
+});
+
 test('browser recording is replayed and reviewed in a staff DM with no guide fallback',async t=>{
   for(const mode of ['ok','offline','revoked','edited','rejected','unsafe','changed']){
     const f=fixture(t,'Can you make a Teamwork video showing List view?');

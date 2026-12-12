@@ -11,7 +11,7 @@ const samples={
 function network(method,raw,document,sample){
   const u=new URL(raw);
   if(u.protocol!=='https:'||u.username||u.password)return 'deny';
-  if(document)return u.origin===site&&method==='GET'&&u.pathname==='/app/projects/'+sample.id?'read':'deny';
+  if(document)return u.origin===site&&method==='GET'&&u.pathname===(sample===null?'/app/projects':'/app/projects/'+sample.id)?'read':'deny';
   if(![site,'https://cdn-lightspeed.teamwork.com'].includes(u.origin))return 'deny';
   // Acknowledge preference/recency telemetry locally. Never forward it
   // or emulate a successful project, message, task or assignment edit.

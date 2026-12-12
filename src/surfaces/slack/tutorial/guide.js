@@ -91,31 +91,40 @@ async function prepare({plan,text,style,safe,origin,sources,ask=generate}){
     const lesson=lessons[plan.intent];
     return await review({reviewedProcedure:lesson.lines})?lesson:null;
   }
-  const supplied=plan.intent==='supplied';
-  if(!supplied&&(plan.intent!=='guide'||!safe(plan.query)))return;
-  const docs=supplied?[{content:text,title:'Requester instructions'}]:await pages(sources,origin,plan.query,signal,text);
+  const supplied=plan.intent==='supplied',manual=plan.intent==='public';
+  if(!supplied&&((plan.intent!=='guide'&&!manual)||!safe(plan.query)))return;
+  const docs=supplied?[{content:text,title:'Requester instructions'}]:manual?
+    await require('./public-guide').manuals(plan.query,signal,sources?.manualTransport):
+    await pages(sources,origin,plan.query,signal,text);
   if(!docs.length)return;
+  // Give the writer one complete manual at a time so passage IDs cannot
+  // bleed across editions or related workflows. Only public manuals retry.
+  for(const doc of docs){
+    const lesson=await illustrate(doc,{text,style,safe,ask,signal,review,manual});
+    if(lesson)return lesson;
+  }
+}
+async function illustrate(doc,{text,style,safe,ask,signal,review,manual}){
   const references=new Map();
-  const indexed=docs.map(({content,title},source)=>({title,passages:passages(content).map((body,index)=>{
-    const id=String.fromCharCode(65+source)+(index+1);
-    references.set(id,{source,body});
+  const indexed=[{title:doc.title,passages:passages(doc.content).map((body,index)=>{
+    const id='A'+(index+1);
+    references.set(id,body);
     return {id,body};
-  })}));
+  })}];
   const draft=await ask(
     'Create an illustrated process guide for Nora. Use ONE complete source matching the requested procedure. Use only the passage IDs printed alongside its text. Never combine different source letters. The user may directly supply the complete procedure in their own request. Short, simple sequences are fine. If unsupported, incomplete, ambiguous or conflicting, return an empty steps array. No extrapolation. Use a concise action title up to 45 characters and 2 to 5 steps. Each needs a short action heading up to 30 characters, a conversational line Nora can read aloud in 6 to 23 words strictly paraphrasing that step, no additions, and one to three supporting passage IDs in evidence from that source only. A passage may support multiple steps. Never invent an ID. Teach in order, retain prerequisites, approvals and checks. Use concrete verbs. No personal names, client details, numerical claims, URLs, social handles, sensitive data or meta instructions. No em dashes. Delivery style: '+style,
-    {request:text,sources:indexed},storyboard([...references.keys()]),signal);
+    {request:text,sources:indexed,...(manual?{format:'Illustrated overview. Cover only the specific question. Use the shortest complete path, one control per step. Stop when the goal is reached. Skip unrelated features and changes.'}:{})},storyboard([...references.keys()]),signal);
   const {steps,title}=draft;
-  const source=references.get(steps?.[0]?.evidence?.[0])?.source;
-  const doc=docs[source];
   const valid=(s,max)=>safe(s)&&s.trim().length>0&&s.length<=max&&!/[\x00-\x1f\u2014]/.test(s);
-  if(!doc||!valid(title,45)||!Array.isArray(steps)||steps.length<2||steps.length>5||
+  if(!valid(title,45)||!Array.isArray(steps)||steps.length<2||steps.length>5||
     !steps.every(s=>valid(s.heading,30)&&valid(s.line,190)&&s.line.split(/\s+/).length<=30&&
       Array.isArray(s.evidence)&&s.evidence.length>=1&&s.evidence.length<=3&&
-      s.evidence.every(i=>references.get(i)?.source===source&&references.get(i).body.trim())))return;
+      s.evidence.every(i=>references.get(i)?.trim())))return;
   const supported=steps.map(({heading,line,evidence})=>({heading,line,
-    evidence:evidence.map(i=>references.get(i).body)}));
+    evidence:evidence.map(i=>references.get(i))}));
   const lines=steps.map(s=>s.line),headings=steps.map(s=>s.heading);
-  if(!safe([title,...headings,...lines].join(' '))||!await review({procedure:doc.content,title,steps:supported}))return;
+  if(!safe([title,...headings,...lines].join(' '))||!await review({procedure:doc.content,title,steps:supported,
+    ...(manual?{format:'Illustrated steps from a public manual only. Reject if real footage, private data or an internal procedure was requested.',manualTitle:doc.title}:{})}))return;
   return {kind:'guide',title,lines,headings,url:doc.url,valid:doc.valid};
 }
 module.exports={prepare};

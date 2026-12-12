@@ -14,7 +14,7 @@ async function rehearse(rpc,space,decide,deadline,show=()=>{}) {
   const open=async phase=>{
     show(phase,0);
     const first=await send({op:'open',space});
-    show(phase,0,'Training project',first);
+    show(phase,0,space==='workspace'?'Teamwork navigation':'Training project',first);
     return first;
   };
   const actions=[],seen=new Set();
