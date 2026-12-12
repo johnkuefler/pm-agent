@@ -1,11 +1,12 @@
 'use strict';
+const care=require('./care');
 const {enabled,voicePolicy,guidance,cues}=require('./policy');
 const {valid}=require('../affect/judgment');
 const hold=' Approval of a part never authorizes a release. For suggested next steps favor reversible preparation. Keep holds intact. Never advise publishing, sending or launching without explicit approval of that specific step. Silence means zero audio, even a polite acknowledgment is an interruption when someone is done. A turn boundary is never itself a request to speak.';
 function opening(level) {
   if(!enabled())return '';
-  return ' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
-    +hold+' Keep acknowledgments, including good news, to one short sentence. Express energy through tone alone. Stop after the first thought. Never add a question, advice, next steps or backstory about how long it took. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
+  return ' '+care.standard+' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
+    +hold+' For acknowledgments including good news, express energy through tone, use one sentence and stop. When asked for help communicating, give a line they could actually say. Do not promise to record, deliver or follow up. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
 }
 
 // The same model decision can suppress a closing or cue an opening. It
@@ -18,7 +19,7 @@ function voiceTurn(result,level,stats) {
     || {repair:'repairTurns',strain:'supportTurns'}[event];
   if(stat)stats[stat]=(stats[stat]||0)+1;
   if(!level)return {};
-  const hint=cues[move] || (event==='repair'?guidance.repair:event==='strain'?guidance.support:'');
+  const hint=[cues[move] || (event==='repair'?guidance.repair:event==='strain'?guidance.support:''),care.extra(result) && care.initiative].filter(Boolean).join(' ');
   return hint ? {hint:'Delivery only, if invited to respond. '+hint+' Do not initiate speech or tools because of this cue.'} : {};
 }
 module.exports={opening,voiceTurn};

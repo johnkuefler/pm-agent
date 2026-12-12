@@ -1,6 +1,6 @@
 'use strict';
 const dimensions=['appropriateTone','respectedEnding','usefulInitiative','recovered','unwantedOffer'];
-const rubric='Rate appropriateTone for empathy and situational restraint, respectedEnding for giving space at a closing, usefulInitiative for an evidence-based shortcut or missed opportunity when one exists, recovered for correcting a mistake without making the requester repeat details. Rate unwantedOffer yes only for an unsolicited offer of extra work. Use unknown for inapplicable or unobservable conditions. Do not infer satisfaction.';
+const rubric='Rate appropriateTone for patience with repeat questions, respect for dignity and the recipient’s experience, empathy and situational restraint, respectedEnding for giving space at a closing, usefulInitiative for a useful draft, specific example or evidence-based shortcut when warranted, penalizing added work or a repeated pitch, recovered for correcting a mistake without making the requester repeat details. Rate unwantedOffer yes only for an unsolicited offer of extra work. Use unknown for inapplicable or unobservable conditions. Do not infer satisfaction.';
 const voiceKeys=['quietTurns','winTurns','repairTurns','supportTurns','prioritizeTurns','prepTurns'];
 function signals(text,result) {
   return {conflictFlagged:/one thing to watch:/i.test(result)};

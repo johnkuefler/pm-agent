@@ -4,6 +4,18 @@ The existing emotion system owns the 0 to 10 control. `src/runtime/brain/affect/
 
 At 0 the voice stays neutral, optional jokes and emoji are off, and practical help is still available. A higher setting can give a win more energy. It never gives Nora more permissions or more turns. The thread limiter counts up to three recent untagged contributions in 90 seconds. A quiet request in an active thread suppresses optional conversation there for an hour. “No reply needed” closes just that turn. A closing in Zoom can drop an early, queued reply. The next speaker can still ask a question.
 
+## Kindness and initiative
+
+The care policy in `src/runtime/brain/social/care.js` is shared by Slack and Zoom. Patience applies at every temperature. The existing appraisal decides whether one extra detail is worth adding. A direct request for fewer suggestions suppresses it. Listen, celebrate, repair and closing turns never trigger extra assignments. A communication request can get a line someone can use immediately. A private draft is separate from permission to share.
+
+## Private video notes
+
+In a one-to-one Slack DM, ask Nora to make a short video and say who it is for and what they need to hear in the same message. Try “Record a welcome video for our new designers. Let them know it’s okay to ask us to walk through a brief more than once.” An idea or a script request is insufficient. Group conversations and Zoom can help with wording only.
+
+The current turn must be signed and the staff DM verified. The existing deferred worker receives a message reference and digest. It checks the original text and DM binding again before recording and sharing. A changed, deleted, or expired request cannot be fulfilled. The writer sees only that message and has no tools. Spoken words are checked against the script before rendering. A single private Slack attachment returns to the original DM. There is no automatic distribution step.
+
+The clip uses the meeting voice, six audio-driven avatar poses and a seasonal background. No second meeting session is opened. Railpack installs FFmpeg and Lato at runtime. For local rendering use FFmpeg with libx264, libass and WebP support. Slack needs files:write and im:history. Only an actual recording job incurs script and voice usage. The short clip format does not record screens, show live client data or replace individually produced demonstrations.
+
 ## Slack conversations
 
 Nora posts in the main conversation, even when she used a thread for context. Source thread IDs still protect history, destination checks, and retry handling.

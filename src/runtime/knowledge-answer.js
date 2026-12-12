@@ -25,6 +25,7 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
     [{role:'user',content:t.question},{role:'assistant',content:t.answer}] : []),signal);
   check();
   if(social?.quiet)return {quiet:true,text:'',sources:[]};
+  if(social?.kind==='record' && allowOperationalHandoff)return {handoff:'record',text:'',sources:[]};
   if(social?.personal && allowOperationalHandoff)return {handoff:'teamwork',text:'',sources:[]};
   const localOnly=social?.localOnly;
   if (social?.currentOnly) history = [];
