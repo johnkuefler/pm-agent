@@ -82,6 +82,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return process.env.NORA_FOLLOWUPS_ENABLED === '1' && conversationScope(origin)?.revision;
   }
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
+  const guide = require('../surfaces/slack/staff-guide').staffGuide({store,access,policy:slackPolicy,financial,post,serialize});
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
   const participation = require('./brain/social/participation').participation({store,avoidHumor:personal.avoidHumor});
@@ -94,7 +95,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
-    if (await feedback(body,attestation) || await briefs.inbound(body,attestation)) return true;
+    if (await feedback(body,attestation) || await guide(body,attestation) || await briefs.inbound(body,attestation)) return true;
     const event = body.event || {};
     const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
     if (briefs.enabled() && origin.direct && process.env.NORA_AGENCY_MEETING_ACTORS?.split(',').includes(origin.team+':'+origin.user)
