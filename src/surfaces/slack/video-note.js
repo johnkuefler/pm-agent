@@ -10,7 +10,7 @@ const fallback='I couldn’t verify a private recording. Send me a new DM with w
 const media=/\b(videos?|clips?|loom|screencasts?|tutorials?|screen recordings?)\b/i;
 function capability(text){
   if(!media.test(text))return '';
-  return '\nCurrent Slack capability, separate from your inline tools. You CAN produce real narrated tutorial videos and deliver a playable video file privately to verified staff in DMs. You can demonstrate supported Teamwork workflows using practice data, record isolated browser exercises, or illustrate documented steps. A draft can be a finished video file. If asked about your abilities, correct any earlier denial. Respect requests for text only. Only claim an individual recording or delivery with a verified receipt.';
+  return '\nCurrent Slack capability, separate from your inline tools. You CAN record narrated tutorials as a playable video in a verified staff DM. You can demonstrate supported Teamwork workflows with sample data, record isolated browser exercises, or illustrate documented steps. For an ability question answer briefly in present tense, correct any earlier denial and stop. No prior job status, suggested topic or offer to repeat work. Respect requests for text only. Only report an actual delivery with a verified receipt.';
 }
 function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   social,personal,browser,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {

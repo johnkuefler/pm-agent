@@ -27,7 +27,7 @@ const prompt=[
   'No need to focus or click before entering text. enter MUST include value and submits a new or edited item in ONE step. Never use type for adding items. Example: enter value Review logo, then enter value Draft copy, then click checkbox beside Review logo. Never toggle all unless requested. For a code editor use type with the entire document. No setup for typing examples in the editor.',
   'For a new item in a single-line field always use enter for ONE item at a time. Never type a list into one line. For editing an existing item double-click the label then use enter in its edit field. type clicks, selects ALL in a multiline editor and replaces it with value. enter does the same then presses Enter. key sends value at existing focus, allowed keys '+keys.join(', ')+'. scroll value up or down. point explains something visible without clicking. Label describes exactly this single action and target in under sixty characters. No markdown in labels.',
   'Set setup true only for creating fictional examples BEFORE the lesson. If teaching filtering, editing or completing, first populate two or three distinct short agency examples using separate actions. Never hide steps requested by the viewer. When teaching an editor, overwrite default boilerplate with a realistic small example. For cumulative edits type the entire updated example each time.',
-  'Aim for three to six visible steps. Always show at least one real action. point ENDS the lesson, only use it once every outcome is visible. Use point immediately when done, aimed at the result, with actual pixel x,y and control zero if in a preview pane. Never point to existing default examples. Avoid extra toggles or undo unless asked. Return unsupported if impossible or not a genuine video request.'
+  'Always show at least one real action. point ENDS the lesson. Use it immediately when the requested result is visible, with actual pixel x,y and control zero if in a preview pane. Never point to existing default examples. Preserve the requested end state. Think about which items should remain visible and which should disappear. Do not demonstrate the opposite mode or undo unless requested. Return unsupported if impossible or not a genuine video request.'
 ].join(' ');
 async function practice({rpc,source,safe,current,ask=inspect,signal}){
   const send=async cmd=>{
@@ -91,13 +91,34 @@ async function practice({rpc,source,safe,current,ask=inspect,signal}){
   if(clips.every(c=>c.frames[0]===c.frames[1]))return;
   return clips;
 }
+// Choose the cut before writing any narration. A good intermediate frame
+// followed by an unnecessary reversal is a misleading lesson.
+async function cut(clips,text,ask,signal){
+  const actions=Object.fromEntries(clips.map((c,i)=>['step'+(i+1),c.label]));
+  const {end}=await ask('As a video editor decide the exact final screen requested, then choose the FIRST step number after which every requested action and outcome is visible. Interpret negation and exclusions carefully. What should be visible and what must be absent? Inspect actual rows, selection, checkmarks and preview rather than trusting labels. Exclude extra changes, toggles or reversals after success. Choose zero if no frame satisfies the whole request.',
+    {request:text,actions},[clips[0].frames[0],...clips.map(c=>c.frames.at(-1))],
+    object({desiredResult:str,visibleEvidence:str,end:{type:'integer',minimum:0,maximum:clips.length}}),signal);
+  if(!Number.isInteger(end)||end<1||end>clips.length)return;
+  if(end===clips.length||end===clips.length-1&&clips.at(-1).pointer.pointOnly)return clips;
+  const last=clips[end-1];
+  return [...clips.slice(0,end),{product:last.product,label:'Explain the visible result',
+    pointer:{x:592,y:310,still:true,verb:'hold'},frames:[last.frames.at(-1)]}];
+}
 async function record({source,style,bridge,current,safe,ask=inspect}){
   if(!bridge?.ready()||!await current())return;
   const signal=AbortSignal.timeout(185000);
+  // Establish the goal before seeing any page labels. The UI can suggest
+  // a path, but it must not redefine the result the user asked for.
+  const {outcome}=await ask('Describe the requested end state of a browser tutorial in one short sentence. State what should be visible and what should be absent. Preserve quantities, exclusions and negation. Filtering OUT a group means excluding it from view while retaining the others. Do not add steps, permissions or commands. Return empty for a non-tutorial.',
+    {request:source.text},[],object({outcome:str}),signal);
+  if(!outcome?.trim()||outcome.length>320||!safe(outcome)||!await current())return;
+  source={...source,text:source.text+'\nRequested final screen: '+outcome};
   const clips=await bridge.run(rpc=>practice({rpc,source,current,safe,ask,signal}));
   if(!clips||!await current())return;
-  const lesson=await edit({text:source.text,product:source.product,style,safe,ask,signal,clips,
-    direction:'Describe how to replicate the exact visible changes. Check that the final result is visible. Reject boilerplate, missing examples, hidden or failed steps, sign-in screens or content that looks private. Give one concrete example. Never imply a live update or off-page action was made. End with how to recognize success.'});
+  const selected=clips.length>2?await cut(clips,source.text,ask,signal):clips;
+  if(!selected||!await current())return;
+  const lesson=await edit({text:source.text,product:source.product,style,safe,ask,signal,clips:selected,
+    direction:'Describe how to replicate the exact visible changes. The LAST image must show the requested result. Reject reversals, boilerplate, missing examples, hidden or failed steps, sign-in screens or content that looks private. Give one concrete example. Never imply a live update or off-page action was made. End with how to recognize success. A hold or point is a visual check. Never ask the viewer to point.'});
   if(lesson)return {...lesson,studio:true};
 }
-module.exports={destination,practice,record};
+module.exports={destination,practice,cut,record};
