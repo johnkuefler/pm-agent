@@ -22,13 +22,15 @@ const cues={
   celebrate: guidance.win, close: guidance.close, pause: guidance.pause, prepare: guidance.prep, prioritize: guidance.prioritize
 };
 function plan(assessment, profile={}) {
-  const {event,focus,initiative,workload}=assessment || {};
-  const move=workload==='change_requested' || (workload==='lookup_requested' && assessment.move!=='prepare')
-    || (assessment?.move==='prioritize' && workload!=='personal_task_list') ? 'work' : assessment?.move;
+  const {event,focus,initiative,workload,subject}=assessment || {};
+  let move=assessment?.move;
+  if(workload==='speaker_statement' && move==='work')move='recall';
+  if(workload==='change_requested' || (workload==='lookup_requested' && move!=='prepare')
+     || (move==='prioritize' && (workload!=='personal_task_list'||subject!=='speaker_alone')))move='work';
   const optional=initiative===true && profile.initiative!=='minimal' && ['work','prepare','prioritize'].includes(move);
   const conversational=['listen','celebrate','recall','chat','pause','close'].includes(move);
   const standalone=move==='work' && workload==='none';
-  const hint=[baseline, 'Never assume the subject from an old receipt, link or unrelated exchange. If no project is identified, answer from the statement itself or ask which project they mean when necessary.', cues[move], event==='repair' && guidance.repair,
+  const hint=[conversational ? 'This is a conversation. Answer directly from what the person said. Their words are evidence of what they told you. Keep tentative statements tentative. Preserve the distinction between settled and open in one sentence. Do not discuss tools, access or verification, solicit assignments, claim live facts or carry out actions.' : baseline, !conversational && 'Never assume the subject from an old receipt, link or unrelated exchange. If no project is identified, answer from the statement itself or ask which project they mean when necessary.', cues[move], !conversational && event==='repair' && guidance.repair,
     event==='strain' && guidance.support,
     !optional && 'Do not volunteer additional work or advice.',
     (profile.humor==='off'||profile.tone==='direct') && 'Use plain, kind language without jokes or emoji.',
