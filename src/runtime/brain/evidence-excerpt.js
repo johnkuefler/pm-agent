@@ -11,7 +11,8 @@ function excerpt(page, question) {
         ...(data.milestones || []).map(m=>'Milestone '+JSON.stringify(m)),...(data.tasks || []).map(t=>'Task '+JSON.stringify(t))];
     } catch { /* Large provider pages are already bounded and may contain partial JSON. */ }
   }
-  const words=new Set(question.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []);
+  const terms=require('./internal-context').questionTerms(question).filter(w=>w.length>=3);
+  const words=new Set(terms.length ? terms : question.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []);
   const scored=lines.flatMap(line=>line.match(/[\s\S]{1,750}/g) || []).map((line,i)=>({line,i,
     score:[...words].filter(w=>line.toLowerCase().includes(w)).length}));
   const selected=[];
@@ -22,4 +23,15 @@ function excerpt(page, question) {
   }
   return {...page,partial:true,content:selected.sort((a,b)=>a.i-b.i).map(v=>v.line).join('\n')};
 }
-module.exports={excerpt};
+
+// For a single documentation topic prefer the full phrase over a heading
+// containing only one shared term. Preserve other sources and comparisons.
+function focusDocuments(pages,question) {
+  if(pages.length<2 || pages.some(p=>p.source!=='confluence'))return pages;
+  const words=require('./internal-context').questionTerms(question);
+  if(words.length<2 || words.length>6)return pages;
+  const phrase=new RegExp('\\b'+words.map(w=>w+'s?').join('[\\s-]+')+'\\b','i');
+  const exact=pages.filter(p=>phrase.test(p.title)||phrase.test(p.content));
+  return exact.length ? exact : pages;
+}
+module.exports={excerpt,focusDocuments};

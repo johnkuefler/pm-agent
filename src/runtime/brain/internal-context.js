@@ -9,6 +9,13 @@ const stop = new Set(('the a an our their for and we with you what whats when wh
   'going on have does any most would can tell have been had this that which according wiki client teamwork fleet confluence').split(' '));
 const tokens = text => [...new Set(String(text || '').toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])]
   .filter(w=>!stop.has(w)).map(w=>w.length>4 ? w.replace(/s$/,'') : w);
+// In a short natural question, a rare conversational word in an unrelated
+// page title can outrank the actual subject. Leave stored postings intact.
+const filler=new Set('do did guys normally usually handle please me could should need your here there get it is are am to be just'.split(' '));
+function questionTerms(text) {
+  return (text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu)||[])
+    .filter(w=>!filler.has(w) && (!stop.has(w)||w==='client')).map(w=>w.length>4?w.replace(/s$/,''):w);
+}
 const bindingKey = resource => keyFor('contextindex',resource);
 const sourceNames = {wiki:/\bwikis?\b/i,confluence:/\b(?:confluence|agency process|agency sop)\b/i,
   fleet:/\b(?:fleet|agent runs?)\b/i,teamwork:/\b(?:teamwork|(?:(?:current|open|next|assigned) )?tasks?|milestones?)\b/i,meeting:/\b(?:meeting records?|meeting transcript|last meeting)\b/i};
@@ -65,7 +72,8 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
     if (!scope) return [];
     const requested=Object.keys(sourceNames).filter(k=>sourceNames[k].test(question));
     const text=question.toLowerCase();
-    const words=tokens(question);
+    const terms=questionTerms(question).filter(w=>w!=='client');
+    const words=terms.length ? new Set(terms) : tokens(question);
     const candidates=[];
     const scoped=resources.filter(id=>scope.resources.includes(id));
     const clientName=r=>(r.clientName || r.vault?.replaceAll('-',' ') || '').toLowerCase();
@@ -90,7 +98,9 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
         for (const [i,weight] of hits) scores.set(i,(scores.get(i)||0)+weight*specificity);
       }
       for (const [i,score] of [...scores].sort((a,b)=>b[1]-a[1]).slice(0,2)) {
-        if(score>=3) candidates.push({id,doc:shard.rows[i].id,score:score+(client?3:0),type:r.type});
+        // In a small authorized catalog even a unique body match may
+        // never reach the normal corpus-wide threshold.
+        if(score>=3 || shard.rows.length<15) candidates.push({id,doc:shard.rows[i].id,score:score+(client?3:0),type:r.type});
       }
       if (client && r.type==='wiki' && !scores.size && r.briefingPages?.length)
         candidates.push({id,doc:r.briefingPages[0],score:5,type:r.type});
@@ -102,4 +112,4 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
   }
   return {tick,find};
 }
-module.exports={internalContext,bindingKey,sourceNames};
+module.exports={internalContext,bindingKey,sourceNames,questionTerms};
