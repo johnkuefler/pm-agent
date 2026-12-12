@@ -44,7 +44,7 @@ function browserBridge(server,key=process.env.NORA_BROWSER_PUBLIC_KEY) {
       socket.rpc=cmd=>new Promise((resolve,reject)=>{
         if(pending||active!==socket||socket.readyState!==1)return reject(Error('Worker unavailable'));
         const id=randomUUID();
-        const timer=setTimeout(()=>socket.terminate(),cmd.op==='open'?90000:cmd.op==='connections'?95000:18000);
+        const timer=setTimeout(()=>socket.terminate(),cmd.op==='open'?90000:cmd.op==='connections'?95000:['webStart','webNext','submitForm'].includes(cmd.op)?41000:18000);
         const settle=fn=>v=>{clearTimeout(timer);pending=null;fn(v);};
         pending={id,resolve:settle(resolve),reject:settle(reject)};
         socket.send(JSON.stringify({id,cmd}));

@@ -68,6 +68,7 @@ function connections(store,login=signIn,start=launch){
         throw Error('Training login required');
       }
     }
+    if(result.first?.view)result.first.grant=item.grant||'initial';
     return result;
   }
   async function manage({action,id,box}){
@@ -80,7 +81,7 @@ function connections(store,login=signIn,start=launch){
       if(platform==='teamwork'){
         if(!/^[^\s@]+@[^\s@]+$/.test(email))throw Error('Invalid email');
         await reset();
-        entries.teamwork={label:'Teamwork training',email,password,enabled:true,state:'saved',checked:null,
+        entries.teamwork={label:'Teamwork training',grant:require('node:crypto').randomUUID(),email,password,enabled:true,state:'saved',checked:null,
           lastAttempt:entries.teamwork?.lastAttempt||0};
       }else if(platform==='reserve'&&typeof label==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,46}$/.test(label)&&Object.keys(entries).length<24){
         entries[require('node:crypto').randomUUID()]={label,email,password,enabled:false,state:'reserved',checked:null};
@@ -94,7 +95,7 @@ function connections(store,login=signIn,start=launch){
     }else if(id!=='teamwork')throw Error('No adapter for account');
     else if(action==='pause'||action==='resume'){
       await reset();
-      update({enabled:action==='resume',session:null,state:action==='resume'?'saved':'paused'});
+      update({grant:require('node:crypto').randomUUID(),enabled:action==='resume',session:null,state:action==='resume'?'saved':'paused'});
     }else if(action==='test'||action==='verify'){
       if(!entries.teamwork.enabled)throw Error('Paused');
       if(action==='verify'){

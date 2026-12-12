@@ -7,7 +7,7 @@ const {agencyCalendar,getDatePartsInTz,tzDateToUtc,SCHEDULE_TZ}=require('../../l
 const {detectClaims}=require('../../runtime/execution-claim-guard');
 const {norm}=require('../../runtime/brain/agency-directory');
 const {selected,fingerprint,summarize}=require('../../runtime/brain/agency-summary');
-const {isBrief,isMove}=require('./job-outcome');
+const {isBrief,isMove,isBrowser}=require('./job-outcome');
 const {isVideo}=require('./video-note');
 const {fetchSlackChannelHistory}=require('./web-api');
 
@@ -36,7 +36,7 @@ function intent(text) {
 }
 
 function describe(row) {
-  const label=isBrief(row)?'Client briefing':isMove(row)?'Teamwork move':isVideo(row)?'Video draft':'Background request';
+  const label=isBrowser(row)?'Browser task':isBrief(row)?'Client briefing':isMove(row)?'Teamwork move':isVideo(row)?'Video draft':'Background request';
   const state=row.delivery?.state;
   const status=['queued','running'].includes(row.status)?row.status:
     row.status==='interrupted'?'interrupted, outcome unknown':row.status==='failed'?'could not verify completion':

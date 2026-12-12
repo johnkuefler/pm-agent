@@ -25,7 +25,7 @@ function summary({accounts,nonce,spki}){
     return {id,label,enabled:enabled===true,state,checked:checked?new Date(checked).toISOString():null};
   })};
 }
-function registerConnections(app,{bridge,requireAuth,requireOperatorAuth}){
+function registerConnections(app,{bridge,browserTasks,requireAuth,requireOperatorAuth}){
   const router=Router();
   router.use((req,res,next)=>{
     res.set('Cache-Control','no-store');
@@ -35,12 +35,19 @@ function registerConnections(app,{bridge,requireAuth,requireOperatorAuth}){
   },requireAuth,requireOperatorAuth);
   async function run(res,cmd){
     if(!cmd)return res.sendStatus(400);
-    if(!bridge?.ready())return res.sendStatus(['rehearsal','recording'].includes(bridge?.watch().phase)?423:503);
+    if(!bridge?.ready())return res.sendStatus(['rehearsal','recording','working'].includes(bridge?.watch().phase)?423:503);
     try{
       const data=await bridge.run(rpc=>rpc(cmd));
       res.json(summary(data));
     }catch{res.sendStatus(409);}
   }
+  router.get('/approvals',async(req,res)=>{
+    try{res.json(await browserTasks.list());}catch{res.sendStatus(503);}
+  });
+  router.post('/approvals',async(req,res)=>{
+    if(!req.is('application/json'))return res.sendStatus(400);
+    try{res.sendStatus(await browserTasks.decide(req.body)?200:409);}catch{res.sendStatus(503);}
+  });
   // Watching is passive. It never takes a lease or asks Chrome for a frame.
   router.get('/watch',(req,res)=>res.json(bridge?.watch(req.query.after)||{phase:'offline'}));
   router.get('/',(req,res)=>run(res,{op:'connections',action:'status'}));

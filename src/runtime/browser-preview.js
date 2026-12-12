@@ -12,7 +12,7 @@ function browserPreview(){
   }
   function show(phase,step,label,screen,pointer){
     clear();
-    if(!['rehearsal','recording'].includes(phase)||!Number.isInteger(step)||step<0||step>6)return;
+    if(!['rehearsal','recording','working'].includes(phase)||!Number.isInteger(step)||step<0||step>6)return;
     current={phase,revision:randomUUID(),step};
     if(!screen)return;
     const {still,view}=screen;

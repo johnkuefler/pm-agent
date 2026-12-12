@@ -53,7 +53,11 @@ function connect(){
       clearTimeout(idle);
       let result=null;
       if(cmd.op==='close'){await end();console.log('Session closed',new Date().toISOString());}
-      else if(cmd.op==='connections'&&accounts&&!session){
+      else if(cmd.op==='webStart'&&hosted&&!session){
+        session=await require('./public-web').publicSession(cmd.urls);
+        result=await session.perform(cmd);
+        idle=setTimeout(end,60000);
+      }else if(cmd.op==='connections'&&accounts&&!session){
         result=await accounts.manage(cmd);
       }else if(cmd.op==='open'&&accounts&&!session){
         const active=await accounts.open(cmd.space);

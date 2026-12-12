@@ -17,8 +17,10 @@ async function launch(key,state) {
     ctx.on('page',tab=>{if(tab!==page)tab.close().catch(()=>{});});
     page.setDefaultTimeout(2200);
     await ctx.routeWebSocket('**/*',ws=>ws.close());
+    const priority=require('./priority-action').priorityAction(page,sample);
     await ctx.route('**/*',route=>{
       const req=route.request(),which=network(req.method(),req.url(),req.isNavigationRequest(),sample);
+      if(priority.allow(req))return route.continue();
       if(which==='local')return route.fulfill({json:{STATUS:'OK'}});
       return which==='read'?route.continue():route.abort('blockedbyclient');
     });
@@ -32,7 +34,11 @@ async function launch(key,state) {
       if(data.length>290000)throw Error('Oversize frame');
       return data.toString('base64');
     }
-    async function perform({op,label,capture}){
+    async function perform({op,label,capture,...args}){
+      if(op==='trainingPriority'&&hosted&&steps===1){
+        await app.check(await app.clip());
+        return priority.apply(args);
+      }
       if(op==='open'){
         steps=0;
         await app.start();

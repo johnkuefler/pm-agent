@@ -72,6 +72,41 @@ const loadConnections=(()=>{
       text(JSON.stringify({...payload,nonce:ticket.nonce})));
     return btoa(String.fromCharCode(...new Uint8Array(wrapped),...iv,...new Uint8Array(encrypted)));
   }
+  async function approvals(){
+    const panel=el('approvals');
+    if(!panel)return;
+    const endpoint='/admin/connections/approvals';
+    try{
+      const response=await operatorApi(endpoint);
+      if(!response.ok)throw Error();
+      const rows=await response.json();
+      panel.replaceChildren();
+      for(const row of rows){
+        const item=document.createElement('section'),heading=document.createElement('h3'),details=document.createElement('pre');
+        heading.textContent='External submission requested by '+row.requester+' · expires '+new Date(row.expires).toLocaleTimeString();
+        details.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;user-select:text';
+        details.textContent=row.details;
+        item.append(heading,details);
+        for(const action of ['deny','approve']){
+          const btn=document.createElement('button');
+          btn.type='button';btn.className='btn btn-sm';
+          btn.textContent=action==='deny'?'Decline':'Approve exact submission';
+          btn.onclick=async()=>{
+            if(action==='approve'&&!confirm('Send these exact values to this website?\n\n'+row.details))return;
+            item.inert=true;
+            try{
+              const result=await operatorApi(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({action,code:row.code,id:row.id})});
+              if(!result.ok)throw Error();
+              item.textContent=action==='approve'?'Queued for final checks.':'Submission declined.';
+            }catch{item.textContent='Decision unavailable or already processed. Refresh to check.';}
+          };
+          item.append(btn);
+        }
+        panel.append(item);
+      }
+    }catch{panel.textContent='Could not refresh browser approvals.';}
+  }
   async function call(body){
     const r=await operatorApi('/admin/connections',body?{method:'POST',timeoutMs:105000,
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
@@ -84,6 +119,7 @@ const loadConnections=(()=>{
     busy=true;
     close();
     el('refresh').disabled=true;list.inert=true;el('reserve').disabled=true;
+    approvals();
     status.textContent=cmd?'Checking connection...':'Checking hosted browser...';
     try{
       let data=await call(cmd);
@@ -139,7 +175,7 @@ const loadConnections=(()=>{
       'Keep this window open. Approved screens will appear here when Nora makes a Teamwork walkthrough.');
     if(data.revision===revision)return;
     seen=true;
-    const badge=data.phase==='recording'?'Recording':'Rehearsing';
+    const badge=data.phase==='working'?'Working':data.phase==='recording'?'Recording':'Rehearsing';
     if(!data.still)return waiting(badge,'Preparing the next screen','Only verified training views appear here.');
     revision=data.revision;
     el('phase').textContent=badge;el('phase').dataset.live='true';
