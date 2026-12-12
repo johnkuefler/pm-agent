@@ -48,6 +48,12 @@ function taskLine(p){
   return '• <'+p.url+'|'+t.name.replaceAll('&','&amp;')+'>  '+[t.owners||'No individual owner listed',t.status,
     t.date?'due '+t.date:'no due date listed'].join(' · ');
 }
+function citation(p){
+  // The transcript API needs operator credentials. An attendee's DM grant
+  // authorizes this excerpt, not a link to that API or a shareable token.
+  if(p.type==='meeting')return '*Previous meeting, '+agencyCalendar(new Date(p.at)).today+'*';
+  return '<'+p.url+'|'+labels[p.type]+'>';
+}
 const guidance=[
   'You are Nora, helping a teammate walk into a client meeting ready. Write for someone with 30 seconds to spare. Give up to five points.',
   'Lead with what came up on the prior call. In one short sentence in past tense, state the specific decision, concern or open question. Do not assume it remains open. Then include only material changes from other sources. Skip irrelevant records, routine activity, empty runs and metadata. Never equate a run with client approval.',
@@ -133,8 +139,7 @@ function clientPrep({agency,history,documents,scopeNow,financial,bridge,ask=insp
       for(const point of result.points){
         const p=pages[point.ref-1];
         if(p.task)continue;
-        const date=p.type==='meeting'?' '+agencyCalendar(new Date(p.at)).today:'';
-        lines.push('• <'+p.url+'|'+labels[p.type]+date+'>  '+clean(point.text));
+        lines.push('• '+citation(p)+'  '+clean(point.text));
       }
       if(tasks.length)lines.push('*Worth checking*',...tasks.map(point=>taskLine(pages[point.ref-1])));
       lines.push('*I’d ask*  '+clean(result.question));
@@ -144,7 +149,7 @@ function clientPrep({agency,history,documents,scopeNow,financial,bridge,ask=insp
         if(p.task){lines.push(taskLine(p));continue;}
         const excerpt=clean(p.text.split('\n')[0]);
         if(safe(excerpt)&&excerpt.length<=250&&!detectClaims(excerpt).length)
-          lines.push('• <'+p.url+'|'+labels[p.type]+'>  “'+excerpt+'”');
+          lines.push('• '+citation(p)+'  “'+excerpt+'”');
       }
       if(lines.length===2)throw Error('No supported excerpt');
     }

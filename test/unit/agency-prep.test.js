@@ -124,6 +124,8 @@ test('one signed DM produces one multi-source briefing, no private context sent 
   const f=fixture();await Promise.all([f.send(),f.send()]);assert.equal(f.jobs.length,1);
   const job=f.jobs[0],result=await f.service.execute(job);
   assert.equal(f.seen.length,6);assert.match(result.text,/I’d ask/);
+  assert.match(result.text,/\*Previous meeting, \d{4}-\d\d-\d\d\*/);
+  assert.doesNotMatch(result.text,/example.org\/meeting/);
   assert.deepEqual(f.rpc,[{op:'webStart',urls:['https://example.org/']}]);
   const ready={...job,result,status:'done'};
   assert.ok(await f.service.validate(ready));f.allow=false;assert.equal(await f.service.validate(ready),false);
@@ -134,6 +136,12 @@ test('missing attendance and made-up quotes produce only safe excerpts and a cle
   const f=fixture();f.allow=false;f.bad=true;
   await f.send();const result=await f.service.execute(f.jobs[0]);
   assert.match(result.text,/previous meeting/);assert.doesNotMatch(result.text,/made up|meeting proof|I’d ask/);
+});
+test('fallback cites the meeting date without exposing an operator-only API link',async()=>{
+  const f=fixture();f.bad=true;await f.send();
+  const result=await f.service.execute(f.jobs[0]);
+  assert.match(result.text,/Previous meeting, .*meeting proof reviewed/);
+  assert.doesNotMatch(result.text,/example.org\/meeting/);
 });
 test('staff can ask naturally without accidentally invoking a write, calendar or other task',()=>{
   for(const s of ['Get me ready for tomorrow’s Creative Candles meeting','Prep me for Creative Candles','Talking points for Creative Candles'])assert.ok(request(s));
