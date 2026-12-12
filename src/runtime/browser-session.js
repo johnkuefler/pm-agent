@@ -9,31 +9,40 @@ function validate(s) {
     throw Error('Invalid observation');
   return s;
 }
-async function rehearse(rpc,space,decide,deadline) {
+async function rehearse(rpc,space,decide,deadline,show=()=>{}) {
   const send=async cmd=>{deadline.throwIfAborted();return validate(await rpc(cmd));};
-  const open=()=>send({op:'open',space});
+  const open=async phase=>{
+    show(phase,0);
+    const first=await send({op:'open',space});
+    show(phase,0,'Training project',first);
+    return first;
+  };
   const actions=[],seen=new Set();
-  let state=await open();
+  let state=await open('rehearsal');
   while(actions.length<=6){
     const label=await decide(state,actions.map(a=>a.label));
     if(label==='finish'&&actions.length)break;
     const key=JSON.stringify([state.view,state.options,label]);
     if(actions.length===6||!state.options.includes(label)||seen.has(key))return;
     seen.add(key);
+    show('rehearsal',actions.length+1,label,state,state.positions?.[label]);
     const after=await send({op:'act',label,capture:false});
     actions.push({label,view:after.view,options:after.options});
+    show('rehearsal',actions.length,label,after);
     state=after;
     if(after.pointer?.terminal)break;
   }
   return {actions,async record(){
-    let current=await open();
+    let current=await open('recording');
     const clips=[];
     for(const {label,view,options} of actions){
       if(!current.options.includes(label))throw Error('Training control changed');
+      show('recording',clips.length+1,label,current,current.positions?.[label]);
       const next=await send({op:'act',label,capture:true});
       if(next.view!==view||JSON.stringify(next.options)!==JSON.stringify(options)||!next.frames.length||
         !Number.isFinite(next.pointer?.x)||!Number.isFinite(next.pointer?.y))throw Error('Rehearsal changed');
       clips.push({label,pointer:next.pointer,frames:[current.still,...next.frames,next.still]});
+      show('recording',clips.length,label,next);
       current=next;
     }
     return clips;

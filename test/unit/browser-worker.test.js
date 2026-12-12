@@ -7,7 +7,7 @@ const {createServer}=require('node:http');
 const WebSocket=require('ws');
 const {browserBridge}=require('../../src/runtime/browser-bridge');
 const {rehearse}=require('../../src/runtime/browser-session');
-const {network,samples}=require('../../browser-worker/teamwork');
+const {network,samples,prepareView}=require('../../browser-worker/teamwork');
 const {site}=require('../../browser-worker/settings');
 const {provision}=require('../../scripts/prepare-training-project');
 
@@ -65,14 +65,22 @@ test('worker proof, exclusive lease, release, and lost connection', {timeout:500
     if(cmd.op==='lost')return ws.terminate();
     ws.send(JSON.stringify({id,ok:true,result:17}));
   });
-  assert.equal(await bridge.run(async rpc=>{
+  assert.deepEqual(bridge.watch(),{phase:'idle'});
+  let late;
+  assert.equal(await bridge.run(async (rpc,show)=>{
+    late=show;
+    show('rehearsal',0,'Training project',view);
+    assert.equal(bridge.watch().still,view.still);
     await assert.rejects(bridge.run(()=>assert.fail()),/available/);
     return rpc({op:'open'});
   }),17);
+  late('recording',1,'List view',view);
+  assert.deepEqual(bridge.watch(),{phase:'idle'});
   assert.deepEqual(commands,['open','close']);
   assert.equal(bridge.ready(),true);
   await assert.rejects(bridge.run(rpc=>rpc({op:'lost'})),/disconnected/);
   assert.equal(bridge.ready(),false);
+  assert.equal(bridge.watch().phase,'offline');
 });
 
 const view={view:'Table',options:['List view'],still:'/9j/abc',frames:[]};
@@ -91,4 +99,55 @@ test('a different view or control during capture invalidates the rehearsal',asyn
     const run=await rehearse(rpc,'learn',(_,actions)=>actions.length?'finish':'List view',AbortSignal.timeout(3000));
     await assert.rejects(run.record(),/changed/);
   }
+});
+test('an empty training Table recovers through the same project List only',async()=>{
+  const sample=samples.launch;
+  for(const mode of ['healthy','empty','wrong project','unexpected tab','missing task','wrong destination']){
+    let clicks=0,reads=0;
+    const task={waitFor:async()=>{
+      if(mode!=='healthy'&&(!clicks||mode==='missing task'))throw Object.assign(Error('no row'),{name:'TimeoutError'});
+    }};
+    const main={
+      innerText:async()=>mode==='wrong project'?'Other':sample.title,
+      getByText:(label,opts)=>{
+        assert.equal(opts.exact,true);
+        if(label===sample.task)return {first:()=>task};
+        assert.equal(label,'List');
+        return {filter:()=>({first:()=>({click:async()=>{clicks++;}})})};
+      }
+    };
+    const check=()=>prepareView(main,sample,()=>{
+      reads++;
+      if(clicks)return mode==='wrong destination'?'Board':'List';
+      return mode==='unexpected tab'?'Board':'Table';
+    });
+    if(mode==='empty'||mode==='healthy')assert.equal(await check(),mode==='empty');
+    else await assert.rejects(check());
+    assert.equal(clicks,['empty','missing task','wrong destination'].includes(mode)?1:0);
+    if(mode==='healthy')assert.equal(reads,0);
+  }
+});
+test('watch shows only validated stills and the active target, without changing the action path',async()=>{
+  const preview=require('../../src/runtime/browser-preview').browserPreview();
+  const views=[],commands=[];
+  const point={x:77,y:123};
+  const rpc=async cmd=>{
+    commands.push(cmd.op);
+    return cmd.op==='open'?{...view,positions:{'List view':{...point,token:'never'}}}:
+      {...view,view:'List',frames:['/9j/transient'],pointer:point,private:'never'};
+  };
+  const run=await rehearse(rpc,'launch',(_,past)=>past.length?'finish':'List view',AbortSignal.timeout(3000),
+    (...args)=>{preview.show(...args);views.push(preview.read());});
+  await run.record();
+  assert.deepEqual(commands,['open','act','open','act']);
+  assert.deepEqual(views.filter(v=>v.point).map(v=>[v.phase,v.step,v.point]),[
+    ['rehearsal',1,point],['recording',1,point]]);
+  assert.doesNotMatch(JSON.stringify(views),/transient|never|positions|private/);
+  assert.deepEqual(views.filter(v=>!v.still).map(v=>v.phase),['rehearsal','recording']);
+  assert.equal(preview.read(views.at(-1).revision).still,undefined);
+  for(const bad of [{view:'login'},{still:'bad'},{view:'settings'}]){
+    preview.show('recording',1,'List view',{...view,...bad});
+    assert.equal(preview.read().still,undefined);
+  }
+  preview.clear();
 });

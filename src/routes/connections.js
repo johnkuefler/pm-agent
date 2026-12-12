@@ -35,12 +35,14 @@ function registerConnections(app,{bridge,requireAuth,requireOperatorAuth}){
   },requireAuth,requireOperatorAuth);
   async function run(res,cmd){
     if(!cmd)return res.sendStatus(400);
-    if(!bridge?.ready())return res.sendStatus(503);
+    if(!bridge?.ready())return res.sendStatus(['rehearsal','recording'].includes(bridge?.watch().phase)?423:503);
     try{
       const data=await bridge.run(rpc=>rpc(cmd));
       res.json(summary(data));
     }catch{res.sendStatus(409);}
   }
+  // Watching is passive. It never takes a lease or asks Chrome for a frame.
+  router.get('/watch',(req,res)=>res.json(bridge?.watch(req.query.after)||{phase:'offline'}));
   router.get('/',(req,res)=>run(res,{op:'connections',action:'status'}));
   router.post('/',(req,res)=>run(res,req.is('application/json')&&command(req.body)));
   app.use('/admin/connections',router);

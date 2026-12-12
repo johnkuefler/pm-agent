@@ -175,7 +175,33 @@
         <h2 style="display:flex;justify-content:space-between;align-items:center">Nora Connections
           <button type="button" class="btn btn-sm" id="nc-refresh">Refresh</button>
         </h2>
-        <p class="admin-meta" id="nc-status" role="status">Checking hosted browser...</p>
+        <div class="nc-availability">
+          <p class="admin-meta" id="nc-status" role="status">Checking hosted browser...</p>
+          <button class="btn btn-primary btn-sm" id="nc-watch" type="button" aria-haspopup="dialog">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            Watch Nora
+          </button>
+        </div>
+        <dialog id="nc-viewer" aria-labelledby="nc-title">
+          <div class="nc-bar">
+            <strong id="nc-title">Nora’s browser</strong>
+            <span id="nc-phase">Connecting</span>
+            <button type="button" class="btn btn-sm" id="nc-close" autofocus>Close</button>
+          </div>
+          <div class="nc-screen">
+            <div id="nc-empty">
+              <svg width="46" height="46" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="7" width="40" height="33" rx="5"/><path d="M4 16H44M10 12H13M16 12H19M22 12H25M21 22L30 28L21 34Z"/></svg>
+              <strong id="nc-wait">Checking for a walkthrough</strong>
+              <span id="nc-detail"></span>
+            </div>
+            <img id="nc-frame" alt="Current approved Teamwork training screen" hidden>
+            <span id="nc-point" aria-hidden="true" hidden></span>
+          </div>
+          <div class="nc-bar nc-footer">
+            <span role="status" id="nc-step">Teamwork</span>
+            <span>Read-only · Sign-in screens hidden</span>
+          </div>
+        </dialog>
         <div id="nc-list"></div>
         <form id="nc-form" hidden autocomplete="off" style="max-width:490px;margin:16px 0">
           <strong id="nc-heading">Connect Teamwork</strong>

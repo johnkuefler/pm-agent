@@ -75,6 +75,7 @@ const loadConnections=(()=>{
   async function call(body){
     const r=await operatorApi('/admin/connections',body?{method:'POST',timeoutMs:105000,
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+    if(r.status===423)throw Error('Walkthrough');
     if(!r.ok)throw Error('Unavailable');
     return r.json();
   }
@@ -93,8 +94,8 @@ const loadConnections=(()=>{
       try{
         render(await call());
         status.textContent='Could not complete that step. Check the status below. Wait 30 seconds before retrying sign-in.';
-      }catch{
-        status.textContent='Hosted browser busy or offline. Refresh to retry.';
+      }catch(error){
+        status.textContent=error.message==='Walkthrough'?'Walkthrough in progress. Open Watch Nora to follow along.':'Hosted browser busy or offline. Refresh to retry.';
         list.replaceChildren();el('reserve').hidden=true;
       }
     }finally{busy=false;el('refresh').disabled=false;list.inert=false;el('reserve').disabled=false;}
@@ -114,5 +115,71 @@ const loadConnections=(()=>{
   el('cancel').onclick=close;
   el('reserve').onclick=()=>edit('reserve');
   el('refresh').onclick=()=>send();
+  // Reads do not take a browser lease. Stop polling and drop the image
+  // when the tab is hidden, the operator session expires, or the dialog closes.
+  const dialog=el('viewer'),image=el('frame'),dot=el('point');
+  let revision='',seen=false;
+  function clearImage(){
+    revision='';
+    image.hidden=dot.hidden=true;
+    image.removeAttribute('src');
+    el('empty').hidden=false;
+  }
+  function waiting(badge,heading,detail){
+    clearImage();
+    el('phase').textContent=badge;
+    el('phase').dataset.live='false';
+    el('wait').textContent=heading;
+    el('detail').textContent=detail;
+    el('step').textContent='Teamwork';
+  }
+  function display(data){
+    if(data.phase==='offline')return waiting('Offline','Browser disconnected','Waiting for the hosted browser to reconnect.');
+    if(data.phase==='idle')return waiting('Standby',seen?'Browser session ended':'Waiting for Nora',
+      'Keep this window open. Approved screens will appear here when Nora makes a Teamwork walkthrough.');
+    if(data.revision===revision)return;
+    seen=true;
+    const badge=data.phase==='recording'?'Recording':'Rehearsing';
+    if(!data.still)return waiting(badge,'Preparing the next screen','Only verified training views appear here.');
+    revision=data.revision;
+    el('phase').textContent=badge;el('phase').dataset.live='true';
+    el('step').textContent=(data.step?'Step '+data.step:'Teamwork')+' · '+data.label;
+    image.src='data:image/jpeg;base64,'+data.still;
+    image.hidden=false;el('empty').hidden=true;
+    dot.hidden=!data.point;
+    if(data.point){
+      dot.style.left=(data.point.x/1184*100)+'%';
+      dot.style.top=(data.point.y/620*100)+'%';
+    }
+  }
+  const poll=createCompletionAwarePoller({
+    intervalMs:700,initialDelayMs:0,
+    async work(signal){
+      const r=await operatorApi('/admin/connections/watch?after='+encodeURIComponent(revision),
+        {signal,cache:'no-store',timeoutMs:4500});
+      if(signal.aborted||!dialog.open||document.hidden)return;
+      if(r.status===401||r.status===403){
+        waiting('Locked','Operator sign-in required','Refresh the dashboard to sign in again.');
+        poll.stop();return;
+      }
+      if(!r.ok)throw Error('Preview unavailable');
+      const data=await r.json();
+      if(!signal.aborted&&dialog.open&&!document.hidden)display(data);
+    },
+    onError(){if(dialog.open)waiting('Reconnecting','Preview interrupted','Trying again automatically.');}
+  });
+  el('watch').onclick=()=>{
+    close();seen=false;
+    waiting('Connecting','Checking for a walkthrough','');
+    dialog.showModal();poll.start();
+  };
+  el('close').onclick=()=>dialog.close();
+  dialog.onclose=()=>{poll.stop();clearImage();};
+  document.addEventListener('visibilitychange',()=>{
+    if(!dialog.open)return;
+    if(document.hidden){poll.stop();clearImage();}
+    else poll.start();
+  });
+  window.addEventListener('pagehide',()=>{poll.stop();clearImage();dialog.close();});
   return ()=>send();
 })();
