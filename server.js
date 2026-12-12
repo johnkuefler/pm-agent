@@ -2956,6 +2956,7 @@ function verifySlackRequest(req) {
 }
 
 const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
+  groupAssistant: collaboration.group,
   botId: () => noraBotUserId, active: isThreadActive, joined: markThreadJoined,
   revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent, participation:collaboration.participation,
   store: collaboration.store, historyRows: db.listSlackConversationAudit, auditLog: slackConversationAudit,
@@ -3581,7 +3582,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   if (event.type !== 'app_mention' && event.type !== 'message') return;
   // Group DMs are shared. A message subscription must never opt bystanders
   // into private DM approvals, file intake, tools, or personal history.
-  if (event.channel_type === 'mpim' && event.type === 'message') {
+  if (event.channel_type === 'mpim') {
     return decideThreadTurn([], event.text || '', body, sourceAttestation);
   }
   if (event.subtype === 'message_changed') return decideThreadTurn([], '', body, sourceAttestation);

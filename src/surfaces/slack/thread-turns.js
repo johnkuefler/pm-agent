@@ -1,7 +1,8 @@
 'use strict';
 
 const axios = require('axios');
-const { audit } = require('../../runtime/source-attestation');
+const { groupJudgment, groupAnswer } = require('./group-answer');
+const { audit, hash } = require('../../runtime/source-attestation');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { requestedFamilies } = require('../../runtime/execution-claim-guard');
 const { safeReply } = require('./ambient-banter');
@@ -19,8 +20,9 @@ SKIP for a simple acknowledgment, emoji, closing, human side conversation, unrel
 const choices=['SKIP','WORK','PAUSE','REPLY','CARE','REACT tada','REACT heart'];
 async function chooseTurn(packet, post = axios.post) {
   const { data } = await post('https://api.anthropic.com/v1/messages', {
-    model: packet.allowBanter ? 'claude-sonnet-4-6' : 'claude-haiku-4-5-20251001',
+    model: packet.allowBanter || packet.groupDM ? 'claude-sonnet-4-6' : 'claude-haiku-4-5-20251001',
     system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+social.threadPolicy : '') +
+      (packet.groupDM ? '\n'+groupJudgment : '') +
       '\nUse the decision field for the label. Put only the spoken line in line for REPLY or CARE, otherwise use an empty string.',
     max_tokens: 150,
     output_config:{format:{type:'json_schema',schema:{type:'object',additionalProperties:false,
@@ -45,7 +47,7 @@ function freshEdit(event, now) {
     && !before.files?.length && !/<@|<!/.test(before.text || '') && age >= -5000 && age <= 120000;
 }
 
-function threadTurns({ botId, active, joined, revision, expression, financial, store, historyRows, auditLog,
+function threadTurns({ groupAssistant, botId, active, joined, revision, expression, financial, store, historyRows, auditLog,
   participation, react=require('./web-api').trySlackReaction,
   read = fetchSlackThread, readChannel = fetchSlackChannelHistory, identity = getSlackUserIdentity, send = postSlackMessageReceipt, decide = chooseTurn, clock = Date.now }) {
   // True hands an ordinary request to the existing, permission-checked work path.
@@ -62,10 +64,11 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
     const group = e.channel_type === 'mpim';
     const shared = group || !thread;
     const focus = thread || 'main';
-    const current = () => (group || active(e.channel, focus)) && revision(origin);
-    // Shared callbacks can produce a social response only. Never use the
-    // private assistant session or interpret a classification as permission.
-    if (shared && (edit || !trusted || signed.event.user !== user || !social.enabled()
+    const assistant = group && groupAssistant;
+    const scopeNow = () => assistant.scope(origin);
+    const current = () => assistant ? scopeNow()?.revision : (group || active(e.channel, focus)) && revision(origin);
+    // Never use the private assistant session or interpret a classification as permission.
+    if (shared && (edit || !trusted || signed.event.user !== user || (!assistant && !social.enabled())
         || !['channel','group','mpim'].includes(e.channel_type))) return false;
     const grant = current();
     if (edit && (!trusted || !grant || !freshEdit(e, now))) return false;
@@ -75,10 +78,21 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
     const id = slackAuditInteractionId(e.channel, ts);
     const age = now - Number(ts) * 1000;
     const style = expression();
-    const eligible = trusted && grant && bot && style.allowBanter && age >= -5000 && age < 120000
-      && !m.subtype && !m.files?.length && text.length <= 1500 && !financial(text) && !requestedFamilies(text).length
-      && !/<@|<!|https?:\/\/|\b(?:urgent|confidential|harassment|layoffs?|password|token|passcode|secret|api key)\b/i.test(text);
-    if (shared && !eligible) return false;
+    const fresh = trusted && grant && bot && age >= -5000 && age < 120000
+      && !m.subtype && !m.files?.length && text.length <= 4000 && !financial(text);
+    const groupRequest = assistant && fresh && signed.event.channel_type === 'mpim'
+      && !signed.event.subtype && !signed.event.file_ids.length && signed.event.thread_ts === (thread || null)
+      && signed.event.text_sha256 === hash(text) && (!e.user_team || e.user_team === origin.team)
+      && !/<!|\b(?:confidential|password|token|passcode|secret|api key)\b/i.test(text);
+    if (assistant && !groupRequest) return false;
+    const message = groupRequest ? text.replaceAll('<@'+bot+'>','@Nora') : text;
+    const addressed = groupRequest && /\bnora\b/i.test(message);
+    const eligible = fresh && style.allowBanter && (!group || social.enabled())
+      && text.length <= 1500 && !requestedFamilies(text).length
+      && !/<@|<!|https?:\/\/|\b(?:urgent|confidential|harassment|layoffs?|password|token|passcode|secret|api key)\b/i.test(message);
+    if (shared && !eligible && !groupRequest) return false;
+    if (groupRequest) await auditLog.recordInbound({channelId:e.channel,channelType:e.channel_type,userId:user,
+      inboundTs:ts,threadTs:thread,inboundText:'',slackEventId:body.event_id,metadata:{shared:true}});
     if (edit) {
       if (!eligible) return false;
       const rows = await historyRows({ channel: e.channel, user, since:new Date(now-125000).toISOString(), limit:60 });
@@ -87,8 +101,8 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
         || !['addressed_to_someone_else','thread_engagement_gate'].includes(row.metadata?.reason)) return false;
     }
     const load = () => !thread ? readChannel(e.channel, undefined, 12, { signal: AbortSignal.timeout(2200) })
-      : read(e.channel, thread, { oldest: String(Number(ts)-1800), signal: AbortSignal.timeout(2200) });
-    const raw = eligible ? await load() : null;
+      : read(e.channel, thread, { ...(groupRequest ? {} : {oldest:String(Number(ts)-1800)}), signal: AbortSignal.timeout(2200) });
+    const raw = eligible || groupRequest ? await load() : null;
     const latest = list => {
       const last = list?.at(-1);
       return last?.ts === ts && last.user === user && last.text === text && !last.bot_id && !last.app_id
@@ -100,9 +114,10 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
     let prior = window;
     if (shared) {
       const start = prior.findLastIndex(r => r.user === bot);
-      if (start < 0 || prior.length - start > 3 || Number(ts) - Number(prior[start].ts) > 1800) return false;
-      // No unrelated history, file contents or previous conversations.
-      prior = prior.slice(start);
+      const continuing = start >= 0 && prior.length - start <= 3
+        && Number(ts) - Number(prior[start].ts) <= (groupRequest ? 30*86400 : 1800);
+      if (!continuing && !addressed) return false;
+      prior = continuing ? prior.slice(start).map(({ts,user,text,bot_id,app_id})=>({ts,user,text,bot_id,app_id})) : [];
     }
     const redact = value => {
       const content = String(value || '');
@@ -110,26 +125,26 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
         ? '[restricted]' : content.replace(/https?:\/\/\S+/gi,'[link]').slice(0,shared ? 1800 : 600);
     };
     const recent = prior.length ? prior.map(r => ({ speaker:r.user === bot ? 'Nora' : r.bot_id ? 'bot' : 'teammate',
-      text:redact(r.text) }))
-      : history.slice(-6).map(r => ({speaker:r.role === 'assistant' ? 'Nora' : 'teammate', text:redact(r.content)}));
+      ...(groupRequest && r.user !== bot && {sameRequester:r.user === user}), text:redact(r.text) }))
+      : shared ? [] : history.slice(-6).map(r => ({speaker:r.role === 'assistant' ? 'Nora' : 'teammate', text:redact(r.content)}));
     // Two teammates may pick up a joke before Nora has another turn. Never
     // cross a bot message, private material or a side exchange aimed elsewhere.
     const lastNora = prior.findLastIndex(r=>r.user === bot);
     const exchange = prior.slice(lastNora);
-    let allowBanter = Boolean(eligible && lastNora >= 0 && exchange.length <= 3
-      && Number(ts)-Number(exchange[0].ts) <= 1800 && exchange[0].text
+    let allowBanter = Boolean(eligible && (addressed || (lastNora >= 0 && exchange.length <= 3
+      && Number(ts)-Number(exchange[0].ts) <= 1800 && exchange[0].text))
       && !recent.slice(lastNora).some(r=>r.text === '[restricted]')
       && !exchange.slice(1).some(r=>r.bot_id || r.app_id || !r.user || /<@|<!/.test(r.text || ''))
       && !raw.some(r=>Number(r.ts)>Number(ts)));
     if (edit && !allowBanter) return false;
     const softwareBots = [];
     let speakerName;
-    if (allowBanter) {
+    if (allowBanter || groupRequest) {
       const mentions = recent.flatMap(r=>Array.from(r.text.matchAll(/<@([A-Z0-9]+)>/g),m=>m[1]));
       const ids = [...new Set(mentions)].filter(id=>id!==bot).slice(0,3);
       const [speaker,...people] = await Promise.all([user,...ids].map(id=>identity(id,{signal:AbortSignal.timeout(900)})));
       if (speaker?.isBot || speaker?.isAppUser || speaker?.deleted) return false;
-      if (shared && !speaker?.fullMember) return false;
+      if (shared && (!speaker?.fullMember || speaker.id !== user)) return false;
       if (!speaker || speaker.id !== user) allowBanter = false;
       else speakerName = speaker.name?.slice(0,80);
       for (const p of people) if (p?.isBot && p.name) softwareBots.push({id:p.id,name:p.name});
@@ -143,17 +158,21 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
     if (edit && !allowBanter) return false;
     const limited=()=>participation?.limited(origin.team,user,e.channel,focus);
     if (allowBanter && participation && (!participation.mayRespond(window,bot,ts) || await limited())) allowBanter=false;
-    if ((edit || shared) && !allowBanter) return false;
-    const decision = await decide({ recent, speakerName, message:text, allowBanter, softwareBots, expression:style.instruction });
+    if ((edit || shared) && !allowBanter && !groupRequest) return false;
+    if (groupRequest && current() !== grant) return false;
+    const decision = await decide({ ...(groupRequest && {groupDM:true}), recent, speakerName, message, allowBanter, softwareBots, expression:style.instruction });
     if (decision === 'PAUSE' && !edit && trusted && grant && current()===grant &&
         signed.event.user===user && signed.event.thread_ts===(thread || null) && latest(raw)) {
       await participation?.pause(origin.team,e.channel,focus);
       return false;
     }
-    if (decision === 'WORK') return !shared && !edit && (!grant || current() === grant);
+    const work = decision === 'WORK' && groupRequest;
+    if (decision === 'WORK' && !work) return !shared && !edit && (!grant || current() === grant);
     const candidate=allowBanter && socialReply(decision);
-    if (!candidate) return false;
-    const reply = safeReply(candidate.emoji ? ':'+candidate.emoji+':' : candidate.line.replace(/\s*\u2014\s*/g,', '),financial);
+    if (!work && !candidate) return false;
+    if (work && current() !== grant) return false;
+    const reply = work ? await groupAnswer({answer:assistant.answer,scopeNow,recent,speakerName,question:message,financial})
+      : safeReply(candidate.emoji ? ':'+candidate.emoji+':' : candidate.line.replace(/\s*\u2014\s*/g,', '),financial);
     if (!reply || recent.some(r=>r.text.toLowerCase()===reply.toLowerCase()) || /\[(?:silence|react:|no reply)/i.test(reply)) return false;
     // Another teammate can take the floor, an edit can supersede this text,
     // or access can change while the model is composing the reply.
@@ -162,32 +181,33 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
       const r = verified?.at(i - prior.length - 1);
       return r?.ts === p.ts && r.text === p.text && r.user === p.user;
     })) return false;
-    if (!latest(verified) || !expression().allowBanter || current() !== grant) return false;
+    if (!latest(verified) || (!work && !expression().allowBanter) || current() !== grant) return false;
     const key = keyFor('threadreply',[origin.team,e.channel,ts]);
     const claim = await store.update(key, prev=>prev ? null : {expires:clock()+86400000});
     if (!claim.changed || current() !== grant) return false;
     if (edit) await auditLog.recordInbound({ channelId:e.channel, channelType:e.channel_type, userId:user,
       inboundTs:ts, threadTs:thread, inboundText:text, slackEventId:body.event_id, metadata:{edited:true} });
-    if (await limited() || current() !== grant || !expression().allowBanter) return false;
-    if (candidate.emoji) {
+    if ((!work && (await limited() || !expression().allowBanter)) || current() !== grant) return false;
+    if (candidate?.emoji) {
       const outcome=await react(e.channel,ts,candidate.emoji);
       await auditLog.mark(id,{handling_status:outcome.reacted?'delivered':'intentionally_skipped',
         response_kind:'reaction',metadata:{reason:outcome.reacted?'social_reaction':'reaction_unavailable'},responded:outcome.reacted});
-      return false;
+      return 'handled';
     }
     const result = await send(e.channel, reply);
     const ok = Boolean(result?.ok && result.ts);
     if (ok) joined(e.channel,focus);
     await auditLog.mark(id,{handling_status:ok?'delivered':'unconfirmed',response_kind:'channel_reply',
-      metadata:{reason:candidate.care?'support':edit?'edited_callback':'thread_callback'},responded:ok,
-      response_text:reply,response_slack_timestamps:ok?[result.ts]:[]});
-    return false;
+      metadata:{reason:work?'group_answer':candidate.care?'support':edit?'edited_callback':'thread_callback'},responded:ok,
+      ...(!group && {response_text:reply}),response_slack_timestamps:ok?[result.ts]:[]});
+    return 'handled';
   }
   return async (history, text, body, attestation) => {
     try {
       const work = await engage(history, text, body, attestation);
+      if (work === 'handled') return false;
       const e = body.event;
-      if (!work && !e.subtype && e.thread_ts) {
+      if (!work && !e.subtype && (e.thread_ts || (groupAssistant && e.channel_type === 'mpim'))) {
         await auditLog.mark(slackAuditInteractionId(e.channel,e.ts), {
           onlyReceived:true, handling_status:'intentionally_skipped', metadata:{reason:'thread_engagement_gate'},
         });
@@ -195,6 +215,10 @@ function threadTurns({ botId, active, joined, revision, expression, financial, s
       return work;
     } catch {
       console.warn('Slack thread decision unavailable');
+      const e = body.event;
+      if (e?.channel_type === 'mpim') await auditLog.mark(slackAuditInteractionId(e.channel,e.ts), {
+        onlyReceived:true, handling_status:'failed', metadata:{reason:'group_processing_error'},
+      });
       return false;
     }
   };

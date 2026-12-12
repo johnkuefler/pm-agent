@@ -23,6 +23,17 @@ function slackScope(cfg, { team, user, channel, direct }) {
     .filter(k => direct || list(audience.actions).includes(k)).sort();
   return seal(cfg, resources, actions, [team, direct ? user : channel]);
 }
+// A group DM never inherits one member's private grants. Unbound groups
+// can still ask for ideas using the conversation they already share.
+function groupReadScope(cfg, origin, enabled) {
+  const {team, channel, user} = origin;
+  if (!team || !channel || !user || (cfg && team !== cfg.workspace)
+      || own(cfg?.actors,user)?.revoked || own(cfg?.channels,channel)?.revoked) return null;
+  const shared = enabled && slackScope(cfg, {...origin, direct:false});
+  const resources = shared?.resources || [];
+  const catalog = Object.fromEntries(resources.map(id => [id, shared.catalog[id]]));
+  return {...seal(cfg || {}, resources, [], [team,channel]), catalog};
+}
 function meetingScope(cfg, request, roster) {
   if (!cfg || !request) return null;
   const origin = slackScope(cfg, request);
@@ -49,4 +60,4 @@ function seal(cfg, resources, actions, audience) {
   const revision = createHash('sha256').update(JSON.stringify([cfg, audience, resources, actions])).digest('hex');
   return { revision, resources, actions, audience, catalog: cfg.resources };
 }
-module.exports = { policy, slackScope, meetingScope, enrolled };
+module.exports = { groupReadScope, policy, slackScope, meetingScope, enrolled };

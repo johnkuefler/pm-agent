@@ -3,7 +3,7 @@
 const axios = require('axios');
 const { meetingStatus } = require('../surfaces/slack/meeting-status');
 const { collaborationStore } = require('./collaboration-store');
-const { policy, slackScope, meetingScope, enrolled } = require('./access-context');
+const { groupReadScope, policy, slackScope, meetingScope, enrolled } = require('./access-context');
 const { knowledgeService } = require('./knowledge-service');
 const { answerKnowledge } = require('./knowledge-answer');
 const { zoomMeetings } = require('../integrations/zoom-meetings');
@@ -70,6 +70,10 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
   const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
   const conversationScope = origin => slackScope(slackPolicy(), origin);
+  const group = {
+    scope: origin => groupReadScope(slackPolicy(), origin, process.env.NORA_KNOWLEDGE_ENABLED === '1'),
+    answer,
+  };
   function threadRevision(origin) {
     const cfg = slackPolicy();
     if (cfg && origin.team !== cfg.workspace) return null;
@@ -229,6 +233,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     await post({channel:event.channel,thread:event.thread_ts,inboundTs:event.ts},reply);
     return true;
   }
-  return { social:affect.social, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
+  return { group, social:affect.social, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

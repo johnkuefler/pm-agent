@@ -20,7 +20,9 @@ The clip uses the meeting voice, six audio-driven avatar poses and a seasonal ba
 
 Nora posts in the main conversation, even when she used a thread for context. Source thread IDs still protect history, destination checks, and retry handling.
 
-For group DMs, subscribe the bot to `message.mpim` and reinstall with `mpim:history`. This only covers group conversations Nora belongs to. A signed, untagged message can continue a recent Nora post, including a file comment. In channels the same check runs after Nora participates. The model sees the latest exchange from that conversation and verified speaker name. The optional response needs a fresh, unchanged conversation and a current audience grant. It cannot authorize work, process files, or access personal DM memory. A bare acknowledgment or someone else’s conversation should pass quietly.
+For group DMs, subscribe the bot to `message.mpim` and reinstall with `mpim:history`. This only covers groups Nora belongs to. A verified member can address Nora by name or tag even with no recent activity. A clear untagged follow-up can resume the last Nora exchange within 30 days, with up to two intervening messages. Only fresh signed events are processed. Installing the subscription never replays old questions.
+
+Nora uses her existing judgment and answer model for group requests, including planning, writing and advice. Social cooldowns do not suppress these answers. Optional unaddressed banter still requires recent participation within 30 minutes. The answer uses only the bounded group exchange and the intersection of permitted actor and group resources. Without a group grant Nora can still brainstorm, with no private records. No personal history, file processing, approvals or writes are enabled. Delivery rechecks the conversation and access before posting once in the main group. Group audit records omit inbound and reply text.
 
 ## How Nora decides
 
