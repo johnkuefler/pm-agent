@@ -88,7 +88,13 @@ function fixture(firstCallActor) {
     assert.ok(evidence.length);return f.fields;}});
   const service=()=>spokenTasks({store,actorFor:firstCallActor || (async a=>a==='zoom-owner'&&f.linked?actor:null),destination:dest,
     privateChat:async(bot,pid,text)=>{if(!f.chatWorks)throw Error('chat disabled');messages.push({pid,text});},
-    receiptDm:async(user,text)=>{if(f.dmDown)throw Error('Slack offline');receipts.push({user,text});},ended:async()=>f.done,get,
+    receiptDm:async(user,text)=>{
+      f.sends=(f.sends||0)+1;
+      if(f.dmDown)throw Object.assign(Error('Rate limited'),{retrySafe:true});
+      if(f.ambiguous)throw Error('Timeout after send');
+      receipts.push({user,text});
+      return {ok:true,ts:'100.9',channel:'D123'};
+    },ended:async()=>f.done,get,
     send:async(method,path,body)=>{assert.equal(method,'post');assert.equal(path,'/projects/api/v3/tasklists/20/tasks.json');f.posts++;created=body.task;if(f.timeout)throw Error('timeout');return {task:{id:99}};},
     financial:()=>f.financial,now,newCode:()=>'123456'});
   f.service=service();f.restart=()=>{f.service=service();};f.advance=ms=>{time+=ms;};
@@ -197,5 +203,15 @@ test('cancellation, refused private chat, bad readback and ambiguous POST never 
   for(const key of ['badRead','timeout']){
     const h=fixture();await h.queue();h[key]=true;h.done=true;await h.service.tick();h.restart();h.advance(180000);await h.service.tick();
     assert.equal(h.posts,1);assert.doesNotMatch(h.receipts.at(-1).text,/Created and verified/);
+  }
+});
+
+test('post-call receipts stop on ambiguity and after three explicit refusals, including across restarts',async()=>{
+  for(const kind of ['ambiguous','dmDown']){
+    const f=fixture();await f.queue();f[kind]=true;f.done=true;
+    for(let i=0;i<6;i++){f.restart();await f.service.tick();f.advance(240000);}
+    assert.equal(f.posts,1);
+    assert.equal(f.sends,kind==='ambiguous'?1:3);
+    assert.ok([...f.state.values()].some(r=>r.delivery===(kind==='ambiguous'?'unconfirmed':'failed')));
   }
 });

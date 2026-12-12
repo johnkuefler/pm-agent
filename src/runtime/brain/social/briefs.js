@@ -16,14 +16,20 @@ function prepEvidence(pages) {
 }
 // Prefer explicit workflow state in a fresh scoped sample over an inferred risk.
 // Text and titles from connectors stay in the ordinary cited synthesis path.
-function riskNote(evidence, summary, last, profile) {
+function riskNote(evidence, summary, last, profile, prep=false, now=Date.now()) {
   if(!enabled() || profile?.initiative==='minimal' || /\bblocked\b/i.test(summary.text))return null;
-  const i=evidence.findIndex(s=>s.type==='teamwork' && s.blocked===true);
+  let i=evidence.findIndex(s=>s.type==='teamwork' && s.blocked===true);
+  if(i<0 && prep && profile?.initiative==='helpful' && !/\b(?:risk|concern|blocker)\b/i.test(summary.text))
+    i=evidence.findIndex(s=>s.type==='meeting' && s.riskQuote && now>=s.at && now-s.at<7*86400000);
   if(i<0 || summary.refs.length>=3 && !summary.refs.includes(i))return null;
   const s=evidence[i];
-  const marker=String(s.key);
-  if(last?.warning===marker && last.warningUntil>Date.now())return null;
-  return {text:summary.text+' One thing to watch: Teamwork lists a blocked task in the records I checked.',
+  const marker=s.blocker ? 'task:'+s.blocker.id : String(s.key);
+  if(last?.warning===marker && last.warningUntil>now)return null;
+  let note='Teamwork lists a blocked task in the records I checked.';
+  if(s.type==='meeting')note='On '+new Date(s.at).toISOString().slice(0,10)+', someone raised this concern: “'+s.riskQuote+'” I haven’t confirmed whether it’s still open.';
+  else if(s.blocker && !/[<>@\n]|https?:\/\//i.test(s.blocker.name) && s.blocker.name.length<=100)
+    note='Teamwork marks “'+s.blocker.name+'” blocked. Check what’s holding it up before relying on it.';
+  return {text:summary.text+' One thing to watch: '+note,
     refs:[...new Set([...summary.refs,i])],warning:marker};
 }
 module.exports={isPrep,briefGuidance,riskNote,prepEvidence};

@@ -272,6 +272,9 @@ async function init() {
       finished_at   timestamptz
     );
     CREATE INDEX IF NOT EXISTS jobs_status_idx ON ${DB_SCHEMA}.jobs (status, created_at);
+    ALTER TABLE ${DB_SCHEMA}.jobs ADD COLUMN IF NOT EXISTS delivery jsonb;
+    CREATE INDEX IF NOT EXISTS jobs_delivery_idx ON ${DB_SCHEMA}.jobs (finished_at)
+      WHERE delivery->>'state' IN ('ready','retry');
   `);
   ready = true;
 }
@@ -280,7 +283,7 @@ async function init() {
 async function enqueueJob(job) {
   await q(
     `INSERT INTO ${DB_SCHEMA}.jobs (id, status, kind, connection_id, tool_name, label, args, origin)
-     VALUES ($1,'queued',$2,$3,$4,$5,$6,$7)`,
+     VALUES ($1,'queued',$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
     [job.id, job.kind || null, job.connection_id || null, job.tool_name || null, job.label || null,
      JSON.stringify(job.args || {}), JSON.stringify(job.origin || {})]
   );
@@ -297,7 +300,9 @@ async function claimNextQueuedJob() {
 }
 async function finishJob(id, { status, result, error }) {
   await q(
-    `UPDATE ${DB_SCHEMA}.jobs SET status=$2, result=$3, error=$4, finished_at=now() WHERE id=$1`,
+    `UPDATE ${DB_SCHEMA}.jobs SET status=$2, result=$3, error=$4, finished_at=now(),
+       delivery=CASE WHEN origin ? 'request_ts' THEN '{"state":"ready"}'::jsonb END
+       WHERE id=$1 AND status='running'`,
     [id, status, result !== undefined && result !== null ? JSON.stringify(result) : null, error || null]
   );
 }
@@ -305,10 +310,16 @@ async function finishJob(id, { status, result, error }) {
 // the response. Replaying it is unsafe without provider-level idempotency, so preserve the
 // ambiguity explicitly and require a human-visible check before any retry.
 async function interruptRunningJobs() {
+  // The portfolio builder can only read already-authorized snapshots. One
+  // interrupted attempt is safe to resume. It cannot post its own result.
+  await q(`UPDATE ${DB_SCHEMA}.jobs SET status='queued',started_at=NULL
+    WHERE status='running' AND connection_id='native-nora-brief' AND tool_name='portfolio_brief'
+    AND attempts=1 AND created_at>now()-interval '30 minutes'`);
   const error = 'Service restarted while the connector action was in progress. Its remote outcome is unknown, so it was not retried automatically.';
   const { rows } = await q(
     `UPDATE ${DB_SCHEMA}.jobs
-        SET status='interrupted', error=$1, finished_at=now()
+        SET status='interrupted', error=$1, finished_at=now(),
+            delivery=CASE WHEN origin ? 'request_ts' THEN '{"state":"ready"}'::jsonb END
       WHERE status='running'
       RETURNING *`,
     [error]
@@ -317,7 +328,7 @@ async function interruptRunningJobs() {
 }
 async function recentJobs(limit = 25) {
   const { rows } = await q(
-    `SELECT id, status, kind, connection_id, tool_name, label, origin, error, created_at, started_at, finished_at
+    `SELECT id, status, kind, connection_id, tool_name, label, origin, delivery, error, created_at, started_at, finished_at
      FROM ${DB_SCHEMA}.jobs ORDER BY created_at DESC LIMIT $1`, [limit]
   );
   return rows;

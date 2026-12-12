@@ -92,7 +92,7 @@ function threadTurns({ groupAssistant, botId, active, joined, revision, expressi
       && !/<@|<!|https?:\/\/|\b(?:urgent|confidential|harassment|layoffs?|password|token|passcode|secret|api key)\b/i.test(message);
     if (shared && !eligible && !groupRequest) return false;
     if (groupRequest) await auditLog.recordInbound({channelId:e.channel,channelType:e.channel_type,userId:user,
-      inboundTs:ts,threadTs:thread,inboundText:'',slackEventId:body.event_id,metadata:{shared:true}});
+      inboundTs:ts,threadTs:thread,inboundText:'',slackEventId:body.event_id,metadata:{shared:true,directed:Boolean(addressed)}});
     if (edit) {
       if (!eligible) return false;
       const rows = await historyRows({ channel: e.channel, user, since:new Date(now-125000).toISOString(), limit:60 });

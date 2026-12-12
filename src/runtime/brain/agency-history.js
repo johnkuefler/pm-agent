@@ -51,11 +51,16 @@ function agencyHistory({db,store,financial}) {
       if(row?.deleted || (row && row.bot_id!==m.id) || !transcript?.ended || !transcript.transcript?.length)continue;
       const title=row?.meta?.title || (await store.read(attendanceKey(m.id)))?.title || 'Meeting record';
       const notes=row?.notes?.status==='ready'?row.notes.result:null;
+      // A risk mentioned on a call is historical evidence, not current task
+      // state. Use a short verbatim excerpt only after attendee verification.
+      const risk=notes?.risks?.find(r=>r?.quote && r.quote.length<=180 && !financial(r.quote)
+        && !/[<>\n@]|https?:\/\//i.test(r.quote)
+        && transcript.transcript[r.source_index]?.text?.includes(r.quote));
       const lines=notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         transcript.transcript.slice(-30).map(t=>t.text);
       const text=lines.filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(title))found.push({type:'meeting',key:m.id,title,
-        text,at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
+        text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
     }
     return found;
   }

@@ -62,15 +62,20 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
     // Formatting can put a due date next to a sensitive term even when the JSON passed.
     const taskLine=t=>[t.name,t.status,t.owners,t.date&&'due '+t.date].filter(Boolean).join(' | ');
-    const candidates=rows.map(t=>{
+    const safeRows=rows.map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
       return {id:String(t.id),name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
-    }).filter(t=>safe(JSON.stringify(t)) && safe(taskLine(t))).slice(0,6);
+    }).filter(t=>safe(JSON.stringify(t)) && safe(taskLine(t)));
+    const candidates=safeRows.slice(0,6);
+    const blocker=safeRows.find(t=>t.status==='blocked' && /^\d+$/.test(t.id));
+    // Reserve one of the existing six sample slots for an explicit blocker.
+    // Never change the ordering of a deadline query or an exact task lookup.
+    if(blocker && !deadlines && !target && !candidates.includes(blocker))candidates[5]=blocker;
     const lines=candidates.map(taskLine);
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
       text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
-      ...(candidates.some(t=>t.status==='blocked') && {blocked:true}),
+      ...(candidates.some(t=>t.status==='blocked') && {blocked:true,blocker}),
       ...(deadlines && {nextDue:candidates[0] || null,upcoming:candidates,more:Boolean(data.meta?.page?.hasMore)}),
       ...(target && {matches:candidates,more:Boolean(data.meta?.page?.hasMore)})};
   }

@@ -61,3 +61,34 @@ test('current financial grants only apply to direct messages and no broadcast me
     assert.equal(f.sent[2][1]==='$90',channel==='D1');
   }
 });
+
+test('only confirmed rate limits allow another attempt, not a missing timestamp or connection loss',async()=>{
+  const {postSlackMessageReceipt}=require('../../src/surfaces/slack/web-api');
+  for(const code of [429,502,0]){
+    const f=setup(),job=await f.bindJob();
+    f.state.receipt=await postSlackMessageReceipt('D123','test',null,{post:async()=>{
+      throw Object.assign(Error('dropped'),{response:{status:code}});
+    }});
+    assert.equal((await f.dispatch(job,'result')).state,code===429?'retry':'unconfirmed');
+  }
+  const f=setup(),job=await f.bindJob();
+  f.state.receipt={ok:true,channel:'D123'};
+  assert.equal((await f.dispatch(job,'result')).state,'unconfirmed');
+  f.state.revision='2';
+  assert.equal((await f.dispatch(job,'result')).state,'withheld');
+  assert.equal(f.sent.length,1);
+});
+
+test('private tool grants survive the channel follow-up switch but never a revoked or mismatched binding',()=>{
+  const {deliveryRevision}=require('../../src/runtime/access-context');
+  const actor={existingSlackTools:true,dmChannel:'D1'};
+  const cfg={workspace:'T1',actors:{U1:actor},resources:{}};
+  const origin={team:'T1',user:'U1',direct:true,channel:'D1'};
+  const check=o=>deliveryRevision(cfg,o,()=>null);
+  const first=check(origin);
+  assert.ok(first);assert.equal(check({...origin,direct:false}),null);
+  assert.equal(check({...origin,team:'T2'}),null);
+  assert.equal(check({...origin,channel:'D2'}),null);
+  actor.existingSlackTools=false;assert.equal(check(origin),null);
+  actor.existingSlackTools=true;actor.revoked=true;assert.equal(check(origin),null);
+});
