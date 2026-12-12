@@ -319,7 +319,7 @@ test('signed public practice request replays privately and never falls back to a
       return {revision,still:'/9j/'+revision,controls:[]};
     })};
     f.deps.authorized=async()=>mode!=='revoked'||round<2;
-    f.deps.ask=async(_,d)=>d.actions?{approved:mode!=='rejected',title:'Try the editor',
+    f.deps.ask=async(_,d)=>!d.actions&&!d.controls?{outcome:'The preview shows Draft.'}:d.actions?{approved:mode!=='rejected',title:'Try the editor',
       step1:{heading:'Enter text',line:'Click in the editor and type Draft.'},
       step2:{heading:'Check',line:'Look for Draft in the preview.'}}:
       {verb:step?'point':'type',label:step?'Check text':'Enter text',value:step?'':'Draft',x:250,y:90,setup:false};

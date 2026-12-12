@@ -16,6 +16,18 @@ test('only a single safe attested public destination, never a model-supplied nav
     assert.equal(destination('Make a video on '+raw),undefined);
   }
 });
+test('cut before a reversal and hold the verified result without another action',async()=>{
+  const {cut}=require('../../src/surfaces/slack/tutorial/studio');
+  const clips=['both','active','completed'].map((s,i)=>({label:s,pointer:{},frames:['from'+i,s]}));
+  const result=await cut(clips,'Hide finished work',async(_,data,images)=>{
+    assert.deepEqual(images,['from0','both','active','completed']);
+    return {end:2};
+  });
+  assert.deepEqual(result.at(-1).frames,['active']);
+  assert.equal(result.at(-1).pointer.still,true);
+  assert.equal(result.some(c=>c.label==='completed'),false);
+  for(const end of [0,4,1.5])assert.equal(await cut(clips,'',async()=>({end})),undefined);
+});
 test('offline exercise fetches static assets before input with scripts off by default',async()=>{
   for(const approved of [true,false]){
     const seen=[];
