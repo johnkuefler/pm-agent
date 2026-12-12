@@ -11,9 +11,9 @@ const {verifySlackRequest}=require('../../src/runtime/source-attestation');
 const text='Make a video to teach the kickoff process from our Confluence handbook.';
 const content='Draft the brief. Review the goals at kickoff.';
 const url='https://example.org/wiki/42';
-const draft={source:0,title:'Kickoff',steps:[
-  {heading:'Draft the brief',line:'First, put together a draft of the brief.',evidence:'Draft the brief.'},
-  {heading:'Review goals',line:'At kickoff, review the goals with the team.',evidence:'Review the goals at kickoff.'}
+const draft={title:'Kickoff',steps:[
+  {heading:'Draft the brief',line:'First, put together a draft of the brief.',evidence:['A1']},
+  {heading:'Review goals',line:'At kickoff, review the goals with the team.',evidence:['A1']}
 ]};
 function fixture(t){
   const before=process.env.NORA_KNOWLEDGE_ENABLED;
@@ -71,7 +71,8 @@ test('raw media words never authorize a recording or trigger a shared draft',asy
 });
 test('search results, unrelated or partial pages, invented evidence, finance and failed review cannot produce a guide',async t=>{
   for(const change of [f=>f.page.partial=true,f=>f.page.documentId='43',f=>f.page.source='meeting',f=>f.scope.resources=[],
-    f=>f.answer.draft.source=8,f=>f.answer.draft.steps[1].evidence='A fabricated claim',f=>f.answer.draft.steps[0].heading='$400',
+    f=>f.answer.draft.steps[1].evidence=['B1'],f=>f.answer.draft.steps[1].evidence='A fabricated claim',f=>f.answer.draft.steps[0].heading='$400',
+    f=>f.answer.draft.steps[1].evidence=[4],f=>f.answer.draft.steps[0].evidence=[],
     f=>f.answer.approved=false,f=>f.answer.draft.steps=[],f=>f.page.content='']) {
     const f=fixture(t);change(f);assert.ok(!await f.run());
   }
@@ -93,6 +94,7 @@ test('reviewed demonstrations and supplied instructions never read the workspace
     f.answer.approved=false;assert.ok(!await f.run());f.answer.approved=true;
   }
   f.plan.intent='supplied';
+  f.answer.draft.steps[0].evidence=['A2'];
   assert.ok(!await f.run());
   assert.equal(f.calls.length,0);
 });
@@ -159,4 +161,27 @@ test('requester-supplied steps need literal support and no Confluence grants',as
     safe:s=>typeof s==='string',ask:async(_,d)=>d.sources?draft:{approved:true}});
   assert.deepEqual(lesson.headings,draft.steps.map(s=>s.heading));
   assert.equal(lesson.url,undefined);
+});
+
+test('the reviewer receives original passage bytes even for smart quotes and line breaks',async t=>{
+  const f=fixture(t);
+  f.page.content='Draft the “brief”.\nReview the goals at kickoff.';
+  f.deps.ask=async(_,data)=>{
+    if(data.sources)return draft;
+    assert.deepEqual(data.steps[0].evidence,[f.page.content]);
+    return {approved:true};
+  };
+  await f.enqueue();
+  assert.deepEqual(await f.execute(),{file:'F1'});
+});
+
+test('named page outranks broad matches and cannot silently fall back after a denial',async t=>{
+  const f=fixture(t),read=[];
+  f.deps.sources.lookup=async(now,args)=>{
+    if(args.search)return [{documentId:'7',title:'Other meeting'},{documentId:'42',title:'Kickoff process'}];
+    read.push(args.documentId);
+    return {...f.page,title:'Kickoff process',partial:true};
+  };
+  assert.ok(!await f.run());
+  assert.deepEqual(read,['42']);
 });
