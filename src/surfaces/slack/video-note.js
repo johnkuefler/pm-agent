@@ -7,6 +7,11 @@ const {fetchSlackChannelHistory,shareVideoDraft}=require('./web-api');
 const connectionId='native-nora-video', toolName='private_video_draft';
 const isVideo=job=>job.connection_id===connectionId && job.tool_name===toolName;
 const fallback='I couldn’t verify a private recording. Send me a new DM with who it’s for and what you want them to hear.';
+const media=/\b(videos?|clips?|loom|screencasts?|tutorials?|screen recordings?)\b/i;
+function capability(text){
+  if(!media.test(text))return '';
+  return '\nCurrent Slack capability, separate from your inline tools. You CAN produce real narrated tutorial videos and deliver a playable video file privately to verified staff in DMs. You can demonstrate supported Teamwork workflows using practice data, record isolated browser exercises, or illustrate documented steps. A draft can be a finished video file. If asked about your abilities, correct any earlier denial. Respect requests for text only. Only claim an individual recording or delivery with a verified receipt.';
+}
 function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   social,personal,browser,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {
   const safe=text=>typeof text==='string' && text.length<=1600 && !financial(text)
@@ -114,6 +119,6 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       throw Error('Private preview not confirmed');
     }
   }
-  return {inbound,request,execute};
+  return {inbound,request,execute,capability};
 }
 module.exports={videoNotes,isVideo,connectionId};

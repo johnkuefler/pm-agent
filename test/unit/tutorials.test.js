@@ -133,6 +133,15 @@ test('Slack only completes a tutorial upload once the final permission check suc
   assert.ok(calls.at(-1).get('initial_comment').includes(url));
 });
 
+test('capability questions have recording facts even when the response has no tools',async t=>{
+  const f=fixture(t,'Can you record a tutorial video or just write a script?');
+  f.deps.social.plan=async()=>({kind:'chat'});
+  await f.enqueue();
+  const api=videoNotes(f.deps);
+  assert.match(api.capability(f.event.text),/playable video/);
+  assert.equal(api.capability('How are you today?'),'');
+  assert.equal(f.jobs.length,0);
+});
 test('the media appraisal is a separate yes or no decision, never inferred from a workflow topic',async()=>{
   const {judge}=require('../../src/runtime/brain/affect/judgment');
   for(const move of ['record','other','compose']){
