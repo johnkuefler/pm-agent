@@ -162,11 +162,16 @@ function clientPrep({agency,history,documents,scopeNow,financial,bridge,ask=insp
     let result;
     try{result=await compose(client,request.question,pages,options,signal,checks);}
     catch{signal.throwIfAborted();}
-    const seen=new Set(direct.map(p=>p.task.id));
+    const seen=new Set(direct.map(p=>p.task.id)),topics=new Set();
     const progress=[];
     if(direct.length)progress.push(...direct.map(taskLine));
-    for(const {subject,page} of checks.slice(0,3-direct.length)){
-      if(page&&seen.has(page.task.id))continue;
+    const related=follow.sharedPhrases(options);
+    const changed=checks.find(r=>r.page?.task.completedAt)||related.find(r=>r.page.task.completedAt);
+    const rows=checks.some(r=>r.page)?checks:[...related,...checks];
+    for(const {subject,page} of changed?[changed,...rows]:rows){
+      if(topics.size>=2||topics.size+direct.length>=3)break;
+      if((page&&seen.has(page.task.id))||topics.has(subject.toLowerCase()))continue;
+      topics.add(subject.toLowerCase());
       if(page)seen.add(page.task.id);
       progress.push('• '+subject[0].toUpperCase()+subject.slice(1)+' · '+(page?'Outcome unconfirmed\n   Related task · '+taskLine(page).slice(2):
         'I couldn’t verify a matching Teamwork task.'));
@@ -194,16 +199,18 @@ function clientPrep({agency,history,documents,scopeNow,financial,bridge,ask=insp
       if(remaining.length)lines.push('*Worth checking*',...remaining.map(taskLine));
       lines.push('*I’d ask*  '+clean(result.question));
     }else{
-      lines.push('I couldn’t verify a full summary. Here are the records I could check.');
+      if(!progress.length)lines.push('I couldn’t verify a full summary. Here are the records I could check.');
       lines.push(...progress);
-      for(const p of pages.slice(0,progress.length?2:5)){
-        if(progress.length&&p.type==='meeting')continue;
+      const fallback=progress.length?pages.filter(p=>p.task&&!seen.has(p.task.id)).slice(0,Math.max(0,3-seen.size)):pages.slice(0,5);
+      if(progress.length&&fallback.length)lines.push('*Worth checking*');
+      for(const p of fallback){
         if(p.task&&seen.has(p.task.id))continue;
         if(p.task){lines.push(taskLine(p));continue;}
         const excerpt=clean(p.text.split('\n')[0]);
         if(safe(excerpt)&&excerpt.length<=250&&!detectClaims(excerpt).length)
           lines.push('• '+citation(p)+'  “'+excerpt+'”');
       }
+      if(progress.length)lines.push('*I’d ask*  Which of these follow-ups still needs a decision?');
       if(lines.length===2)throw Error('No supported excerpt');
     }
     if(!pages.some(s=>s.type==='meeting'))lines.push('I couldn’t verify a previous meeting you attended for this client.');

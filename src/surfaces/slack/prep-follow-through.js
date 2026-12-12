@@ -70,4 +70,26 @@ function picked(options,picks,safe){
   }
   return rows;
 }
-module.exports={followThrough,selection,instructions,choices,picked};
+// Preserve useful, verifiable evidence even if the writer drops a topic or
+// fails validation. A shared phrase is a search result, never proof that a
+// commitment was fulfilled. Prefer a dated change over another open row.
+function sharedPhrases(options){
+  const related=[];
+  for(const {quote,topic,candidates} of options)for(const page of candidates){
+    const words=norm(page.task.name).split(' ');
+    let subject='';
+    for(let size=Math.min(5,words.length);size>=2&&!subject;size--){
+      for(let start=0;start<=words.length-size;start++){
+        const phrase=words.slice(start,start+size).join(' ');
+        if(terms(phrase).size>=2&&includes(quote,phrase)&&includes(topic,phrase)){
+          subject=phrase;
+          break;
+        }
+      }
+    }
+    if(subject)related.push({subject,page});
+  }
+  return related.sort((a,b)=>Number(!!b.page.task.completedAt)-Number(!!a.page.task.completedAt)||
+    b.subject.length-a.subject.length||String(b.page.task.completedAt||'').localeCompare(String(a.page.task.completedAt||'')));
+}
+module.exports={followThrough,selection,instructions,choices,picked,sharedPhrases};
