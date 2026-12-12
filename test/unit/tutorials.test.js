@@ -209,9 +209,16 @@ test('the timesheet DM uses the workspace, rehearses and records navigation, the
     return {view:['/app/projects','/app/time/all','/app/time/user'][step],options:labels.slice(step,step+1),
       pointer:{x:10,y:20},still:'/9j/still',frames:cmd.capture?['/9j/frame']:[]};
   })};
-  f.deps.ask=async(_,d)=>d.options?{action:labels[d.previousActionsInOrder.length]||'finish'}:
-    {approved:true,title:'View your timesheet',step1:{heading:'Open Time',line:'Click Time in the sidebar.'},
+  f.deps.ask=async(_,d,images,schema,signal,explore)=>{
+    if(d.options){
+      assert.equal(explore,true);
+      assert.equal(images.length,1);
+      return {action:labels[d.previousActionsInOrder.length]||'finish'};
+    }
+    assert.equal(images.length,3);
+    return {approved:true,title:'View your timesheet',step1:{heading:'Open Time',line:'Click Time in the sidebar.'},
       step2:{heading:'My timesheet',line:'Select the My timesheet tab at the top.'}};
+  };
   await f.enqueue();
   assert.equal((await f.execute()).file,'F1');
   assert.deepEqual(commands.map(c=>c.space??c.capture),['workspace',false,false,'workspace',true,true]);
