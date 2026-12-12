@@ -1,8 +1,12 @@
-# Recording Teamwork walkthroughs
+# Recording walkthroughs
 
 A verified staff member can send Nora a fresh private Slack DM such as "Can you make me a video showing how to set a Teamwork task to repeat weekly?" or "Make a video showing how to switch from Table to List and back in Teamwork in LimeLight Learn." The resulting video stays in the requesting DM. Review before forwarding.
 
-The default is the fictional Website launch project. Naming LimeLight Learn selects its onboarding practice task. Use only fictional data in these projects. The recording browser can change views, open a sample task, inspect details and preview available repeat choices. It can point at Apply. It cannot save, type arbitrary text, navigate to a supplied link or run general browser jobs. Unsupported requests may be declined. Slack scheduling illustrations and Confluence checklists still use their existing separate formats.
+For example, ask "Can you make a tutorial video for me on how to view my timesheet in Teamwork?" Nora starts in her own signed-in browser. She chooses visible navigation, tabs and view controls, rehearses, then repeats in a fresh browser context and checks the footage before narration. Only approved interface labels and controls can appear. Personal entries and project rows are hidden. A workspace demonstration does not grant access to anyone's account or change their records. Temporary browser state is discarded on close.
+
+Task demonstrations use the fictional Website launch project. Naming LimeLight Learn selects its onboarding practice task. Use only fictional data in these projects. The recording browser can change views, open a sample task, inspect details and preview available repeat choices. It can point at Apply. It cannot save, type arbitrary text or navigate to a supplied link. Creating permanent fixtures remains separate from a recording.
+
+For other workflows, include the procedure in the DM or name an accessible Confluence page. A general product tutorial can also use an approved vendor help article. Nora searches an index with a short topic, reads the cited article without account credentials and checks for changes before delivery. She labels illustrated walkthroughs and links the source when available. An illustration cannot satisfy a request specifically requiring real footage. If she cannot verify the steps she asks for more detail.
 
 ## Browser tasks in Slack
 

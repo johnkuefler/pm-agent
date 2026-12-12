@@ -21,6 +21,21 @@ test('browser restricts navigation to selected training space and blocks real wr
   assert.equal(network('GET','https://example.org/asset',false,samples.learn),'deny');
   assert.equal(network('POST',site+'/me/prefs.json',false,samples.learn),'local');
 });
+test('workspace controls are selected from real Teamwork navigation, never private rows or commits',()=>{
+  const {pathFor,control}=require('../../browser-worker/workspace');
+  assert.equal(network('GET',site+'/app/projects',true,null),'read');
+  assert.equal(network('GET',site+'/app/projects/'+samples.launch.id,true,null),'deny');
+  const link={tag:'A',id:'side-nav-time-button',label:'Time',href:site+'/app/time'};
+  assert.equal(control(link),'Sidebar: Time');
+  assert.equal(control({...link,id:'time-tab-user-timesheet',label:'My timesheet',href:site+'/app/time/user'}),'Tab: My timesheet');
+  assert.equal(control({...link,label:'Private customer'}),undefined);
+  assert.equal(control({...link,href:link.href+'?client=123'}),undefined);
+  assert.equal(control({tag:'BUTTON',label:'Save',id:'save-button'}),undefined);
+  for(const href of ['https://example.org/app/time',site+'/app/projects/789',site+'/app/tasks/123',site+'/app/finance']){
+    assert.throws(()=>pathFor(href));
+    assert.equal(control({...link,href}),undefined);
+  }
+});
 test('project setup rejects arbitrary scenarios, wrong organization and duplicate projects',async()=>{
   await assert.rejects(provision('client',()=>assert.fail()),/Unknown/);
   await assert.rejects(provision('launch',async()=>({project:{company:{id:2}}})),/organization/);
