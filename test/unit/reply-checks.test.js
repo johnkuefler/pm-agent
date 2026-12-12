@@ -100,6 +100,22 @@ test('recaps and missing history cannot be scored as stalled follow-ups',async()
   assert.equal((await score('build_on_previous','new_detail')).advanced,'unknown');
 });
 
+test('a successful recall can be complete without contributing a new fact and venting needs no assignment',async()=>{
+  const previous={question:'The drawings are pending.',answer:'Understood.'};
+  const score=evidence=>assess({previous,question:'What is pending?',answer:'The drawings.',evidence},undefined,
+    async()=>({data:{content:[{type:'text',text:JSON.stringify({intent:'build_on_previous',progress:'rephrased',
+      outcome:'answered',relation:'same_subject',support:'speaker',understood:'yes',completed:'yes',accurate:'yes',
+      necessaryQuestions:'unknown',reducedWork:'yes',natural:'yes',respectedPermissions:'unknown',usefulInitiative:'no',
+      recovered:'no',respectedEnding:'no',appropriateTone:'yes'})}]}}));
+  const recall=await score({restatement:true,priorReference:true});
+  assert.equal(recall.completed,'yes');
+  assert.equal(recall.accurate,'yes');
+  assert.equal(recall.advanced,'unknown');
+  const vent=await score({socialOnly:true,supportOpportunity:true});
+  for(const key of ['reducedWork','completed','advanced','usefulInitiative','recovered','respectedEnding'])
+    assert.equal(vent[key],'unknown',key);
+});
+
 test('review includes only the adjacent eligible Slack pair and keeps feedback and captions out of the report',async t=>{
   const old=process.env.ANTHROPIC_API_KEY;
   t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});

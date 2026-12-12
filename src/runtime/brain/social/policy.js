@@ -40,8 +40,8 @@ function plan(assessment, profile={}) {
   const hint=[care.standard,optional && care.initiative,optional && move==='compose' && care.scene,
     drafting ? 'Produce a draft only. Do not use tools, claim actions or invent commitments.'
       : conversational ? 'Answer directly from what the person said. Keep tentative statements tentative. Distinguish settled from open. Do not discuss tools, solicit assignments, claim live facts or carry out actions.' : baseline,
-    organization && 'Treat this as an agency question. Separate current evidence from a recommendation. Never assume readiness from an onboarding guide or ask for a client project.',
-    onboarding && 'These are incoming teammates. Focus on how they will feel welcomed, know who can help and have what they need on day one. Skip sales, contracts, account setup for customers and client kickoff advice.',
+    organization && 'Use agency evidence for the specific process asked about. Separate documented steps from a recommendation. Do not ask for a client project to answer a general question.',
+    onboarding && 'Speak directly to the newcomer when they are the one asking. Welcome them once and offer one manageable first step. For a person welcoming incoming teammates, give one practical way to help them feel included. Never infer readiness from a guide. No client kickoff advice.',
     !organization && !conversational && !drafting && 'First answer anything settled by the speaker’s own words, preserving uncertainty. Never import an unrelated client, receipt or earlier topic. Ask for a project only when a live project record is essential.',
     cues[move], !conversational && event==='repair' && guidance.repair,
     event==='strain' && guidance.support,

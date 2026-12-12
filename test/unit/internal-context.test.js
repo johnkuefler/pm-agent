@@ -47,6 +47,31 @@ test('Slack and voice read and cite the same live documents from a matching cata
     assert.deepEqual(read,['w','f']);assert.equal(out.sources.length,2);
   }
 });
+test('a natural approval question keeps the client process separate from agent reviews in Slack and voice',async()=>{
+  const resource={type:'confluence',title:'Agency'};
+  const scope={revision:'r',resources:['docs'],catalog:{docs:resource}};
+  const records=[
+    {id:'1',title:'How to handle spam',description:'Filter the form.'},
+    {id:'2',title:'What agents normally do',description:'General notes.'},
+    {id:'3',title:'Approving an agent',description:'Approval of an automation'},
+    {id:'4',title:'Campaign procedure',description:'Client approval is required before build.'}];
+  const ctx=internalContext({store:memory(),bindings:()=>new Map([[bindingKey(resource),resource]]),directory:async()=>records});
+  await ctx.tick();
+  const question='How do you guys normally handle client approvals?';
+  for(const spoken of [false,true]){
+    const reply=await answerKnowledge({scopeNow:()=>scope,question,spoken,financial:()=>false,internalContext:ctx,
+      lookup:async(_s,args)=>{
+        const record=records.find(r=>r.id===args.documentId);
+        return {...args,source:'confluence',title:record.title,content:'Background. '.repeat(350)+record.description};
+      },post:async(_url,payload)=>{
+        const {recentPages}=JSON.parse(payload.messages[0].content);
+        assert.deepEqual(recentPages.map(p=>p.documentId),['4']);
+        assert.match(recentPages[0].content,/Client approval/);
+        return {data:{content:[{type:'text',text:JSON.stringify({answer:'Campaigns need client approval before build.',kind:'fact',citations:[1]})}]}};
+      }});
+    assert.equal(reply.sources[0].documentId,'4');
+  }
+});
 test('bounded excerpts retain later relevant material and label partial coverage',()=>{
   const page={source:'wiki',content:'Unrelated material. '.repeat(220)+'Holiday launch approvals are due Friday.'};
   assert.match(excerpt(page,'holiday approvals').content,/due Friday/);assert.equal(excerpt(page,'holiday approvals').partial,true);
