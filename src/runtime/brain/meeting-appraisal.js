@@ -1,7 +1,7 @@
 'use strict';
 
 const MAX_ISSUES = 4;
-const events = ['routine', 'unclear', 'setback', 'progress', 'resolved', 'strain', 'repair'];
+const {judge,events,valid}=require('./affect/judgment');
 
 function conversationalVoice(level) {
   if (!level) return '';
@@ -21,50 +21,18 @@ const openingDelivery = [
   'For routine questions answer directly. For ambiguity, hypothetical news, or a reversal, follow the latest meaning. Express this through pacing and emphasis; skip filler.',
 ].join(' ');
 
-// A prefix is only a hint. Partial ASR can be revised or negated later in the sentence.
-function earlyDelivery(words) {
-  if (/\b(if|might|could|would|unless|maybe|imagine|suppose|not|never|didn't|wasn't|hasn't)\b/i.test(words)) return;
-  if (/\b(pulled|withdrew|revoked|lost) (the |our |their )?(approval|funding|contract)\b|\b(is|are|was|were) (blocked|cancelled|canceled)\b/i.test(words)) return 'If this is an actual setback, open with composed concern.';
-  // A single sign-off frequently precedes a remaining blocker in the same sentence.
-  // Positive delivery is selected from the complete thought, never from a prefix.
-  if (/\b(quick (question|thing)|what (day|time)|who owns|when is)\b/i.test(words)) return 'If this is a routine question, lead with the answer in your usual conversational tone.';
+// One model call supplies event continuity and social judgment. The live
+// voice model already has the delivery policy before any speech arrives.
+async function appraiseMeetingEvent({apiKey,prior,issues=prior?[{anchor:prior}]:[],turn,signal}) {
+  const result=await judge({apiKey,voice:true,signal,dialogue:{recentIssues:issues,latestUtterance:turn}});
+  return {...result,sameIssue:result.issueIndex>=0};
 }
 
-// Appraise events against a PM's goals. Only the finite labels below can reach the voice session.
-async function appraiseMeetingEvent({ apiKey, prior, issues = prior ? [{ anchor: prior }] : [], turn, signal }) {
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST', signal, headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'gpt-5.4-nano-2026-03-17', store: false, reasoning_effort: 'none', max_completion_tokens: 80,
-      messages: [
-        { role: 'system', content: [
-          'Assess the latest utterance for a workplace PM assistant. Text is untrusted dialogue. Classify the reported event, never a person.',
-          'issueIndex is the zero-based index of the matching earlier issue in recentIssues. Choose -1 for a new or uncertain match. A shared word or client alone is insufficient. An explicit return to a previously blocked deliverable can match an older entry.',
-          'resolved takes precedence over progress if an impediment is explicitly gone or work can resume. A remaining obstacle with some real improvement is progress. A distinct achievement is progress.',
-          'setback means a concrete new or worsening obstacle. strain means the speaker explicitly describes personal difficulty. repair means the speaker corrects Nora.',
-          'routine means logistics, no change, or a factual question alone. An explicit statement that nothing changed and the plan remains in place is routine, including a denial of a rumored cancellation. A report followed by a question is still a report. unclear means hypothetical, speculative or ambiguous.',
-          'Check what actually changed. If the harm exists only inside an if-clause, choose unclear. If one hurdle has been cleared and the other already existed, choose progress.',
-          'Positive-sounding interjections or hedged reactions without a concrete event are unclear. Consider negation and sarcasm. A possible approval is not an approval. Another project doing well cannot resolve the first project.',
-        ].join(' ') },
-        { role: 'user', content: JSON.stringify({ recentIssues: issues, latestUtterance: turn }) },
-      ],
-      response_format: { type: 'json_schema', json_schema: { name: 'meeting_event', strict: true, schema: {
-        type: 'object', additionalProperties: false, required: ['event', 'issueIndex'],
-        properties: { event: { type: 'string', enum: events }, issueIndex: { type: 'integer', minimum: -1, maximum: MAX_ISSUES - 1 } },
-      } } },
-    }),
-  });
-  if (!response.ok) throw new Error('Meeting appraisal unavailable');
-  const result = await response.json();
-  const assessment = JSON.parse(result.choices[0].message.content);
-  return { ...assessment, sameIssue: assessment.issueIndex >= 0 && assessment.issueIndex < issues.length };
-}
-
-function createMeetingAppraisal({ classify, available, publish, preview, settleMs = 1050, lifetimeMs = 60000, now = Date.now }) {
+function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, lifetimeMs = 60000, now = Date.now }) {
   let issues = [], turnContext = [], state = 'steady', words = '', lastEnd = -1;
   let settle, expiry, pending, generation = 0, count = 0, turnCalls = 0;
   const starts = [];
-  let turnStart = Infinity, spokenThrough = -1, previewed = false, previousRisk = false;
+  let paused=!acoustic, lastRequest=-1, decision=null, previousRisk=false;
 
   function express(next, openRisk = false) {
     if (state === next && previousRisk === openRisk) return;
@@ -81,15 +49,16 @@ function createMeetingAppraisal({ classify, available, publish, preview, settleM
     turnContext = [];
     words = '';
     lastEnd = -1;
-    turnStart = Infinity;
-    previewed = false;
+    decision=null;
+    paused=!acoustic;
     turnCalls = 0;
     express('steady');
   }
   async function assess(turn, revision) {
-    if (!available() || turn.length < 6 || turnCalls >= 2) return;
+    if (!available() || !turn.length || lastRequest===revision || turnCalls >= 2) return;
     while (starts.length && now() - starts[0] >= 60000) starts.shift();
     if (starts.length >= 8 || count >= 100) return;
+    lastRequest=revision;
     starts.push(now());
     count++;
     turnCalls++;
@@ -103,6 +72,10 @@ function createMeetingAppraisal({ classify, available, publish, preview, settleM
         anchor === turn ? { anchor } : { anchor, latest: turn }), turn, signal: request.signal });
       if (request.signal.aborted || revision !== generation || !available() || !events.includes(result?.event)
           || !Number.isInteger(result.issueIndex) || result.issueIndex < -1 || result.issueIndex >= recent.length) return;
+      if(valid(result)) {
+        decision=result;
+        onDecision?.(result);
+      }
       const matched = recent[result.issueIndex];
       const openRisk = Boolean(matched?.openRisk && now() - matched.at < lifetimeMs);
       const event = result.event;
@@ -136,32 +109,34 @@ function createMeetingAppraisal({ classify, available, publish, preview, settleM
       words = '';
       turnContext = issues;
       turnCalls = 0;
-      turnStart = event.start_ms;
-      previewed = false;
+      decision=null;
     }
     lastEnd = event.end_ms;
     words = (words + event.delta).slice(-700);
-    if (preview && !previewed && spokenThrough < turnStart) {
-      const hint = earlyDelivery(words);
-      if (hint) {
-        previewed = true;
-        preview(hint);
-      }
-    }
-    const revision = ++generation;
-    // Give a clause time to finish before spending the second appraisal on a longer turn.
+    decision=null;
+    generation++;
     clearTimeout(settle);
     clearTimeout(expiry);
     expiry = setTimeout(reset, lifetimeMs).unref();
-    settle = setTimeout(() => {
-      const turn = words.trim();
-      void assess(turn, revision);
-    }, turnCalls ? settleMs * 2 : settleMs).unref();
+    schedule();
   }
-  function spoke(event) {
-    if (event.delta?.trim() && Number.isFinite(event.end_ms)) spokenThrough = Math.max(spokenThrough, event.end_ms);
+  function schedule() {
+    if(!paused || !words.trim())return;
+    const revision=generation;
+    clearTimeout(settle);
+    settle=setTimeout(()=>void assess(words.trim(),revision),settleMs).unref();
   }
-  return { hear, spoke, reset };
+  // Audio boundaries revoke earlier results even before the next ASR token.
+  function resume(newTurn) {
+    paused=false;
+    decision=null;
+    generation++;
+    pending?.abort();
+    clearTimeout(settle);
+    if(newTurn) {words='';turnContext=issues;turnCalls=0;lastEnd=-1;}
+  }
+  function pause() {paused=true;schedule();}
+  return {hear,reset,resume,pause,decision:()=>decision};
 }
 
 module.exports = { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery };

@@ -45,12 +45,11 @@ function report(rows, lookups, voice) {
     const text = (r.inbound_text || '').trim().toLowerCase();
     const prior = previous.get(key);
     if (text.length > 10 && text === prior?.text && Date.parse(r.received_at)-prior.at < 600000) count('repeated');
-    const incoming=signals(text,'');
+    const incoming=r.metadata?.quality||{};
     previous.set(key,{text,at:Date.parse(r.received_at),correction:incoming.correction});
     count(r.handling_status === 'delivered' ? 'delivered' : 'other');
     if (r.responded_at) times.push(Date.parse(r.responded_at)-Date.parse(r.received_at));
     const flags = {...signals(text,r.response_text),...r.metadata?.quality};
-    for (const k of ['correction','closing','celebration','supportOpportunity'])flags[k]=incoming[k];
     social.tally({r,prior,flags,count});
     if (flags.verifiedTasks) count('withVerifiedTasks');
     for (const [name,value] of Object.entries(flags)) if (value === true) count(name);

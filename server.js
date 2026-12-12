@@ -76,7 +76,7 @@ const { registerMeetingChatControls, parseNoraMuteCommand } = require('./src/sur
 // Slack surface. Extracted from this file; see CLAUDE.md for why new Slack code belongs in
 // src/surfaces/slack/ rather than here.
 const { boundedTerminalAt: boundedSlackTerminalAt } = require('./src/surfaces/slack/budget');
-const { isLightweightSocialSlackMessage, slackEmptyReplyFallback,
+const { slackEmptyReplyFallback,
   slackConversationPolicy, slackMessageAllText, slackResponseModel, slackSessionKey, isObviouslyNotForNora, isCalendarEdit,
   stripSlackLookupNarration, slackReplyRequestsSilence, slackCommunicationRule,
   slackDeliverySegments, slackThreadHasNoraReply } = require('./src/surfaces/slack/conversation-policy');
@@ -3614,8 +3614,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     });
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
-    ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation)
-    ?? await collaboration.prioritize(event,sourceAttestation,collaboration.personal.profile(sourceAttestation));
+    ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
     if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, privateReply);
     return;
@@ -3760,11 +3759,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
   let providerFinishedAt = null;
   let firstDeliveryRecorded = false;
   let requesterName = null;
-  const conversationPolicy = slackConversationPolicy(text);
   const boundedTerminalAt = def => boundedSlackTerminalAt(terminalAtOverride, def); // src/surfaces/slack/budget.js
-  let slackTerminalAt = boundedTerminalAt(
-    interactionStartedAt + (conversationPolicy.attachLiveTools
-      ? SLACK_TOOL_TURN_TERMINAL_MS : SLACK_CONVERSATIONAL_TERMINAL_MS));
+  let slackTerminalAt = boundedTerminalAt(interactionStartedAt + SLACK_TOOL_TURN_TERMINAL_MS);
   const turnRef = triggerTs ? `slack:${channel}:${triggerTs}`
     : `slack:${channel}:turn-${interactionStartedAt}`;
   await slackConversationAudit.mark(turnRef, { handling_status: 'processing' });
@@ -3783,6 +3779,9 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       history.length = 0;
     }
     slackSessionTouched[key] = Date.now();
+    const social = collaboration.social;
+    const dmProfile = channelType === 'im' && collaboration.personal.profile(sourceAttestation);
+    const appraisal = dmProfile && history.length ? social.plan(text,dmProfile,history) : null;
     // Resolve the Slack user ID to a real name so the model knows who it's replying to
     // by NAME, not by opaque <@U123ABC> mention. Falls back to the user ID if lookup
     // fails — better something than nothing.
@@ -3869,18 +3868,18 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       for (const t of seed) history.push(t);
     }
 
-    const social = collaboration.social;
     const team = sourceAttestation?.source_snapshot?.team_id;
-    const profile = channelType === 'im' ? collaboration.personal.profile(sourceAttestation)
-      : await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {};
-    const decision = social.plan(text, profile, claudeMessages);
+    const profile = dmProfile || (await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {});
+    const decision = await (appraisal || social.plan(text,profile,claudeMessages.slice(0,-1)));
+    const conversationPolicy = slackConversationPolicy(decision);
+    if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile)) return;
     if (decision.localOnly) claudeMessages = [{ role:'user', content:text }];
-    if (decision.recallFrom!=null) claudeMessages = claudeMessages.slice(decision.recallFrom);
+    if (decision.lastOnly) claudeMessages = social.lastExchange(claudeMessages);
     // URL READING: gather links from the current message + the thread, fetch their real
     // content server-side, and feed it to her. This is what lets her actually read a page
     // someone shares instead of guessing from the link text.
     const urlSet = new Set(extractUrls(text));
-    if (threadMsgs && !decision.localOnly && decision.recallFrom==null) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
+    if (threadMsgs && !decision.conversational) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
     const urls = [...urlSet].slice(0, 3);
     let urlBlock = '';
     const linkedContentStartedAt = Date.now();
@@ -3905,7 +3904,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const isDirect = true;
     const financialApproved = channelType === 'im' && isFinancialApproved(user);
     if (decision.kind==='pause' && directMention) await collaboration.participation.pause(team,channel,threadTs);
-    const attachLiveTools = conversationPolicy.attachLiveTools && !decision.conversational;
+    const attachLiveTools = conversationPolicy.attachLiveTools;
     // Absolute end-to-end deadline. Context enrichment above already spent part of this budget;
     // preflights, tool calls, fallback retries, and delivery must share what remains.
     slackTerminalAt = boundedTerminalAt(
@@ -3931,7 +3930,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         conversationText: convText,
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
-    let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation);
+    let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation,decision);
     if (/\b(?:drive|upload)\b/i.test(text) && /\b(?:pdf|attachment|file)\b/i.test(text)) {
       tail += '\nFor PDF filing, ask the sender to DM the PDF with the client and folder name or the Drive folder link. Slack file intake handles the binary upload. Only report completion after a verified Drive link is available.';
     }
@@ -4117,7 +4116,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         boundedTerminalAt(Date.now() + modelBudgetMs + slackDeliveryReserveMs));
     }
     try {
-      ({ response, firedTools, actionExecutionIds } = await runClaudeToolLoop(reqBody, anthropicHeaders, toolExecutors, 6, {
+      if (decision.quiet) response = {data:{content:[{type:'text',text:'[silence]'}]}};
+      else ({ response, firedTools, actionExecutionIds } = await runClaudeToolLoop(reqBody, anthropicHeaders, toolExecutors, 6, {
         executionIds: actionExecutionIds, onTaskResult: (id, name, result) => taskResults.set(id, { name, result }),
         deferredMeta: mcpBindings.meta,
         writeToolNames: [...LIVE_WRITE, 'slack_send_message', 'nora_queue_recurring_task', 'nora_join_meeting'],
@@ -4201,7 +4201,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         await slackConversationAudit.mark(turnRef, {
           handling_status: supersededByFollowup ? 'superseded' : 'no_response_needed',
           response_kind: 'silence', user_name: requesterName,
-          metadata: { reason: supersededByFollowup ? 'newer_inbound_arrived' : 'reply_not_needed' },
+          metadata: { reason: supersededByFollowup ? 'newer_inbound_arrived' : 'reply_not_needed', quality:decision.signals },
         });
         return;
       }
@@ -4341,10 +4341,10 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       markThreadJoined(channel, threadTs);
     }
     const verifiedTasks = [...taskResults.values()].filter(item => item.result.verified);
-    await collaboration.personal.remember(sourceAttestation, verifiedTasks.map(item => item.result.task_id)).catch(() => {});
+    await collaboration.personal.remember(sourceAttestation, verifiedTasks.map(item => item.result.task_id),decision).catch(() => {});
     await slackConversationAudit.mark(turnRef, {
       handling_status: 'delivered', response_kind: 'message', response_text: reply,
-      metadata: {quality:{...require('./src/runtime/interaction-quality').signals(text,reply),
+      metadata: {quality:{...require('./src/runtime/interaction-quality').signals(text,reply),...decision.signals,
         blockedClaim:finalActionClaimGuard.disposition === 'blocked', verifiedTasks:verifiedTasks.length}},
       response_slack_timestamps: postedSlackTimestamps, user_name: requesterName, responded: true,
     });
@@ -6749,7 +6749,6 @@ module.exports = {
     SLACK_CONVERSATIONAL_DELIVERY_RESERVE_MS,
     SLACK_MIN_MODEL_MS,
     SLACK_DELIVERY_FLOOR_MS,
-    isLightweightSocialSlackMessage,
     slackConversationPolicy,
     slackEmptyReplyFallback,
     slackResponseModel,

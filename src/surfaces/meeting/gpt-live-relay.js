@@ -169,17 +169,19 @@ function createGptLiveMeetingRelay({
       delegation_id: null, event_id: crypto.randomUUID(), content }));
     const appraisal = access?.mode === 'conversation' && appraise ? createMeetingAppraisal({
       classify: input => appraise({ ...input, apiKey }),
-      available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN && expression?.().level > 0,
-      preview: hint => updateDelivery('For this utterance only, within the operator level: ' + hint
-        + ' Ignore this hint if already speaking. Let the completed meaning override it. Never initiate a reply because of a cue.'),
-      publish: (state, openRisk) => updateDelivery('For future replies only: previous delivery state = ' + state
+      available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
+      acoustic:true, settleMs:65,
+      onDecision: result => {
+        if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
+      },
+      publish: (state, openRisk) => transport.expression?.level && updateDelivery('For future replies only: previous delivery state = ' + state
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),
     }) : null;
     const floor = createVoiceFloor({ current, send: event => client.send(JSON.stringify(event)),
-      lateClose: socialVoice.explicitClose,
+      resume:fresh=>appraisal?.resume(fresh), pause:()=>appraisal?.pause(),
       interrupt: () => updateDelivery('Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
       endTurn: (withheld,words,alreadySpeaking) => {
-        const social=socialVoice.voiceTurn(words,transport.expression?.level,floor.stats);
+        const social=socialVoice.voiceTurn(appraisal?.decision(),transport.expression?.level,floor.stats);
         if (social.quiet) {
           updateDelivery('Silent control: inputTurn=complete. '+social.hint);
           return 'quiet';
@@ -289,7 +291,6 @@ function createGptLiveMeetingRelay({
         floor.hear(event.delta);
         appraisal?.hear(event);
       }
-      if (appraisal && event.type === 'session.output_transcript.delta') appraisal.spoke(event);
       if (!bridge && current() && event.type === 'session.delegation.created' && event.delegation?.target === 'client') {
         provider.send(JSON.stringify({ type: 'session.commentary.append', delegation_id: event.delegation.id,
           event_id: crypto.randomUUID(), content: 'This call has no shared project records. Ask me in your Slack DM for a private lookup.' }));

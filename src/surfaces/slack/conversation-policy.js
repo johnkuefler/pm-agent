@@ -1,23 +1,10 @@
 'use strict';
 
-// How Nora reads an inbound Slack message and distinguishes a greeting from a work request.
-//
-// Pure functions only. No network, no database, no module state. Everything here is decided from
-// the message text and the mode, which is what makes this layer cheap to test exhaustively.
-
+// Appraisal supplies conversational intent. Operational routing stays independent.
 function isCalendarEdit(text) {
   const q=String(text || '').trim();
   return /^(?:(?:hey\s+)?nora[, ]+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:move|reschedule|shift|push|schedule|book)\b[^.!?\n]{0,130}\b(?:meetings?|calls?|calendar events?|appointments?)\b/i.test(q)
     && !/\b(?:tasks?|teamwork|todos?)\b/i.test(q);
-}
-
-function isLightweightSocialSlackMessage(text) {
-  const normalized = String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!normalized || normalized.length > 120 || /https?:\/\//.test(normalized)) return false;
-  return /^(?:(?:good\s+)?(?:morning|afternoon|evening)|hello|hi|hey)(?:[,\s]+(?:there|nora|everyone|everybody|all|team))?[!,. ]*$/.test(normalized)
-    || /^(thanks|thank you|ty|appreciate it|good night|goodnight|have a good (night|evening|weekend)|nice work|great work|good work)(?:\s+for\s+[^?]{1,80})?[!.]*$/.test(normalized)
-    || /^(?:whew|oof|ugh|man|wow)[,!.' ]*(?:(?:what|such) a )?(?:long|rough|busy|wild|crazy|weird|hard|good|great) day[!.]*$/.test(normalized)
-    || /^(?:it'?s|its|today was|that was)(?: been)? (?:a )?(?:long|rough|busy|wild|crazy|weird|hard|good|great) day[!.]*$/.test(normalized);
 }
 
 function slackEmptyReplyFallback(text, conversationPolicy, {
@@ -27,24 +14,14 @@ function slackEmptyReplyFallback(text, conversationPolicy, {
   if (queuedSelf) return 'Queued for myself.';
   if (wroteLive) return 'Done, the requested change is verified.';
 
-  const normalized = String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (conversationPolicy?.lightweightSocial) {
-    if (/^(?:good\s+)?morning\b/.test(normalized)) return 'good morning';
-    if (/^(?:good\s+)?afternoon\b/.test(normalized)) return 'good afternoon';
-    if (/^(?:good\s+)?evening\b/.test(normalized)) return 'good evening';
-    if (/^(?:hello|hi|hey)\b/.test(normalized)) return 'hey';
-    if (/^(?:thanks|thank you|ty|appreciate it)\b/.test(normalized)) return 'of course';
-    if (/^(?:good night|goodnight|have a good night)\b/.test(normalized)) return 'good night';
-    if (/\bday\b/.test(normalized)) return 'yeah, it has been a day';
-  }
   if (conversationPolicy?.boundedConversation) {
     return 'I lost my response on that one, try me again.';
   }
   return "I couldn't confirm a result. If you requested a change, check the destination before retrying so it doesn't happen twice.";
 }
 
-function slackConversationPolicy(text, mode = 'normal') {
-  const lightweightSocial = mode === 'normal' && isLightweightSocialSlackMessage(text);
+function slackConversationPolicy(decision) {
+  const lightweightSocial = decision?.conversational === true;
   const boundedConversation = lightweightSocial;
   return {
     lightweightSocial,
@@ -129,15 +106,12 @@ function slackReplyRequestsSilence(value) {
 // Returns true if the message is clearly not for Nora (acknowledgments, emoji-only, side chatter).
 function isObviouslyNotForNora(text, botUserId) {
   const trimmed = (text || '').trim();
-  if (/^(?:why|how|who|when|yes|no)[?!.]*$/i.test(trimmed)) return false;
-  // Very short messages, usually "ok", "lol", "yes", reactions
-  if (trimmed.length < 4) return true;
   // Strip Slack-style :emoji: codes and unicode emoji; if there's nothing meaningful left, skip
   const stripped = trimmed
     .replace(/:[a-z0-9_+-]+:/gi, '')
     .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/\s+/g, '');
-  if (stripped.length < 4) return true;
+  if (!stripped.length) return true;
   // Mentions another user but not Nora, so the message is directed elsewhere
   const mentions = trimmed.match(/<@[A-Z0-9]+>/g) || [];
   if (mentions.length > 0 && botUserId && !mentions.some(mention => mention.includes(botUserId))) {
@@ -171,7 +145,6 @@ function slackThreadHasNoraReply(parent, replies, botUserId) {
 
 module.exports = {
   isCalendarEdit,
-  isLightweightSocialSlackMessage,
   slackEmptyReplyFallback,
   slackConversationPolicy,
   isObviouslyNotForNora,

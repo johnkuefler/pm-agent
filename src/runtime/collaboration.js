@@ -17,7 +17,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
-  const affect = require('./brain/affect').createAffectLayer({ store, expression });
+  const affect = require('./brain/affect').createAffectLayer({ store, expression, financial });
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
   const agency = require('./brain/agency-brief').agencyBriefs({store,db,twGet,financial,affect,call:callKnowledgeTool});
   const documents = require('./brain/agency-documents').agencyDocuments({store,knowledge});
@@ -219,6 +219,16 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
   const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
-  return { social:affect.social, prioritize, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
+  async function assist(event,source,decision,profile) {
+    if(!decision.personal && decision.kind!=='prepare')return false;
+    if(!event || event.file_ids?.length || event.subtype || !require('../surfaces/slack/drive-pdfs').signedActor(event,source))return false;
+    if(decision.kind==='prepare')return briefs.inbound({event,team_id:source.source_snapshot.team_id},source,true);
+    if(!decision.personal)return false;
+    const reply=await prioritize(event,source,profile,decision);
+    if(!reply)return false;
+    await post({channel:event.channel,thread:event.thread_ts,inboundTs:event.ts},reply);
+    return true;
+  }
+  return { social:affect.social, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

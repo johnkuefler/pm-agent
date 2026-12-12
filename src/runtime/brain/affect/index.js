@@ -5,7 +5,7 @@ const { affectPolicy, HOUR } = require('./policy');
 const { keyFor } = require('../../collaboration-store');
 const { answerReviews } = require('./reviews');
 
-function createAffectLayer({ expression, store, now = Date.now, disabled, warn = console.warn }) {
+function createAffectLayer({ expression, store, financial, now = Date.now, disabled, warn = console.warn }) {
   const policy = () => affectPolicy(expression?.()?.level ?? 4, disabled);
   const quarantine = new Map();
   const demand = new Map();
@@ -135,7 +135,7 @@ function createAffectLayer({ expression, store, now = Date.now, disabled, warn =
     },
     extraChecks: (origin, question) => feedback.extraChecks(origin, question).catch(() => 0),
   };
-  const social=require('./social').socialControl({expression,policy});
+  const social=require('./social').socialControl({expression,policy,financial});
   return { social, turn, schedule, consolidated, reviews, forecast: (prev, at) => policy().forecast(prev, at),
     outcome(previous, prediction, success, at) {
       const rules = policy(), observation = rules.observed(previous, prediction, success, at);

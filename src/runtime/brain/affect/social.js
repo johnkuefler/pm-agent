@@ -1,10 +1,11 @@
 'use strict';
+const {judge,valid}=require('./judgment');
 const advice=require('../social/policy');
 const {profiles}=require('../emotion');
 
 // This is a consumer of Nora's existing affect map. It owns no temperature,
 // personal score, provider session, message history, tool or delivery channel.
-function socialControl({expression,policy}) {
+function socialControl({expression,policy,financial=()=>false,assess=judge,timeoutMs=1600}) {
   function current(profile={}) {
     const control=expression?.() || profiles[0];
     const rules=policy();
@@ -14,32 +15,52 @@ function socialControl({expression,policy}) {
       celebrate:!neutral && rules.on('pleasure'),repair:!neutral && rules.on('guilt'),
       steady:!neutral && rules.on('calm')};
   }
-  function plan(text,profile={},recent=[]) {
+  function render(assessment,profile={}) {
     const state=current(profile);
-    const decision=advice.plan(text,profile,recent);
-    if (!advice.enabled())return decision;
-    const hints=[decision.hint];
-    if (!state.level) {
-      hints[0]=decision.kind==='win'?'Acknowledge the reported fact neutrally in one clause. No praise or offer.':
-        decision.kind==='support'?'Give one factual, manageable next step only if asked. No emotional reaction.':decision.hint;
-      hints.push(profiles[0].instruction+' Only suggest reversible steps. Never infer permission to publish from a partial approval.');
-    } else if (state.plain) hints.push('The current speaker prefers no humor. This applies even when directly tagged.');
-    else if (decision.kind==='win' && state.celebrate)
-      hints.push(state.level>=7?'Celebrate the specific outcome with energy.':'Let the good news stand. Do not invent a consequence.');
-    else if (decision.kind==='repair' && state.repair)
-      hints.push('If you misread the request, acknowledge that once and fix it. Never blame the requester.');
-    else if (decision.kind==='support' && state.steady)
-      hints.push('Stay steady even at high intensity. Skip cheerful spin, diagnosis and forced optimism.');
-    return {...decision,...state,hint:hints.join(' ')};
+    if(!advice.enabled())return {...state,kind:'work',hint:'',optional:false};
+    const result=advice.plan(valid(assessment)?assessment:null,profile);
+    const hints=[result.hint];
+    if(!state.level) hints.push(profiles[0].instruction+' No emotional reaction or humor.');
+    if(state.plain) hints.push('No humor, even when tagged.');
+    if(result.kind==='celebrate' && state.celebrate)hints.push('Use warmth in proportion to the news, with no extra work.');
+    if(result.event==='repair' && state.repair)hints.push('Acknowledge your own error once and fix it without blame.');
+    if(result.event==='strain' && state.steady)hints.push('Stay steady even at high intensity. Avoid forced optimism.');
+    const quiet=['close','pause'].includes(result.kind);
+    const signals={closing:quiet,correction:result.event==='repair',celebration:result.kind==='celebrate',
+      supportOpportunity:result.kind==='listen'||result.event==='strain',appraised:!!result.event};
+    return {...result,...state,quiet,signals,hint:hints.join(' ')};
+  }
+
+  function safe(text) {
+    return typeof text==='string' && !financial(text) && !/\b(?:password|passcode|secret|api key|token)\b/i.test(text)
+      ? text.replace(/https?:\/\/\S+/gi,'[link]').replace(/<[@!][^>]*>/g,'[mention]') : '';
+  }
+  async function plan(text,profile={},history=[],parent) {
+    if(!advice.enabled() || !text || text.length>1600 || parent?.aborted) return render(null,profile);
+    const latestUtterance=safe(text);
+    if(!latestUtterance)return render(null,profile);
+    // Only context from this already-scoped conversation. No raw tool blocks,
+    // durable transcript, settings or model-selected identities.
+    const recent=history.slice(-6).flatMap(t=>typeof t?.content==='string' ?
+      [{speaker:t.role==='assistant'?'Nora':'participant',text:safe(t.content).slice(-300)}] : []);
+    const timeout=AbortSignal.timeout(timeoutMs);
+    const signal=parent ? AbortSignal.any([timeout,parent]) : timeout;
+    try {
+      const value=await Promise.race([assess({dialogue:{recent,latestUtterance},signal}),
+        new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}))]);
+      return render(signal.aborted?null:value,profile);
+    }catch{return render(null,profile);}
   }
   function finish(text,reply,decision,wrote) {
-    const result=advice.finish(text,reply,decision,wrote);
-    if(wrote || !advice.enabled())return result;
-    if(!decision.level && decision.kind==='win' && decision.conversational)return 'Understood.';
-    if (!decision.banter && /^\[react:/i.test(result))return '[silence]';
-    if (decision.kind==='win' && decision.conversational && result==='[silence]')return 'Glad that came through!';
-    return result;
+    if(wrote || !advice.enabled())return reply;
+    if(['close','pause'].includes(decision.kind))return '[silence]';
+    if(!decision.banter && /^\[react:/i.test(reply))return '[silence]';
+    return reply;
   }
-  return {plan,finish,current};
+  function lastExchange(messages) {
+    const start=messages.slice(0,-1).findLastIndex(t=>t.role==='user');
+    return messages.slice(start<0?-1:start);
+  }
+  return {plan,finish,current,render,lastExchange};
 }
 module.exports={socialControl};

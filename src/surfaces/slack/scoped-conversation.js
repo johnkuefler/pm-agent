@@ -93,9 +93,7 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
       const explicitQuestion = /\?|\b(?:who|why|when|where|how|what)\b/i.test(text);
       if (!mention && !origin.direct && (!process.env.NORA_FOLLOWUPS_ENABLED || process.env.NORA_FOLLOWUPS_ENABLED !== '1'
         || (now() - history.last > 3600000 && !explicitQuestion))) return;
-      if (!origin.direct && !mention && /^(?:ok|thanks|ty|👍|:.*:)[!. ]*$/i.test(text)) return;
-      const shortFollowup = /^(?:why|who else|yes|no|the (?:first|second|third|last) one|what about .+)[.!?]*$/i.test(text);
-      if (!origin.direct && !mention && !shortFollowup && !meetingIntent(text)) {
+      if (!origin.direct && !mention && !meetingIntent(text)) {
         const turns = history.turns.flatMap(t => [{ role: 'user', content: t.question }, { role: 'assistant', content: t.answer }]);
         if (!await engage(turns, text, body, attestation)) return;
         if (scopeNow()?.revision !== current.revision) return;
@@ -125,6 +123,10 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
           extraChecks: await reviews?.extraChecks(origin, text), signal: AbortSignal.timeout(40000) });
       } catch { result = { text: 'I couldn’t verify an answer from the sources available to this conversation.', sources: [] }; }
       if (scopeNow()?.revision !== current.revision || process.env.NORA_KNOWLEDGE_ENABLED !== '1') return;
+      if (result.quiet) {
+        await store.update(id,prev=>({...prev,status:'processed'}));
+        return;
+      }
       if (allowOperationalHandoff && (result.handoff === 'teamwork' || deniesTeamworkCapability(result.text))) {
         const workflow = keyFor('workflow', [origin.team, origin.channel, origin.user]);
         await store.update(workflow, prev => prev?.eventTime === Number(event.ts) ? { ...prev, knowledge: false } : null);

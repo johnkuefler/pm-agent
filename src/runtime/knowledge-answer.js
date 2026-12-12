@@ -21,9 +21,14 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   const { agencyCalendar, localDateAnswer } = require('../lib/scheduling');
   const dateAnswer = localDateAnswer(question);
   if (dateAnswer) return { text: dateAnswer, sources: [] };
-  const social = affect?.social?.plan(question);
+  const social = !spoken && await affect?.social?.plan(question,{},history.slice(-3).flatMap(t=>t?.question ?
+    [{role:'user',content:t.question},{role:'assistant',content:t.answer}] : []),signal);
+  check();
+  if(social?.quiet)return {quiet:true,text:'',sources:[]};
+  if(social?.personal && allowOperationalHandoff)return {handoff:'teamwork',text:'',sources:[]};
   const localOnly=social?.localOnly;
   if (localOnly) history = [];
+  if (social?.lastOnly) history=history.slice(-1);
   const control = affect?.turn(question, scopeNow, readSource, extraChecks);
   async function lookup(access, args, abortSignal) {
     const spokenWiki = spoken && scope.catalog[args.resource]?.type === 'wiki';
@@ -182,7 +187,7 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : style || '',
     social?.hint || '',
-    social?.restate ? 'Return kind clarification, with the status the speaker supplied. This is a conversational restatement, never a verified company fact.' : '',
+    social?.kind==='recall' ? 'Return kind clarification, with the status the speaker supplied. This is a conversational restatement, never a verified company fact.' : '',
     spoken ? '' : expression?.().instruction || '',
     wantsWiki || wantsMeeting ? 'Resolve the client and subject from prior questions. For a broad wiki update, answer directly from relevant pages already in recentPages. State what those pages document and when. They are a partial selection: never claim the vault lacks a status page, recap, or other record. A wiki summary is not a direct meeting transcript. Say when you cannot verify a more recent decision. Never substitute a task report.' : '',
     'Today in America/Chicago is ' + agencyCalendar().today + '. Interpret relative source dates against the dated entry. If documentation omits the requested fact, identify that gap and stop. Never suggest a likely owner or department unless asked for a recommendation.',

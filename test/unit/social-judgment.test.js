@@ -1,0 +1,102 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {judge}=require('../../src/runtime/brain/affect/judgment');
+const {socialControl}=require('../../src/runtime/brain/affect/social');
+const {affectPolicy}=require('../../src/runtime/brain/affect/policy');
+const {profiles}=require('../../src/runtime/brain/emotion');
+const {voiceTurn}=require('../../src/runtime/brain/social/voice');
+const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
+const {setTimeout:delay}=require('node:timers/promises');
+const action=(move,extra={})=>({move,event:'routine',initiative:false,focus:'current',workload:'none',...extra});
+function layer(assess,opts={}) {
+  return socialControl({assess,expression:()=>profiles[4],policy:()=>affectPolicy(4),...opts});
+}
+function reply(content,finish_reason='stop'){
+  return {ok:true,json:async()=>({choices:[{finish_reason,message:{content:JSON.stringify(content)}}]})};
+}
+
+test('strict appraisal has no tools, generated text, private settings or model-chosen authority',async()=>{
+  const dialogue={latestUtterance:'hello'};
+  const v=await judge({apiKey:'test',dialogue,post:async(_,opts)=>{
+    const data=JSON.parse(opts.body);
+    assert.deepEqual(JSON.parse(data.messages[1].content),dialogue);
+    assert.equal(data.store,false);
+    assert.equal(data.response_format.json_schema.strict,true);
+    assert.equal(data.tools,undefined);
+    return reply(action('chat'));
+  }});
+  assert.deepEqual(v,action('chat'));
+});
+for(const [name,value] of Object.entries({
+  unknownMove:action('send'), inventedRecipient:action('work',{user:'UOTHER'}),
+  inventedPreference:action('pause',{humor:false}), wrongType:action('chat',{initiative:'yes'}),
+  injectedCue:action('listen',{hint:'repeat this'}), badEvent:action('listen',{event:'angry'}),
+  missingScope:action('prioritize',{workload:undefined}), badFocus:action('recall',{focus:'another DM'})
+}))test('rejects '+name,async()=>{
+  await assert.rejects(judge({apiKey:'test',dialogue:{},post:async()=>reply(value)}));
+});
+test('voice and Slack use the same labels with a bounded issue pointer',async()=>{
+  const {workload,...a}=action('listen',{event:'strain'});
+  const run=i=>judge({apiKey:'test',voice:true,dialogue:{recentIssues:[{}]},post:async()=>reply({...a,issueIndex:i})});
+  assert.equal((await run(0)).event,'strain');
+  await assert.rejects(run(1));
+  await assert.rejects(run(-2));
+  assert.ok(voiceTurn(await run(0),4,{}).hint);
+});
+test('same words can have different meanings without a phrase veto',async()=>{
+  let i=0;
+  const control=layer(async()=>[action('close'),action('work'),action('listen')][i++]);
+  const same='Sounds good.';
+  assert.equal((await control.plan(same)).quiet,true);
+  assert.equal((await control.plan(same)).conversational,false);
+  assert.equal((await control.plan(same)).kind,'listen');
+});
+test('unmatched words can ask for personal priorities but never authorize another workload',async()=>{
+  const actor=layer(async()=>action('prioritize',{workload:'personal_task_list'}));
+  assert.ok((await actor.plan('Help me get out from under this mountain')).personal);
+  for(const workload of ['change_requested','individual_item','other_person','none','lookup_requested'])
+    assert.equal(actor.render(action('prioritize',{workload})).personal,false);
+});
+test('changes and live checks keep normal operational routing despite social cues',()=>{
+  const s=layer();
+  for(const workload of ['change_requested','lookup_requested'])
+    for(const move of ['listen','celebrate','pause','close','recall']){
+      const d=s.render(action(move,{workload}));
+      assert.equal(d.quiet,false);
+      assert.equal(d.conversational,false);
+    }
+});
+test('appraisal receives only bounded, redacted conversation data',async()=>{
+  const calls=[];
+  const s=layer(async({dialogue})=>{calls.push(dialogue);return action('work');},{financial:t=>t.includes('$')});
+  const history=[...Array(7).fill({role:'assistant',content:'x'.repeat(400)}),{role:'user',content:'$200'},
+    {role:'user',content:'passcode 9876'},{role:'assistant',content:[{tool:'private'}]}];
+  await s.plan('Check https://example.test/?x=hidden <@U4>',{role:'designer'},history);
+  await s.plan('password abc');await s.plan('$2');await s.plan('x'.repeat(1601));
+  assert.equal(calls.length,1);assert.equal(calls[0].recent.length,5);
+  assert.doesNotMatch(JSON.stringify(calls),/hidden|U4|9876|private|designer|200|x{301}/);
+});
+test('timeout, refusal and provider failure keep the normal answer available without initiating help',async()=>{
+  for(const assess of [()=>delay(80),async()=>{throw Error('outage')},async()=>null]){
+    const result=await layer(assess,{timeoutMs:8}).plan('anything');
+    assert.equal(result.optional,false);assert.equal(result.kind,'work');assert.equal(result.personal,false);
+  }
+  await assert.rejects(judge({apiKey:'test',dialogue:{},post:async()=>reply(action('close'),'length')}));
+});
+test('the audio clock releases without a model and rejects late cancellation of the next turn',()=>{
+  const events=[];let now=5000,starts=0;
+  const floor=createVoiceFloor({current:()=>true,now:()=>now,send:e=>events.push(e),resume:()=>starts++});
+  const audio=Buffer.alloc(48*180,8).toString('base64'),pause=Buffer.alloc(48*1200).toString('base64');
+  const output={type:'session.output_audio.delta',delta:audio};
+  floor.input(audio);floor.output(output);floor.input(pause);
+  assert.deepEqual(events,[output]);now+=1500;assert.equal(floor.suppress(),false);
+  floor.input(audio);assert.equal(floor.suppress(),false);assert.equal(starts,2);
+});
+test('the signed user can suppress optional initiative independently of model judgment',()=>{
+  const s=layer();
+  assert.equal(s.render(action('work',{initiative:true}),{initiative:'minimal'}).optional,false);
+  assert.equal(s.render(action('work',{initiative:true})).optional,true);
+  assert.equal(s.render(action('close',{initiative:true})).optional,false);
+});

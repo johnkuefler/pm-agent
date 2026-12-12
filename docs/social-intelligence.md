@@ -4,6 +4,15 @@ The existing emotion system owns the 0 to 10 control. `src/runtime/brain/affect/
 
 At 0 the voice stays neutral, optional jokes and emoji are off, and practical help is still available. A higher setting can give a win more energy. It never gives Nora more permissions or more turns. The thread limiter counts up to three recent untagged contributions in 90 seconds. A quiet request in an active thread suppresses optional conversation there for an hour. “No reply needed” closes just that turn. A closing in Zoom can drop an early, queued reply. The next speaker can still ask a question.
 
+## How Nora decides
+
+The existing affect layer owns a shared model assessment in `src/runtime/brain/affect/judgment.js`. It interprets the current request in context, including the difference between sharing a win, asking for help and mentioning a hypothetical outcome. GPT-5.4-mini returns validated labels for need, event, context and initiative. The model has no tools. Its output cannot supply an identity, edit preferences, grant access, execute work or inject free text into the next prompt.
+
+- Slack uses the latest message and up to six bounded turns in the same conversation. It excludes financial and credential text, tool payloads and links from this assessment. In a warm DM, assessment overlaps identity resolution. After 1.6 seconds or a failure the normal assistant takes over with optional help off. Explicit settings, signed requests, timeouts, delivery limits, access checks and task validation remain deterministic.
+- Untagged active threads use the existing thread model to judge both relevance and the appropriate response in one pass. Optional participation fails silent. The normal operational path still handles work. Edits cannot authorize it.
+- In conversation mode with `NORA_MEETING_APPRAISAL=1`, Zoom uses the same judgment contract in its existing background appraisal, with up to four short-lived issue references. Listening pauses trigger assessment. A revised utterance or new speech invalidates pending results. At most two attempts per turn, eight per minute and 100 per session are allowed. The native voice model has delivery guidance from the first packet. Playback never waits for assessment. A timely quiet decision can discard buffered audio or stop a just-started response. A late result cannot silence the next turn.
+- A confirmed request to prioritize the speaker's own queue can select a read-only DM lookup. The service separately checks the signed actor and filters the records. Due dates and priority determine the order. A clear request about someone else, one item or a change stays in the ordinary work flow.
+
 ## Try in a private DM
 
 - “I prefer morning meetings” or “I prefer afternoons”

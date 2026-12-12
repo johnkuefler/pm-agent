@@ -1,6 +1,7 @@
 'use strict';
-const {classify,enabled,guidance}=require('./policy');
-const isPrep=q=> enabled() && classify(q)==='prep';
+const {enabled,guidance}=require('./policy');
+// Preserve explicit meeting-prep commands for the existing briefing service.
+const isPrep=q=>enabled() && /\b(?:prep(?:are)? (?:me |us )?for|before (?:my|our|the|a) (?:next )?(?:call|meeting|check-in)|talking points for|meeting prep)\b/i.test(q);
 function briefGuidance(q) {
   if(!enabled())return '';
   if(isPrep(q))return guidance.prep+' Use dated notes only as historical evidence. If no meeting is supplied, say you only have project records and identify one documented discussion point. Give two short sentences. Cite only the one or two records used, in refs.';

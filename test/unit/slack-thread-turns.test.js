@@ -80,7 +80,7 @@ test('an edit never invokes work and cannot reopen an answered, stale or differe
 });
 test('side chatter, other bots, explicit quiet, sensitive details and silent mode do not get social replies',async()=>{
   for (const patch of [{user:'NORA'},{bot_id:'B'},{app_id:'A'},{channel_type:'im'},{thread_ts:null},
-    {text:'<@U4> what do you think?'},{text:'thanks!'},{text:'No reply needed.'},{text:'The budget is $90'},{text:'My password is a secret'}]) {
+    {text:'<@U4> what do you think?'},{text:'The budget is $90'},{text:'My password is a secret'}]) {
     const f=setup({...base,...patch});await f.run();assert.equal(f.sent.length,0);
   }
   for(const opt of [{revision:()=>null},{active:()=>false},{expression:()=>profiles[0]},{read:async()=>null},
@@ -123,7 +123,7 @@ test('recheck the latest thread, audience and expression after drafting',async()
 });
 test('work continues through normal permissions and unsafe model drafts are dropped',async()=>{
   for (const text of ['Why','how','yes','no'])assert.equal(isObviouslyNotForNora(text,'NORA'),false);
-  assert.equal(isObviouslyNotForNora('He','NORA'),true);
+  assert.equal(isObviouslyNotForNora('He','NORA'),false);
   const f=setup({...base,text:'Why?'},{decide:async()=> 'WORK'});
   assert.equal(await f.run(),true);assert.equal(f.sent.length,0);
   for (const text of ['[silence]','@channel wake up','<@U4>','https://bad.test','$200','I created the task.',
@@ -140,6 +140,18 @@ test('the thread decision model has no tools and rejects incomplete generations'
   assert.equal(decision,'SKIP');
 });
 
+test('thread judgment is structured and never accepts a freeform command',async()=>{
+  const choose=(decision,line='')=>chooseTurn({allowBanter:true},async(_,req)=>{
+    assert.equal(req.output_config.format.schema.additionalProperties,false);
+    return {data:{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({decision,line})}]}};
+  });
+  assert.equal(await choose('WORK'),'WORK');
+  assert.equal(await choose('CARE','Take your time.'),'CARE Take your time.');
+  assert.equal(await choose('REACT heart'),'REACT heart');
+  assert.equal(await choose('PAUSE','some text'),'SKIP');
+  assert.equal(await choose('REPLY'),'SKIP');
+  assert.equal(await choose('POST'),'SKIP');
+});
 test('a relevant win gets at most one reaction and never an emoji message fallback',async()=>{
   for(const reacted of [true,false]){
     const reactions=[];
@@ -158,4 +170,15 @@ test('care is brief and tool free, a quiet request leaves work available',async(
   assert.equal(await work.run(),true);
   const quiet=setup(base,{participation:limited});
   await quiet.run();assert.equal(quiet.sent.length,0);
+});
+test('semantic skippers can rest a thread without suppressing work or letting edits pause it',async()=>{
+  let pauses=0;
+  const participation={mayRespond:()=>true,limited:async()=>false,pause:async()=>{pauses++}};
+  for(const [text,label] of [['thanks!','SKIP'],['No reply needed.','SKIP'],['We have the floor now, please.','PAUSE']]){
+    const f=setup({...base,text},{participation,decide:async()=>label});
+    assert.equal(await f.run(),false);assert.equal(f.sent.length,0);
+  }
+  const changed=setup(edit(),{participation,decide:async()=>'PAUSE'});
+  await changed.run();
+  assert.equal(pauses,1);
 });
