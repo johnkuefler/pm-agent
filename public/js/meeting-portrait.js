@@ -2,6 +2,11 @@
 
 // Renderers receive measured output amplitude and presentation state only. They never receive a
 // meeting token, a transcript, an access context or an audio destination.
+// In the remote Zoom recording the mouth led the sound by about four
+// 30 fps frames. Read slightly older PCM from the analyser on each frame.
+// This leaves the audio graph and the time to first speech unchanged.
+const MOUTH_OFFSET_MS = 125;
+
 function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   let renderer, setup, state = 'connecting', generation = 0, frame = 0;
   let configured;
@@ -74,12 +79,16 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   }
   function measure(analyser) {
     cancelAnimationFrame(frame);
+    const windowSize = 2048;
+    const offset = Math.round(analyser.context.sampleRate * MOUTH_OFFSET_MS / 1000);
+    analyser.fftSize = 2 ** Math.ceil(Math.log2(windowSize + offset));
     const samples = new Float32Array(analyser.fftSize);
+    const end = samples.length - offset;
     function tick() {
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
-      for (const s of samples) sum += s * s;
-      try { renderer?.setLevel(Math.min(1, Math.sqrt(sum / samples.length) * 6)); }
+      for (let i = end - windowSize; i < end; i++) sum += samples[i] * samples[i];
+      try { renderer?.setLevel(Math.min(1, Math.sqrt(sum / windowSize) * 6)); }
       catch { showStatic(); return; }
       frame = requestAnimationFrame(tick);
     }

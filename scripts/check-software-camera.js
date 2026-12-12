@@ -55,7 +55,7 @@ async function run() {
     for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(9700*Math.sin(i*220*2*Math.PI/24000)), i*2);
     relay.send(JSON.stringify({ type: 'session.output_audio.delta', delta: pcm.toString('base64') }));
     await page.waitForFunction(() => document.querySelector('#status').textContent === 'Speaking');
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(400);
     // Keep tile geometry fixed so only mesh pixels contribute to this comparison.
     const open = await canvas.screenshot();
     if (preview) await page.screenshot({ path: preview + '-speaking.png' });

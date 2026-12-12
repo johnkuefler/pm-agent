@@ -116,6 +116,35 @@ const root = path.resolve(__dirname, '..');
     });
     await page.waitForFunction(() => window.frameWeight === 0 && !document.querySelector('#status').textContent.includes('Static portrait'));
     if (process.env.NORA_AVATAR_PREVIEW_PNG) await page.locator('#avatar').screenshot({ path:process.env.NORA_AVATAR_PREVIEW_PNG });
+    // Test known PCM windows on the audio clock, independent of the GPU frame rate.
+    // Loud samples in the newest 100 ms must not move the mouth yet.
+    const weights = await page.evaluate(() => {
+      const results = [];
+      for (const sampleRate of [24000, 48000]) {
+        for (const age of [0, .125, .250]) {
+          portrait.measure({
+            context: { sampleRate },
+            getFloatTimeDomainData(samples) {
+              const end = samples.length - Math.round(sampleRate * age);
+              samples.fill(.2, end - 2048, end);
+            },
+          });
+          portrait.setState('speaking');
+          results.push(window.frameWeight);
+          portrait.silence();
+        }
+      }
+      voiceStatus();
+      return results;
+    });
+    assert.deepEqual(weights, [0, 1, 0, 0, 1, 0]);
+    // A short final syllable must still animate after its audio source ends.
+    await page.evaluate(() => {
+      const pulse = new Int16Array(1440).fill(9000);
+      playAudio(btoa(String.fromCharCode(...new Uint8Array(pulse.buffer))));
+    });
+    await page.waitForFunction(() => playbackContext.currentTime >= playbackEnd && window.frameWeight > .2, null, { timeout:2500 });
+    await page.waitForFunction(() => window.frameWeight === 0 && document.querySelector('#status').textContent === 'Listening');
     await page.evaluate(() => window.speak());
     await page.waitForFunction(() => window.frameWeight > .2);
     await page.evaluate(() => window.sockets.at(-1).emit({ type:'nora.yield' }));
@@ -131,6 +160,6 @@ const root = path.resolve(__dirname, '..');
     await page.evaluate(() => document.querySelector('.nora-model').getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
     await page.waitForFunction(() => !document.querySelector('canvas') && document.querySelector('#status').textContent.includes('Static portrait'));
     assert.deepEqual(errors,[]);
-    console.log('Passed: timeout/retry, static fallback, 3D model load, playback-driven jaw, interruption, synchronous mute and WebGL context loss.');
+    console.log('Passed: timeout/retry, static fallback, 3D model load, lip timing, final syllable, playback-driven jaw, interruption, synchronous mute and WebGL context loss.');
   } finally { await browser?.close(); server.close(); }
 })().catch(e => { console.error(e.message); process.exitCode = 1; });

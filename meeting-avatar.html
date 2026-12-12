@@ -85,7 +85,7 @@
       <div id="status" class="status">Joining the conversation</div>
     </div>
   </main>
-  <script src="/assets/js/meeting-portrait.js?v=holiday2"></script>
+  <script src="/assets/js/meeting-portrait.js?v=holiday3"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');
@@ -101,6 +101,7 @@
     let captureContext;
     let playbackContext;
     let playbackEnd = 0;
+    let lastSource, finishSpeech;
     let reconnectAttempt = 0;
     let muted = true;
     let captureStream, activeAttempt, reconnectTimer;
@@ -174,6 +175,8 @@
     }
 
     function stopPlayback() {
+      clearTimeout(finishSpeech);
+      lastSource = null;
       portrait.silence();
       analyser = null;
       playbackEnd = 0;
@@ -204,13 +207,20 @@
       // does not turn into gaps between syllables. Yield and mute still clear it.
       const clock = playbackContext.currentTime;
       const startAt = playbackEnd > clock ? playbackEnd : clock + 0.1;
+      clearTimeout(finishSpeech);
+      lastSource = source;
       source.start(startAt);
       playbackEnd = startAt + buffer.duration;
       setStatus('Speaking', 'speaking');
       source.onended = () => {
-        if (playbackContext && playbackContext.currentTime >= playbackEnd - 0.04) {
-          voiceStatus();
-        }
+        // Keep the last syllable visible until the delayed mouth catches up.
+        // Only the last source can finish this phrase. Mute and yield bypass the delay.
+        if (source !== lastSource) return;
+        finishSpeech = setTimeout(() => {
+          if (source !== lastSource) return;
+          lastSource = null;
+          if (avatarEl.classList.contains('speaking')) voiceStatus();
+        }, MOUTH_OFFSET_MS);
       };
     }
 
