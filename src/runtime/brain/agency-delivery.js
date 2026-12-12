@@ -156,7 +156,8 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
     let refs=taskRefs?.length ? taskRefs : summary.refs.map(i=>evidence[i]).filter(Boolean);
     if(citing)refs=refs.filter(s=>prior.urls.includes(s.url));
     const text=citing ? (refs.length?'I used '+refs.slice(0,3).map(s=>s.title).join(' and ')+'.':'I can’t verify the same source for this audience now.') : summary.text;
-    return {text,...(summary.warning && {warning:summary.warning}),sources:refs.slice(0,3)
+    return {text,...(summary.warning && {warning:summary.warning}),
+      ...require('../reply-checks').sourceCheck(text,refs.map(r=>r.title+' '+r.text)),sources:refs.slice(0,3)
       .map(s=>({title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key}))};
   }
   async function inbound(body,attestation,prepare=false) {
@@ -218,7 +219,8 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
         const formatted=bulletStyle && sentences.length>1 ? sentences.map(s=>'• '+s).join('\n') : result.text;
         const plain=formatted.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
         deliveryStarted=true;
-        const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
+        const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'),
+          {sourceMismatch:result.sourceMismatch,revision:direct && 'brief:'+client.id+':'+(slackScopeNow(origin)?.revision||'staff')});
         const tasks=taskPointers(result.sources);
         if(delivered?.ok && !result.clarify){
           const warning=result.warning ? {warning:result.warning,warningUntil:Date.now()+1800000} :

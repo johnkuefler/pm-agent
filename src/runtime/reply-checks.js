@@ -1,0 +1,121 @@
+'use strict';
+
+const {createHmac,randomBytes}=require('node:crypto');
+
+// These comparisons find things worth inspecting. A shared word, number or
+// citation is never proof that the answer is correct.
+const common=new Set('the this that these those they them their and but for with have has had are was were will would from into what when where who how could should your you our its can does just about there here then also really make sure'.split(' '));
+function tokens(text) {
+  const words=text.toLowerCase().replace(/<[^>]+>|https?:\/\/\S+/g,' ').match(/[\p{L}\p{N}]+/gu)||[];
+  return words.filter(w=>!common.has(w) && (w.length>2 || /^\d+$/.test(w)));
+}
+const terms=text=>new Set(tokens(text));
+function overlap(a,b) {
+  let n=0;
+  for(const word of a)if(b.has(word))n++;
+  return n;
+}
+function repeats(a,b) {
+  return Math.min(a.size,b.size)>=4 && overlap(a,b)/Math.max(a.size,b.size)>=0.75;
+}
+function divergence(answer,reference,spoken=false) {
+  const a=terms(answer),b=terms(reference);
+  if(!a.size || !b.size)return null;
+  const shared=overlap(a,b);
+  const changedNumber=[...a].some(w=>/^\d+$/.test(w) && !b.has(w));
+  const negative=text=>/\b(?:no|not|never|cannot|without)\b|n['’]t\b/i.test(text);
+  return changedNumber || shared===0 || (spoken && (shared/a.size<0.35 || negative(answer)!==negative(reference)));
+}
+
+// Compare with only the already authorized citations, while they are available.
+// Pass one boolean through delivery, never a page or an additional copy of it.
+function sourceCheck(text,records) {
+  try {
+    if(!records.length)return {};
+    const mismatch=divergence(text,records.slice(0,3).join('\n').slice(0,30000));
+    return mismatch===null ? {} : {sourceMismatch:mismatch};
+  } catch {return {};}
+}
+
+function scopedChecks(financial,now=Date.now) {
+  // One short-lived keyed sketch per destination. Nothing recoverable is
+  // written to the log, including for replies omitted from saved history.
+  const previous=new Map(),secret=randomBytes(32);
+  const digest=s=>createHmac('sha256',secret).update(s).digest('hex');
+  return (origin,message,observation={})=>{
+    try {
+      if(typeof message!=='string'||!message.trim()||message.length>4500||financial(message)||
+        /password|passcode|secret|authorization|api key|token|[?&]pwd=|\b[a-f\d]{24,}\b/i.test(message))return {};
+      const flags={};
+      if(typeof observation.sourceMismatch==='boolean'){
+        flags.scopedChecked=true;
+        flags.sourceCompared=true;
+        flags.sourceConcern=observation.sourceMismatch;
+      }
+      const {team,user,channel,thread,direct}=origin;
+      if(!team || !user || !channel || (!direct&&!thread) || !observation.revision)return flags;
+      const key=digest(JSON.stringify([team,user,channel,thread||null]));
+      const scope=digest(String(observation.revision));
+      const at=now();
+      for (const [k,v] of previous)if(v.until<=at)previous.delete(k);
+      const last=previous.get(key);
+      const sequence=tokens(message).slice(0,96).map(w=>digest(w.replace(/^(.{4,}?)(?:ing|s)$/,'$1')));
+      const words=new Set(sequence);
+      if(words.size<4){previous.delete(key);return flags;}
+      flags.scopedChecked=true;
+      const pairs=new Set(sequence.slice(1).map((word,i)=>sequence[i]+word));
+      if(last?.scope===scope) {
+        flags.scopedPair=true;
+        flags.scopedRepeat=repeats(words,last.words) || (overlap(pairs,last.pairs)>=3 &&
+          overlap(words,last.words)/Math.max(words.size,last.words.size)>=0.4);
+      }
+      previous.delete(key);
+      if(previous.size>=128)previous.delete(previous.keys().next().value);
+      previous.set(key,{scope,words,pairs,until:at+3600000});
+      return flags;
+    }catch{return {};}
+  };
+}
+
+const voiceKeys=['captioned','captionPairs','captionRepeats','lookupCompared','lookupDiverged','voiceSources','voiceSourceConcerns'];
+function voiceChecks(stats) {
+  let active=false, audio=false, caption='', target, prior;
+  const add=k=>{stats[k]=(stats[k]||0)+1;};
+  function clear() {active=audio=false;caption='';target=null;}
+  function reset() {clear();prior=null;}
+  function finish(interrupted=false) {
+    try {
+      if(!active || !audio || interrupted || !caption.trim() || caption.length>1600){prior=null;return;}
+      add('captioned');
+      const current=terms(caption);
+      if(prior && Math.min(current.size,prior.size)>=4){
+        add('captionPairs');
+        if(repeats(current,prior))add('captionRepeats');
+      }
+      prior=current;
+      if(!target)return;
+      const mismatch=divergence(caption,target.text,true);
+      if(mismatch===null)return;
+      add('lookupCompared');
+      if(mismatch)add('lookupDiverged');
+      if(typeof target.sourceMismatch==='boolean'){
+        add('voiceSources');
+        if(target.sourceMismatch)add('voiceSourceConcerns');
+      }
+    }catch{prior=null;}finally{clear();}
+  }
+  return {reset,finish,
+    start(){active=true;},
+    submit(text,sourceMismatch){
+      // Drop any spoken progress before the actual answer.
+      caption='';audio=false;
+      target=typeof text==='string' ? {text,sourceMismatch} : null;
+    },
+    delivered(event,audible){
+      if(!active)return;
+      if(audible)audio=true;
+      if(event.type==='session.output_transcript.delta' && typeof event.delta==='string' && caption.length<=1600)
+        caption+=event.delta.slice(0,1601);
+    }};
+}
+module.exports={sourceCheck,scopedChecks,voiceChecks,voiceKeys};

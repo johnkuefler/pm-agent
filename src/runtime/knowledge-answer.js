@@ -291,7 +291,9 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
         const sentences=supported.match(/[^.!?]+[.!?]*\s*/g) || [];
         supported=sentences.filter(s=>!/\b(?:probably|likely|I(?:['’]d| would) (?:recommend|suggest|check)|my (?:guess|recommendation)|recommend checking|you (?:could|should) (?:check|ask|confirm))\b/i.test(s)).join('').trim();
       }
-      return { ...(organization && {organization:true}), text: (supported || 'The cited page does not establish that detail.').slice(0, 3200).replace(/https?:\/\/\S+/gi, '').replace(/[<>]/g, '').replace(/\s*\u2014\s*/g,', '),
+      const text=(supported || 'The cited page does not establish that detail.').slice(0, 3200).replace(/https?:\/\/\S+/gi, '').replace(/[<>]/g, '').replace(/\s*\u2014\s*/g,', ');
+      return { ...(organization && {organization:true}), text,
+        ...require('./reply-checks').sourceCheck(text,ids.map(i=>evidence[i-1])),
         sources: ids.slice(0, 3).map(i => references[i - 1]) };
     }
     messages.push({ role: 'assistant', content: data.content });

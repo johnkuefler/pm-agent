@@ -40,9 +40,17 @@ async function main() {
     return { resource:'handbook',documentId:'record',title:'Pilot handbook',url:'https://example.org/pilot',content:'The pilot checklist reviewer is Casey.' };
     } }); } finally { report.lookup_wall_ms += Date.now() - start; }
   };
-  const session = {muted:false};
+  const session = {muted:false,direct:true};
   const service = createGptLiveMeetingRelay({ server, apiKey:process.env.OPENAI_API_KEY, resolveBotId:() => 'fixture',
-    getSession:() => session, voiceAccess:async () => ({ muted:false, valid:() => true, scopeNow, greet:async () => false,
+    recordVoice:async stats=>{
+      report.captioned=stats.captioned||0;
+      report.compared=stats.lookupCompared||0;
+      report.diverged=stats.lookupDiverged||0;
+      report.sourceChecks=stats.voiceSources||0;
+      report.sourceConcerns=stats.voiceSourceConcerns||0;
+    },
+    getSession:() => session, voiceAccess:async () => ({ muted:false, mode:'conversation', canLookup:()=>true,
+      valid:() => true, scopeNow, greet:async () => false,
       bridge:opts => voiceLookup({ ...opts,bot:'fixture',store,scopeNow,answer,references:async refs => {
         report.references=refs.length; answerAt=Date.now(); return '';
       } }) }) });
@@ -69,8 +77,16 @@ async function main() {
       connection.send(JSON.stringify({type:'session.input_audio.append',audio:pcm.toString('base64')}));
       await delay(100);
     }
+    if(done) {
+      await delay(1200);
+      connection.close();
+      const until=Date.now()+6000;
+      while(report.captioned===undefined && Date.now()<until)await delay(50);
+    }
     console.log(JSON.stringify(report));
     if (!done) throw new Error('A source-backed spoken answer was not confirmed.');
+    if (!report.compared || report.diverged)throw new Error('Relay caption check needs inspection.');
+    if (!report.sourceChecks || report.sourceConcerns)throw new Error('Lookup evidence check needs inspection.');
   } finally {
     connection?.terminate(); service.close(); server.close();
     await fs.rm(directory,{force:true,recursive:true});

@@ -407,6 +407,7 @@ function createGptLiveMeetingRelay({
     provider.on('error', error => logger.error(`GPT-Live transport error for ${botId}: ${error.message}`));
 
     const release = () => {
+      floor.finish();
       if (session.lateMeetingTranscript === lateTranscript) delete session.lateMeetingTranscript;
       if (session.resetMeetingAppraisal === resetVoice) delete session.resetMeetingAppraisal;
       resetVoice();
