@@ -45,7 +45,7 @@ function agencyHistory({db,store,financial,directory}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3) {
+  async function pages(meetings,users,signal,limit=3,{prep=false}={}) {
     const found=[];
     if(!users?.length)return [];
     const linkedAccounts=directory ? new Map([...(await directory.resolve(users))].map(([key,row])=>[key,row.user])) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value.user]));
@@ -68,7 +68,14 @@ function agencyHistory({db,store,financial,directory}) {
       const risk=notes?.risks?.find(r=>r?.quote && r.quote.length<=180 && !financial(r.quote)
         && !/[<>\n@]|https?:\/\//i.test(r.quote)
         && transcript.transcript[r.source_index]?.text?.includes(r.quote));
-      const lines=notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
+      // A narrative summary can consume every character before the first
+      // decision. Reserve room for follow-ups backed by the original call.
+      const topics=(key,label)=>(notes?.[key]||[]).filter(d=>d?.text && d.quote?.trim() &&
+        transcript.transcript[d.source_index]?.text?.includes(d.quote) && !financial(d.quote) && !financial(d.text))
+        .slice(0,2).map(d=>label+': '+d.text.slice(0,165));
+      const lines=prep && notes ? [...topics('decisions','Decision'),...topics('open_questions','Question'),
+        ...topics('risks','Risk'),...topics('todos','Follow-up'),notes.summary] :
+        notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         transcript.transcript.slice(-30).map(t=>t.text);
       const text=lines.filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(title))found.push({type:'meeting',key:m.id,title,
