@@ -80,6 +80,16 @@ test('a restatement has no project discovery instructions and keeps uncertainty 
   assert.equal(s.render(action('work',{workload:'speaker_statement'})).kind,'recall');
   assert.equal(s.render(action('recall',{workload:'change_requested'})).kind,'work');
 });
+test('conversation-only answers omit operational discovery and use the live expression level',()=>{
+  const s=layer();
+  for(const move of ['listen','celebrate','recall']){
+    const d=s.render(action(move));
+    const p=s.dialoguePrompt(d);
+    assert.equal(p.volatile,profiles[d.level].instruction);
+    assert.doesNotMatch(p.stable,/Teamwork|identify the project|connected calendar/);
+  }
+  for(const move of ['work','prioritize','prepare'])assert.equal(s.dialoguePrompt(s.render(action(move))),null);
+});
 test('appraisal receives only bounded, redacted conversation data',async()=>{
   const calls=[];
   const s=layer(async({dialogue})=>{calls.push(dialogue);return action('work');},{financial:t=>t.includes('$')});
