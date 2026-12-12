@@ -860,14 +860,8 @@ ${now.toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'full', 
   const requester = meetingContext?.requester?.name || meetingContext?.requester_name || '';
   if (requester) volatile += `\nRequester: ${requester}`;
 
-  const projects = loadProjects();
-  const projectNeedle = String(opts.conversationText || '').toLowerCase();
-  const relevantProjects = projects.filter(project => projectNeedle
-    && projectNeedle.includes(String(project.name || '').toLowerCase())).slice(0, 3);
-  if (relevantProjects.length) {
-    volatile += '\n\n[Relevant projects]\n' + relevantProjects.map(project =>
-      `- ${project.name}: ${String(project.details || project.status || 'No local summary').slice(0, 800)}`).join('\n');
-  }
+  // Project facts belong to scoped reads. A name in old chat, a receipt
+  // or an unrelated link cannot select a local project summary.
 
   volatile += `\n\n[Stakeholder communication]
 ${slackCommunicationRule(opts.directMention, emotionControl.current())} Give the message one job and lead with it.
@@ -3873,13 +3867,13 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const decision = await (appraisal || social.plan(text,profile,claudeMessages.slice(0,-1)));
     const conversationPolicy = slackConversationPolicy(decision);
     if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile)) return;
-    if (decision.localOnly) claudeMessages = [{ role:'user', content:text }];
+    if (decision.currentOnly) claudeMessages = [{ role:'user', content:text }];
     if (decision.lastOnly) claudeMessages = social.lastExchange(claudeMessages);
     // URL READING: gather links from the current message + the thread, fetch their real
     // content server-side, and feed it to her. This is what lets her actually read a page
     // someone shares instead of guessing from the link text.
     const urlSet = new Set(extractUrls(text));
-    if (threadMsgs && !decision.conversational) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
+    if (threadMsgs && !decision.conversational && !decision.currentOnly && !decision.lastOnly) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
     const urls = [...urlSet].slice(0, 3);
     let urlBlock = '';
     const linkedContentStartedAt = Date.now();
@@ -3899,7 +3893,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     // Split the prompt for caching: the operator prompt stays stable while request context remains
     // gets cached; the volatile half + per-recipient financial notices below all go
     // in `tail`, uncached, so the cache stays identical across users.
-    // Pass the recent conversation only to select explicitly named local project context.
+    // Keep authority checking separate from the response prompt.
     const convText = claudeMessages.slice(-12).map(m => typeof m.content === 'string' ? m.content : '').join(' ');
     const isDirect = true;
     const financialApproved = channelType === 'im' && isFinancialApproved(user);
@@ -3927,7 +3921,6 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const { stable: slackStable, volatile: slackVolatile } =
       buildSystemPrompt(meetingContext, {
         cacheSplit: true, directMention,
-        conversationText: convText,
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
     let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation,decision);

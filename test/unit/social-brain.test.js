@@ -182,7 +182,12 @@ test('model focus narrows only conversation, never a live verification',()=>{
   assert.equal(plan(assessment('recall',{focus:'last'})).lastOnly,true);
   assert.equal(plan(assessment('listen')).localOnly,true);
   assert.equal(plan(assessment('work',{event:'strain'})).localOnly,false);
-  assert.equal(plan(assessment('work',{focus:'last'})).lastOnly,false);
+  assert.equal(plan(assessment('work',{focus:'last',workload:'lookup_requested'})).lastOnly,false);
+  const standalone=plan(assessment('work',{event:'unclear'}));
+  assert.ok(standalone.currentOnly);
+  assert.equal(standalone.localOnly,false);
+  assert.equal(standalone.conversational,false);
+  assert.equal(plan(assessment('work',{workload:'change_requested'})).currentOnly,false);
 });
 test('meeting prep keeps distinct sources within citation budget, newest meeting first',()=>{
   const {prepEvidence}=require('../../src/runtime/brain/social/briefs');

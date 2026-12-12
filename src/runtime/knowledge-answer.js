@@ -27,7 +27,7 @@ async function answerKnowledge({ style, affect, extraChecks, expression, publicN
   if(social?.quiet)return {quiet:true,text:'',sources:[]};
   if(social?.personal && allowOperationalHandoff)return {handoff:'teamwork',text:'',sources:[]};
   const localOnly=social?.localOnly;
-  if (localOnly) history = [];
+  if (social?.currentOnly) history = [];
   if (social?.lastOnly) history=history.slice(-1);
   const control = affect?.turn(question, scopeNow, readSource, extraChecks);
   async function lookup(access, args, abortSignal) {

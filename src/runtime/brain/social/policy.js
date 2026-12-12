@@ -27,7 +27,8 @@ function plan(assessment, profile={}) {
     || (assessment?.move==='prioritize' && workload!=='personal_task_list') ? 'work' : assessment?.move;
   const optional=initiative===true && profile.initiative!=='minimal' && ['work','prepare','prioritize'].includes(move);
   const conversational=['listen','celebrate','recall','chat','pause','close'].includes(move);
-  const hint=[baseline, cues[move], event==='repair' && guidance.repair,
+  const standalone=move==='work' && workload==='none';
+  const hint=[baseline, 'Never assume the subject from an old receipt, link or unrelated exchange. If no project is identified, answer from the statement itself or ask which project they mean when necessary.', cues[move], event==='repair' && guidance.repair,
     event==='strain' && guidance.support,
     !optional && 'Do not volunteer additional work or advice.',
     (profile.humor==='off'||profile.tone==='direct') && 'Use plain, kind language without jokes or emoji.',
@@ -39,7 +40,8 @@ function plan(assessment, profile={}) {
   ].filter(Boolean).join(' ');
   return {kind:move||'work',event,optional,conversational,hint,
     personal:move==='prioritize' && assessment.workload==='personal_task_list',
-    localOnly:conversational && focus==='current', lastOnly:conversational && focus==='last'};
+    currentOnly:(conversational || standalone) && focus==='current',
+    localOnly:conversational && focus==='current', lastOnly:(conversational || standalone) && focus==='last'};
 }
 
 // Explicit, durable setting commands require an exact match in a verified DM.
