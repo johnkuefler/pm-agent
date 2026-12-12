@@ -1,7 +1,7 @@
 // ===== Settings and meeting operations =====
 
     async function loadAdmin() {
-      await Promise.all([loadMcpConnections(), loadFinancialApproved(), loadEmotion()]);
+      await Promise.all([loadConnections(), loadMcpConnections(), loadFinancialApproved(), loadEmotion()]);
     }
 
     async function emotionSetting(save) {

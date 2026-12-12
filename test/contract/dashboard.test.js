@@ -32,6 +32,7 @@ test('dashboard assets are focused, deploy-versioned, and valid JavaScript', () 
     '/assets/js/dashboard-tasks.js',
     '/assets/js/dashboard-transcripts.js',
     '/assets/js/dashboard-slack-log.js',
+    '/assets/js/dashboard-connections.js',
     '/assets/js/dashboard-admin.js',
     '/assets/js/dashboard-init.js',
   ]);
@@ -48,7 +49,7 @@ test('core task, Slack, meeting, transcript, and settings controls remain visibl
   for (const id of [
     'task-list', 'new-task-destination', 'slack-log-search', 'slack-log-range',
     'slack-log-status', 'slack-log-list',
-    'url', 'transcript-list', 'calendar-status', 'mcp-list',
+    'url', 'transcript-list', 'calendar-status', 'mcp-list', 'nc-list', 'nc-form',
   ]) assert.match(html, new RegExp(`id="${id}"`));
 
   assert.doesNotMatch(html, /Send a Test Bot|Voice Agent|Nora's Memory|Executive Firewall|Fleet Supervisor|Project Autopilot|Legacy project context/);

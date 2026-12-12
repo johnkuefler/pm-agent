@@ -171,6 +171,27 @@
 
     <!-- Admin Tab -->
     <div id="page-admin" class="page">
+      <section class="section" id="nora-connections">
+        <h2 style="display:flex;justify-content:space-between;align-items:center">Nora Connections
+          <button type="button" class="btn btn-sm" id="nc-refresh">Refresh</button>
+        </h2>
+        <p class="admin-meta" id="nc-status" role="status">Checking hosted browser...</p>
+        <div id="nc-list"></div>
+        <form id="nc-form" hidden autocomplete="off" style="max-width:490px;margin:16px 0">
+          <strong id="nc-heading">Connect Teamwork</strong>
+          <p id="nc-help" class="admin-meta" style="margin:8px 0"></p>
+          <label class="admin-meta">Account label<input id="nc-label" maxlength="47" placeholder="Design training" pattern="[a-zA-Z0-9][a-zA-Z0-9 ._\-]{0,46}"></label>
+          <label class="admin-meta"><span id="nc-user-label">Email</span><input id="nc-email" maxlength="254" type="email" autocomplete="off"></label>
+          <label class="admin-meta">Password<input id="nc-secret" type="password" autocomplete="new-password" maxlength="512"></label>
+          <label class="admin-meta">Teamwork verification code<input id="nc-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+          <div style="display:flex;gap:10px;margin-top:12px">
+            <button class="btn btn-primary btn-sm" id="nc-submit" type="submit">Save and test</button>
+            <button class="btn btn-sm" id="nc-cancel" type="button">Cancel</button>
+          </div>
+        </form>
+        <button class="btn btn-sm" id="nc-reserve" hidden type="button" style="margin-top:12px">Store another login</button>
+        <p class="admin-meta" style="margin-top:12px">Only Teamwork training is enabled for browser use. Other saved logins stay inactive. Manage API and OAuth access under Live Data Connections.</p>
+      </section>
       <div class="section">
         <h2>LimeLight Brain</h2>
         <label for="emotion-level">Emotion temperature</label>
@@ -279,6 +300,7 @@
   <script src="/assets/js/dashboard-tasks.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-transcripts.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-slack-log.js?v={{ASSET_VERSION}}"></script>
+  <script src="/assets/js/dashboard-connections.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-admin.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-init.js?v={{ASSET_VERSION}}"></script>
 </body>

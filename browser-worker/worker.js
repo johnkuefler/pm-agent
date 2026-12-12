@@ -4,21 +4,24 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {generateKeyPairSync,sign,createPublicKey,createPrivateKey}=require('node:crypto');
 const WebSocket=require('ws');
-const {home}=require('./settings');
+const {hosted,home}=require('./settings');
 const {launch}=require('./session');
 const file=path.join(home,'device.pem');
-if(process.argv[2]==='pair'){
+if(hosted||process.argv[2]==='pair'){
   fs.mkdirSync(home,{recursive:true,mode:0o700});
   if(!fs.existsSync(file))fs.writeFileSync(file,generateKeyPairSync('ed25519').privateKey.export(
     {format:'pem',type:'pkcs8'}),{flag:'wx',mode:0o600});
+}
+if(process.argv[2]==='pair'){
   console.log(createPublicKey(fs.readFileSync(file)).export({type:'spki',format:'der'}).toString('base64'));
   process.exit(0);
 }
 const identity=createPrivateKey(fs.readFileSync(file));
+const accounts=hosted?require('./connections').connections(require('./vault').vault(home,process.env.NORA_CONNECTIONS_KEY)):null;
 let retry=2000;
 function connect(){
   const socket=new WebSocket('wss://pm-agent-production-c49e.up.railway.app/ws/training',
-    {handshakeTimeout:12000,maxPayload:2048,perMessageDeflate:false});
+    {handshakeTimeout:12000,maxPayload:12288,perMessageDeflate:false});
   let state='challenge',busy=false,session,idle;
   const end=async()=>{clearTimeout(idle);const w=session;session=null;await w?.close().catch(()=>{});};
   let watchdog;
@@ -50,8 +53,15 @@ function connect(){
       clearTimeout(idle);
       let result=null;
       if(cmd.op==='close'){await end();console.log('Session closed',new Date().toISOString());}
-      else{
-        if(cmd.op==='open'&&!session)session=await launch(cmd.space);
+      else if(cmd.op==='connections'&&accounts&&!session){
+        result=await accounts.manage(cmd);
+      }else if(cmd.op==='open'&&accounts&&!session){
+        const active=await accounts.open(cmd.space);
+        session=active.worker;
+        result=active.first;
+        idle=setTimeout(end,60000);
+      }else{
+        if(cmd.op==='open'&&!session&&!hosted)session=await launch(cmd.space);
         if(!session)throw Error('Not open');
         result=await session.perform(cmd);
         idle=setTimeout(end,60000);

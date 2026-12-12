@@ -1,19 +1,17 @@
 'use strict';
 
-const {chromium}=require('playwright-core');
-const {profile}=require('./settings');
+const {browser}=require('./chrome');
+const {hosted,site}=require('./settings');
 const {network,adapter,samples}=require('./teamwork');
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 // The browser process owns its local profile. A job may ask for a visible
 // control by name. It cannot address another site or extract session data.
-async function launch(key) {
+async function launch(key,state) {
   if(!Object.hasOwn(samples,key))throw Error('Unknown training space');
   const sample=samples[key];
-  const ctx=await chromium.launchPersistentContext(profile,{channel:'chrome',headless:true,
-    env:Object.fromEntries(['PATH','SystemRoot','USERPROFILE','LOCALAPPDATA','APPDATA','TEMP','TMP','HOME','LANG','DISPLAY'].filter(k=>process.env[k]).map(k=>[k,process.env[k]])),
-    viewport:{width:1440,height:870},serviceWorkers:'block',acceptDownloads:false,permissions:[],
-    args:['--disable-background-mode','--disable-extensions']});
+  if(hosted&&!state)throw Error('Sign in to Teamwork');
+  const ctx=await browser(state);
   try{
     const page=ctx.pages()[0]||await ctx.newPage();
     ctx.on('page',tab=>{if(tab!==page)tab.close().catch(()=>{});});
@@ -64,7 +62,7 @@ async function launch(key) {
       const still=await snap();
       return {view,options:[...targets.keys()],still,pointer,frames};
     }
-    return {perform,close:()=>ctx.close()};
+    return {perform,close:()=>ctx.close(),signedOut:()=>page.url().startsWith(site+'/launchpad/login')||page.url().startsWith('chrome-error:')};
   }catch(e){await ctx.close();throw e;}
 }
 module.exports={launch};

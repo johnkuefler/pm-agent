@@ -171,6 +171,13 @@
     #page-admin.active{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
     .mcp-auth-fields{display:grid;gap:6px;margin-top:8px;padding:10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-2)}
     .mcp-auth-fields[hidden]{display:none}
+    #nora-connections [hidden]{display:none}
+    #nc-form label{display:block;font-size:13px;margin-top:12px}
+    #nc-form input{display:block;width:100%;margin-top:5px}
+    #nora-connections .admin-meta,#nc-list .admin-list-meta{font-family:inherit;font-size:13px;line-height:1.55;color:var(--text-2)}
+    #nc-list .admin-list-item{gap:8px;padding:14px 0}
+    #nc-list .admin-list-primary{font-size:15px;overflow-wrap:anywhere}
+    #nora-connections .btn:not(.btn-primary){background:var(--surface-2);border-color:var(--border);color:var(--text-2)}
     .admin-meta{font-size:11px;color:var(--dim);margin-top:3px}
 
     .section{min-width:0;margin-bottom:18px;padding:22px;border-color:var(--border);box-shadow:var(--shadow)}
