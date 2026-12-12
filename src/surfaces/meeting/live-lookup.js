@@ -5,7 +5,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, knownBrief = () => false,
-  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500, onSubmitted }) {
+  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500, onSubmitted, appraisal }) {
   let pending, words = '', lastEnd = -1;
   let timer, fallback;
   let transcriptRevision;
@@ -116,7 +116,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (!claimed || signal.aborted || !current() || !allowed()) return;
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
-      const resolved = isDiscussion || dateAnswer || briefRequest(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
+      const decision=appraisal?.();
+      const organization=['agency','onboard'].includes(decision?.move) && !roundup;
+      const resolved = isDiscussion || dateAnswer || organization || briefRequest(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         const source = /\bconfluence\b/i.test(question) ? 'Confluence' : /\bwiki\b/i.test(question) ? 'the client wiki'
@@ -129,7 +131,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
-        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true, roundup });
+        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true, roundup,
+          ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
       if (isDiscussion) append('session.thinking.append',
@@ -144,6 +147,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       onSubmitted?.();
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
+        ...(result.organization && {organization:true}),
         needsTopic: clarifyTopic, briefTurn:result.briefTurn,
         ...(roundup && sources.length && {roundup:true, answer:result.text.slice(0,850)}),
         ...(resolved.confirmClient && { confirmClient: resolved.confirmClient, confirmedQuestion: resolved.confirmedQuestion }) }];

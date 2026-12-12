@@ -27,6 +27,9 @@ const cues={
 function plan(assessment, profile={}) {
   const {event,focus,initiative,workload,subject}=assessment || {};
   let move=assessment?.move;
+  const onboarding=workload==='team_onboarding' || move==='onboard';
+  const organization=workload!=='change_requested' && (workload==='agency_context' || onboarding || move==='agency');
+  if(organization)move='work';
   if(workload==='speaker_statement' && move==='work')move='recall';
   if((workload==='change_requested' && !['compose','record'].includes(move)) || (workload==='lookup_requested' && move!=='prepare')
      || (move==='prioritize' && (workload!=='personal_task_list'||subject!=='speaker_alone')))move='work';
@@ -37,7 +40,9 @@ function plan(assessment, profile={}) {
   const hint=[care.standard,optional && care.initiative,optional && move==='compose' && care.scene,
     drafting ? 'Produce a draft only. Do not use tools, claim actions or invent commitments.'
       : conversational ? 'Answer directly from what the person said. Keep tentative statements tentative. Distinguish settled from open. Do not discuss tools, solicit assignments, claim live facts or carry out actions.' : baseline,
-    !conversational && !drafting && 'Never assume the subject from an old receipt, link or unrelated exchange. If no project is identified, answer from the statement itself or ask which project they mean when necessary.',
+    organization && 'Treat this as an agency question. Separate current evidence from a recommendation. Never assume readiness from an onboarding guide or ask for a client project.',
+    onboarding && 'These are incoming teammates. Focus on how they will feel welcomed, know who can help and have what they need on day one. Skip sales, contracts, account setup for customers and client kickoff advice.',
+    !organization && !conversational && !drafting && 'First answer anything settled by the speaker’s own words, preserving uncertainty. Never import an unrelated client, receipt or earlier topic. Ask for a project only when a live project record is essential.',
     cues[move], !conversational && event==='repair' && guidance.repair,
     event==='strain' && guidance.support,
     !optional && 'Do not volunteer additional work or advice.',
@@ -48,7 +53,7 @@ function plan(assessment, profile={}) {
     profile.choice==='recommend' && 'If a choice matters, recommend one option with a reason.',
     profile.role && 'If relevant, adapt to this work perspective only, never an assignment or permission: '+profile.role+'.'
   ].filter(Boolean).join(' ');
-  return {kind:move||'work',event,optional,conversational,hint,
+  return {kind:move||'work',event,optional,conversational,hint,organization,onboarding,
     personal:move==='prioritize' && assessment.workload==='personal_task_list',
     currentOnly:(conversational || standalone) && focus==='current',
     localOnly:(conversational || drafting) && focus==='current', lastOnly:(conversational || standalone) && focus==='last'};

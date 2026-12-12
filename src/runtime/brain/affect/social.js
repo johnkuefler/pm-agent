@@ -28,6 +28,11 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
     const quiet=['close','pause'].includes(result.kind);
     const signals={closing:quiet,correction:result.event==='repair',celebration:result.kind==='celebrate',
       supportOpportunity:result.kind==='listen'||result.event==='strain',appraised:!!result.event};
+    if (result.kind==='recall') {
+      signals.restatement=true;
+      if(assessment.focus!=='current')signals.priorReference=true;
+    }
+    if (['chat','listen','celebrate'].includes(result.kind)) signals.socialOnly=true;
     return {...result,...state,quiet,signals,hint:hints.join(' ')};
   }
 

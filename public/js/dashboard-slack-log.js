@@ -100,6 +100,7 @@ function renderInteractionQuality(report) {
       line('Meeting prep under 10s',ratio(d.fastPreps,d.preps)),line('Corrections / repeats',n(d.corrections)+' / '+n(slack.counts.repeated)),
       line('Blocked claims / receipt conflicts',n(slack.counts.blockedClaim)+' / '+n(d.receiptConflicts)))+
     group('Follow-through',
+      line('Text reviews this pass / waiting',n(report.reviewQueue?.processed)+' / '+n(report.reviewQueue?.waiting)),
       line('Unanswered or stalled',n(f.slack.unanswered)+n(f.slack.stalled)),
       line('Failed or unconfirmed replies',n(d.deliveryIssues)),
       line('Jobs late / failed',n(f.work.late)+' / '+n(f.work.failed)),
