@@ -3,6 +3,7 @@
 const axios=require('axios');
 const {keyFor}=require('../collaboration-store');
 const {accountKey}=require('./agency-access');
+const {digest}=require('../../surfaces/meeting/assistance-context');
 const attendanceKey=bot=>keyFor('attendance',bot);
 function zoomAccount(p) {
   const z=p?.extra_data?.zoom;
@@ -31,7 +32,7 @@ function agencyHistory({db,store,financial,directory}) {
     await store.update(attendanceKey(id),()=>({id,verified:true,signedInOnly:true,accounts:result,title:title?.slice(0,250)||null,refreshAfter:Date.now()+30*86400000}));
     return result;
   }
-  async function allowed(id,users,signal) {
+  async function allowed(id,users,signal,revision) {
     if(!users?.length || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))return false;
     const ids=await attendees(id,signal);
     if(directory){
@@ -40,7 +41,8 @@ function agencyHistory({db,store,financial,directory}) {
       if(!users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u)))return false;
       // A queued receipt can outlive a deleted transcript or a cached roster.
       const transcript=await db.getTranscript(id);
-      return Boolean(transcript?.ended&&transcript.transcript?.length&&(!transcript.bot_id||transcript.bot_id===id));
+      return Boolean(transcript?.ended&&transcript.transcript?.length&&(!transcript.bot_id||transcript.bot_id===id)&&
+        (!revision||revision===digest(transcript.transcript)));
     }
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
@@ -62,7 +64,19 @@ function agencyHistory({db,store,financial,directory}) {
       const transcript=await db.getTranscript(m.id);
       if((transcript?.bot_id&&transcript.bot_id!==m.id)||!transcript?.ended || !transcript.transcript?.length)continue;
       const title=row?.meta?.title || (await store.read(attendanceKey(m.id)))?.title || 'Meeting record';
-      const notes=row?.notes?.status==='ready'?row.notes.result:null;
+      const revision=prep?digest(transcript.transcript):null;
+      const current=!prep||!row?.notes?.transcript_hash||revision===row.notes.transcript_hash;
+      const notes=current&&row?.notes?.status==='ready'?row.notes.result:null;
+      // Reconciliation may time out after every segment was saved. Use the
+      // original words as discussion evidence only, never as authorization.
+      const drafts=prep&&row?.notes?.transcript_hash===revision&&row.notes.cursor>0&&
+        row.notes.cursor===row.notes.total_segments?row.notes.result:null;
+      const followUps=prep?((notes||drafts)?.todos||[]).filter(d=>d?.text&&d.quote?.trim()&&
+        transcript.transcript[d.source_index]?.text?.includes(d.quote)&&!financial(d.quote)&&!financial(d.text))
+        .slice(0,32).map(d=>({topic:d.text.slice(0,180),quote:d.quote.slice(0,400)})):[];
+      const receipts=prep&&users.length===1?(await store.scan('spokendraft')).filter(({value:r})=>
+        r.bot===m.id&&r.state==='verified'&&r.user===users[0]&&/^\d+$/.test(r.taskId))
+        .map(({value:r})=>String(r.taskId)):[];
       // A risk mentioned on a call is historical evidence, not current task
       // state. Use a short verbatim excerpt only after attendee verification.
       const risk=notes?.risks?.find(r=>r?.quote && r.quote.length<=180 && !financial(r.quote)
@@ -75,10 +89,12 @@ function agencyHistory({db,store,financial,directory}) {
         .slice(0,2).map(d=>label+': '+d.text.slice(0,165));
       const lines=prep && notes ? [...topics('decisions','Decision'),...topics('open_questions','Question'),
         ...topics('risks','Risk'),...topics('todos','Follow-up'),notes.summary] :
+        drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...transcript.transcript.slice(-15).map(t=>t.text)] :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         transcript.transcript.slice(-30).map(t=>t.text);
       const text=lines.filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(title))found.push({type:'meeting',key:m.id,title,
+        ...(prep&&{revision,followUps,receipts}),
         text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
     }
     return found;

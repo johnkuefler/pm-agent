@@ -67,15 +67,19 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   }
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
-  async function project(p,signal,question="",target='',prep=false) {
+  async function project(p,signal,question="",target='',prep=false,after=0) {
     const deadlines = asksNextDue(question);
     const today = require('../../lib/scheduling').agencyCalendar(new Date(now())).today;
     const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
     const window = deadlines ? '&includeCompletedTasks=false&orderBy=taskduedate&orderMode=asc&dueAfter=' + yesterday : '';
-    const search=prep ? '&includeCompletedTasks=false' : target ? '&includeCompletedTasks=true&searchTerm='+encodeURIComponent(target) : window;
+    const search=after ? '&includeCompletedTasks=true&showCompletedLists=true&orderBy=completedat&orderMode=desc&completedAfter='+
+      new Date(after-86400000).toISOString().slice(0,10) :
+      prep ? '&includeCompletedTasks=false' : target ? '&includeCompletedTasks=true&searchTerm='+encodeURIComponent(target) : window;
     const data=await twGet('/projects/api/v3/tasks.json?projectIds='+p.id+'&pageSize=100&include=tasklists,users'+search,{signal});
     const rows=(data.tasks||[]).filter(t=>sharedTask(t,data.included?.tasklists,p.id) && safe(t.name))
-      .filter(t=>!prep || (!t.completedAt && t.status!=='completed' && /^\d+$/.test(t.id)))
+      .filter(t=>!prep || (/^\d+$/.test(t.id) && (after
+        ? t.status==='completed'&&Date.parse(t.completedAt)>after&&Date.parse(t.completedAt)<=now()
+        : !t.completedAt && t.status!=='completed')))
       .filter(t=>!target || norm(t.name)===target || norm(t.name).endsWith(' '+target))
       .filter(t=>!deadlines || t.dueDate && t.dueDate.slice(0,10)>=today && t.status!=='completed')
       .sort((a,b)=>deadlines ? a.dueDate.localeCompare(b.dueDate) : String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
@@ -84,7 +88,8 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     const safeRows=rows.map(t=>{
       const owners=(t.assignees||[]).filter(a=>!a.type || a.type==='user' || a.type==='users').map(a=>data.included?.users?.[a.id])
         .filter(Boolean).map(u=>[u.firstName,u.lastName].filter(Boolean).join(' '));
-      return {id:String(t.id),name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10)};
+      return {id:String(t.id),name:t.name,status:t.status,owners:owners.join(', '),date:t.dueDate?.slice(0,10),
+        ...(after&&{completedAt:t.completedAt})};
     }).filter(t=>safe(JSON.stringify(t)) && safe(taskLine(t)));
     if(prep){
       // Retain the binding between each deliverable and its own link, date and
@@ -244,7 +249,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     return {...counts,problems,covered,enrolled:Object.keys(accounts).length,updated:reg?.updated||null,meetings:reg?.inventory||0,matched:history.length};
   }
   return {warm,tick,health,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
-    prepTasks:(p,signal)=>project(p,signal,'','',true),
+    prepTasks:(p,signal,after)=>project(p,signal,'','',true,after),
     async prepareSources(client,signal){
       const routes=[...client.projects.map(p=>['teamwork',()=>project(p,signal,'','',true)]),
         ...client.agents.map(a=>['fleet',()=>fleet(client,a,signal,true)]),...client.vaults.map(v=>['wiki',()=>wiki(v,signal,true)])];

@@ -216,6 +216,92 @@ test('deleting the transcript after reading it blocks deferred delivery even wit
   assert.equal(health.covered,1);assert.equal(health.enrolled,1);
   assert.doesNotMatch(JSON.stringify(health),/U1|record/);
 });
+test('a timed out summary can supply only checked discussion excerpts and the requester’s verified task receipts',async()=>{
+  const f=people();await enroll({...f,apply:true});
+  f.store.data.set(keyFor('attendance','call'),{id:'call',verified:true,signedInOnly:true,accounts:[account],refreshAfter:Infinity});
+  for(const [i,user,state,bot] of [[1,'U1','verified','call'],[2,'U2','verified','call'],[3,'U1','queued','call'],[4,'U1','verified','other']]){
+    f.store.data.set(keyFor('spokendraft',i),{taskId:i,user,state,bot});
+  }
+  const transcript=[{text:'Review landing page.'},{text:'salary details'}];
+  const item={source_index:0,quote:transcript[0].text,text:'Review landing page.'};
+  const notes={status:'failed',cursor:2,total_segments:2,transcript_hash:require('../../src/surfaces/meeting/assistance-context').digest(transcript),
+    result:{todos:[item,{...item,quote:'not there'},{...item,text:'salary'},{...item,source_index:1,quote:'salary details'}]}};
+  const history=agencyHistory({...f,financial,db:{getState:async()=>({bot_id:'call',notes}),
+    getTranscript:async()=>({bot_id:'call',ended:'2026-12-01',transcript})}});
+  const read=async prep=>(await history.pages([{id:'call'}],['U1'],undefined,1,{prep}))[0];
+  const page=await read(true);
+  assert.deepEqual(page.receipts,['1']);
+  assert.deepEqual(page.followUps,[{topic:item.text,quote:item.quote}]);
+  assert.equal((await read(false)).followUps,undefined);
+  assert.ok(await history.allowed('call',['U1'],undefined,page.revision));
+  notes.cursor=1;assert.deepEqual((await read(true)).followUps,[]);
+  notes.cursor=2;transcript.push({text:'Actually do not do that.'});
+  assert.deepEqual((await read(true)).followUps,[]);
+  assert.equal(await history.allowed('call',['U1'],undefined,page.revision),false);
+});
+test('meeting prep checks completion after the exact call end and withholds stale, private or reopened tasks',async t=>{
+  const base=process.env.TEAMWORK_BASE_URL;
+  process.env.TEAMWORK_BASE_URL='https://example.com';
+  t.after(()=>{if(base===undefined)delete process.env.TEAMWORK_BASE_URL;else process.env.TEAMWORK_BASE_URL=base;});
+  const end=Date.parse('2026-12-07T21:00:00Z');
+  const task={name:'Winter creative proof',status:'completed',isPrivate:false,id:32,tasklistId:4,completedAt:'2026-12-08T01:00:00Z'};
+  const project={...client,vaults:[],agents:[]};
+  const agency=agencyBriefs({store:memory(),financial,now:()=>end+86400000,twGet:async path=>{
+    assert.doesNotMatch(path,/proof|creative|private/i);
+    const tasks=path.includes('completedAfter=')?[task,{...task,id:33,completedAt:new Date(end).toISOString()},
+      {...task,id:34,isPrivate:true},{...task,id:35,completedAt:'2026-12-10T15:00:00Z'},
+      {...task,id:36,name:'salary'},{...task,id:37,completedAt:null},{...task,id:38,status:'reopened'}]:[];
+    return {tasks,included:{tasklists:{4:{isPrivate:false,projectId:'11'}}}};
+  }});
+  const signal=AbortSignal.timeout(3000);
+  assert.deepEqual((await agency.prepTasks(project.projects[0],signal,end)).map(p=>p.task.id),['32']);
+  const meeting={type:'meeting',title:'Creative Candles',text:'We discussed the winter campaign.',at:end,key:'call',
+    url:'https://example.com/call',followUps:[{topic:'Prepare the proof',quote:'Please finish the Winter creative proof.'}]};
+  const prep=clientPrep({agency:{...agency,clients:()=>[project],read:async()=>({meetings:[{id:'call'}]})},
+    financial,scopeNow:()=>null,documents:{read:async()=>[]},history:{pages:async()=>[meeting],allowed:async()=>true},
+    ask:async()=>({points:[{ref:1,text:'The team discussed winter creative.',quote:'winter campaign'}],question:'What feedback did the proof get?'})});
+  const job={origin:{requester:'U1'},args:{ids:['cc']}};
+  job.result=await prep.execute(job,{question:'Prep me for Creative Candles'},signal);
+  assert.match(job.result.text,/Tasks from the call/);
+  assert.match(job.result.text,/tasks\/32\|Winter creative proof.*marked complete 2026-12-07/);
+  assert.ok(await prep.validate(job));
+  task.isPrivate=true;assert.equal(await prep.validate(job),false);
+  task.isPrivate=false;task.status='reopened';assert.equal(await prep.validate(job),false);
+});
+test('same-name work, generic chatter and fuzzy links never verify a commitment',()=>{
+  const {followThrough,picked}=require('../../src/surfaces/slack/prep-follow-through');
+  const row=(id,name)=>({task:{id,name}});
+  const rows=[row('1','Winter creative proof'),row('2','Winter creative proof'),row('3','Late Season Sale Email'),
+    row('4','Holiday Sale Meta Ad Creation'),row('5','Launch design checklist')];
+  const item=(topic,quote=topic)=>({topic,quote});
+  const {direct,options}=followThrough({followUps:[item('Winter creative proof'),item('PMax insights after this call','After this call I can check the email'),
+    item('holiday sale creative'),item('Confirm task #5')],receipts:['5']},rows,()=>true);
+  assert.deepEqual(direct,[rows[4]]);
+  assert.deepEqual(options.map(o=>o.candidates.length),[1,0,0]);
+  assert.deepEqual(picked(options,[{item:1,subject:'holiday sale creative',related:1}],()=>true)[0].page,rows[3]);
+  assert.equal(picked(options,[{item:1,subject:'holiday sale creative',related:999}],()=>true)[0].page,null);
+  assert.deepEqual(picked(options,[{item:1,subject:'invented subject',related:1}],()=>true),[]);
+  assert.deepEqual(followThrough({followUps:[item('Check Teamwork task 2')]},rows,()=>true).direct,[rows[1]]);
+});
+test('a rejected summary preserves only checked related work, never a model claim of delivery',async()=>{
+  const now=Date.now(),job={origin:{requester:'U1'},args:{ids:['cc']}};
+  const meeting={type:'meeting',title:'Creative Candles',text:'We need winter sale artwork.',at:now-86400000,key:'m',
+    url:'https://example.com/m',followUps:[{topic:'winter sale artwork',quote:'We need winter sale artwork.'}]};
+  const row={type:'teamwork',title:'Website',key:'11',text:'Winter Sale banner',at:now,url:'https://example.com/app/tasks/56',
+    task:{id:'56',name:'Winter Sale banner',status:'completed',completedAt:new Date(now-5000).toISOString()}};
+  const agency={clients:()=>[client],read:async()=>({meetings:[{id:'m'}]}),prepareSources:async()=>({sections:[],missing:[]}),
+    prepTasks:async()=>[row]};
+  const service=clientPrep({agency,financial,scopeNow:()=>null,documents:{read:async()=>[]},
+    history:{pages:async()=>[meeting],allowed:async()=>true},ask:async()=>({
+      followUps:[{item:1,subject:'winter sale artwork',related:1}],question:'Is it ready?',
+      points:[{ref:1,quote:'bogus source text',text:'You delivered everything.'}]})});
+  const result=await service.execute(job,{question:'Prep me for Creative Candles'},AbortSignal.timeout(3000));
+  assert.match(result.text,/Previous meeting/);
+  assert.match(result.text,/Winter sale artwork · Outcome unconfirmed/);
+  assert.match(result.text,/tasks\/56.*marked complete/);
+  assert.doesNotMatch(result.text,/delivered everything|Tasks from the call/);
+  assert.ok(await service.validate({...job,result}));
+});
 test('a page outage reports missing evidence without inventing a source',async()=>{
   const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');
   const docs=agencyDocuments({store:{read:async()=>({updated:Date.now(),clients:{cc:['4']}})},knowledge:async()=>{throw Error('blocked');}});
