@@ -90,7 +90,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const history = require('./brain/agency-history').agencyHistory({db,store,financial,directory:historyDirectory});
   const briefs = require('./brain/agency-delivery').agencyDelivery({personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
-  const conversations = scopedConversations({ personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks, reviews:affect.reviews });
+  const conversations = scopedConversations({ personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
@@ -134,7 +134,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const continuesBrief=(q,prior)=>Boolean(prior && (deadlineFollow(q) || sourceFollow(q) || (prior.tasks?.length && taskFollow(q))));
     const agencyRequest = (q,prior) => agencyRoom() && (agencyClient(q,prior) || continuesBrief(q,prior) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
     async function voiceAnswer(options) {
-      if (options.roundup) return answer(options);
+      if (options.roundup || options.appraisal?.organization) return answer(options);
       const prior=options.history?.at(-1)?.briefTurn;
       const client=agencyClient(options.question,prior) || (agencyRoom() && continuesBrief(options.question,prior) && agency.client(prior.client));
       const correction=clientCorrection(options.question,prior);
@@ -227,8 +227,14 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   }
   const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
   async function assist(event,source,decision,profile,prepare) {
-    if(!decision.personal && decision.kind!=='prepare')return false;
+    if(!decision.personal && decision.kind!=='prepare' && !decision.organization)return false;
     if(!event || event.file_ids?.length || event.subtype || !require('../surfaces/slack/drive-pdfs').signedActor(event,source))return false;
+    if(decision.organization) {
+      const team=source.source_snapshot.team_id;
+      const origin={team,user:event.user,channel:event.channel,direct:true};
+      if(!conversationScope(origin))return false;
+      return conversations.inbound({event,team_id:team},source,false,decision);
+    }
     if(decision.kind==='prepare'&&prepare&&!event.thread_ts&&agency.client(event.text)){
       const message=await prepare(event,source,true);
       if(message!=null){

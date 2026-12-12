@@ -20,7 +20,7 @@ function deniesTeamworkCapability(text) {
     && /\b(?:no (?:direct )?(?:read|write) access|(?:don.t|do not) have (?:direct |live |any )?(?:(?:read|write) )?access|(?:can.t|cannot|not able to) (?:directly )?(?:create|edit|write|query|manage|restructure|read|add) (?:or |and )?(?:\w+ ){0,5}(?:tasks?|teamwork))\b/i.test(text);
 }
 
-function scopedConversations({ personal, policy, scope, store, answer, command, post, serialize, botId, engage, taskIntake, reviews, now = Date.now }) {
+function scopedConversations({ personal, policy, scope, store, answer, command, post, serialize, botId, engage, financial, taskIntake, reviews, now = Date.now }) {
   const retention = () => Math.min(90, Math.max(1, Number(process.env.NORA_HISTORY_DAYS) || 30)) * 86400000;
   // Only explicitly identified internal users may keep the unscoped legacy tool inventory.
   function legacy(cfg, origin) {
@@ -64,7 +64,7 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
     }
     return select(false);
   }
-  async function inbound(body, attestation, allowOperationalHandoff = false) {
+  async function inbound(body, attestation, allowOperationalHandoff = false, appraisal) {
     const cfg = policy();
     if (!cfg) return false;
     const event = body.event || {};
@@ -108,7 +108,7 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
         await store.update(id, v => ({ ...v, status: 'processed' }));
         return;
       }
-      if (taskIntake && await taskIntake({ origin, scopeNow, text, publish: msg => post(origin, msg) })) {
+      if (!appraisal?.organization && taskIntake && await taskIntake({ origin, scopeNow, text, publish: msg => post(origin, msg) })) {
         await store.update(key, r => ({ ...(r?.revision === current.revision ? r : { turns: [], summary: '' }), revision: current.revision, last: now(), expires: now() + retention() }));
         await store.update(id, v => ({ ...v, status: 'processed' }));
         return;
@@ -118,10 +118,15 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
         return;
       }
       let result;
+      const readNote=financial && require('../../runtime/brain/organization-context').privateContext({
+        origin,policy,store,revision:current.revision,financial,now});
+      let note;
       try {
-        result = await answer({ question: text, style:personal?.style(attestation), allowOperationalHandoff, history: history ? [history.summary, ...history.turns] : [], scopeNow,
+        result = await answer({ question: text, style:personal?.style(attestation), appraisal, allowOperationalHandoff, history: history ? [history.summary, ...history.turns] : [], scopeNow,
+          organizationNote:async()=>note=await readNote?.(text,history?.turns.at(-1)),
           extraChecks: await reviews?.extraChecks(origin, text), signal: AbortSignal.timeout(40000) });
       } catch { result = { text: 'I couldn’t verify an answer from the sources available to this conversation.', sources: [] }; }
+      if(note && (await readNote(text,history?.turns.at(-1)))?.version!==note.version)return;
       if (scopeNow()?.revision !== current.revision || process.env.NORA_KNOWLEDGE_ENABLED !== '1') return;
       if (result.quiet) {
         await store.update(id,prev=>({...prev,status:'processed'}));
@@ -136,8 +141,13 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
       const refs = result.sources.map(s => '<' + s.url + '|' + String(s.title).replace(/[<>|&]/g, ' ').slice(0, 180) + '>');
       const delivered = await post(origin, [result.text, refs.join(' · ')].filter(Boolean).join('\n'));
       if (!delivered?.ok) throw new Error('Slack delivery was not confirmed.');
+      if (appraisal?.organization) {
+        const workflow=keyFor('workflow',[origin.team,origin.channel,origin.user]);
+        await store.update(workflow,prev=>prev?.eventTime===Number(event.ts) ? {...prev,knowledge:true} : null);
+      }
       if (result.sources.length) await reviews?.remember(origin, delivered, text, 'knowledge', current.revision);
-      const turns = [...(history?.turns || []), { user: origin.user, question: text, answer: result.text.slice(0, 700),
+      const turns = [...(history?.turns || []), { user: origin.user, question: text, answer: note?'':result.text.slice(0, 700),
+        ...(result.organization && {organization:true,at:now()}),
         sources: result.sources.map(s => [s.resource, s.documentId]) }];
       const overflow = turns.length > 6 ? turns[turns.length - 7] : null;
       const summary = overflow ? ((history?.summary || '') + '\n' + overflow.question.slice(0, 140) + ' ' + overflow.answer.slice(0, 220)).slice(-1500) : history?.summary || '';

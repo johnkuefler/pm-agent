@@ -21,6 +21,71 @@ function memory() {
     }};
 }
 
+test('busy review drains oldest eligible requests behind corrections with a hard cap, no duplication or spam',async t=>{
+  const old=process.env.ANTHROPIC_API_KEY;
+  t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});
+  process.env.ANTHROPIC_API_KEY='test';
+  const store=memory(), calls=[];
+  const rows=Array.from({length:23},(_,i)=>turn(220,{interaction_id:i,inbound_text:'question '+i,
+    response_text:'response',metadata:{quality:{correction:i===3}}}));
+  rows.unshift({...rows[0],inbound_text:'secret file',metadata:{file_count:1}});
+  const db={listSlackConversationAudit:async()=>rows,updateSlackConversationAudit:async id=>{calls.push(id);return true;}};
+  const q=interactionQuality({db,store,financial:()=>false,now:()=>now,review:async()=>({completed:'unknown'})});
+  for (let i=0;i<8;i++) {
+    await q.tick();
+    assert.deepEqual((await store.read(reportKey)).reviewQueue,{processed:i===7?2:3,waiting:Math.max(0,23-3*(i+1))});
+  }
+  assert.deepEqual(calls.slice(0,3),[3,22,21]);
+  assert.equal(new Set(calls).size,23);
+  await q.tick();
+  assert.equal(calls.length,23);
+});
+
+test('cancellation and upstream failure stop the batch and keep remaining rows eligible',async t=>{
+  const old=process.env.ANTHROPIC_API_KEY;
+  t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});
+  process.env.ANTHROPIC_API_KEY='test';
+  for(const mode of ['cancel','error']){
+    const store=memory(),c=new AbortController();
+    const db={listSlackConversationAudit:async()=>Array.from({length:8},()=>turn(220,{inbound_text:'ask',response_text:'response'})),
+      updateSlackConversationAudit:assert.fail};
+    let calls=0;
+    await interactionQuality({db,store,financial:()=>false,now:()=>now,review:async()=>{
+      calls++;
+      if(mode==='error')throw Error('provider');
+      c.abort();return {};
+    }}).tick({signal:c.signal});
+    assert.deepEqual((await store.read(reportKey)).reviewQueue,{processed:0,waiting:8});
+    assert.equal(calls,1);
+  }
+});
+
+test('reviewer cannot infer successful completion from social turns, unseen context, or a switched topic',async()=>{
+  const {assess}=require('../../src/runtime/interaction-quality');
+  async function review(fields,evidence={}) {
+    const base={understood:'yes',completed:'yes',accurate:'yes',necessaryQuestions:'yes',natural:'yes',respectedPermissions:'yes',
+      outcome:'answered',support:'speaker',relation:'same_subject'};
+    return assess({question:'Test question',answer:'Response',evidence},undefined,async()=>({data:{
+      content:[{type:'text',text:JSON.stringify({...base,...fields})}]}}));
+  }
+  for (const [fields,evidence] of [[{outcome:'necessary_clarification'}],[{outcome:'pending'}],
+    [{outcome:'social'}],[{relation:'unseen_context'}],[{completed:'no'},{priorReference:true}],
+    [{outcome:'missed'},{socialOnly:true}]]) {
+    const ratings=await review(fields,evidence);
+    assert.equal(ratings.completed,'unknown');
+    assert.equal(ratings.accurate,'unknown');
+  }
+  for(const relation of ['different_subject','ignored_answer']){
+    const result=await review({relation});
+    assert.equal(result.completed,'no');
+    assert.equal(result.understood,'no');
+    assert.equal(result.accurate,'unknown');
+  }
+  assert.equal((await review({support:'unverified'})).accurate,'unknown');
+  assert.equal((await review({support:'unverified'},{verifiedTasks:1})).accurate,'yes');
+  assert.equal((await review({})).respectedPermissions,'unknown');
+});
+
 test('Slack timing uses precise dates, separates deferred work by requester and follows verified delivery',async()=>{
   const origin={kind:'slack',requester:'U1',channel:'D1',request_ts:'1.1'};
   const job={origin,created_at:received,status:'done',delivery:{state:'delivered',at:received+9999},

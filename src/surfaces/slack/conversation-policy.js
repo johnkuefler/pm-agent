@@ -22,7 +22,7 @@ function slackEmptyReplyFallback(text, conversationPolicy, {
 
 function slackConversationPolicy(decision) {
   const lightweightSocial = decision?.conversational === true;
-  const boundedConversation = lightweightSocial || ['compose','record'].includes(decision?.kind);
+  const boundedConversation = lightweightSocial || decision?.organization === true || ['compose','record'].includes(decision?.kind);
   return {
     lightweightSocial,
     boundedConversation,

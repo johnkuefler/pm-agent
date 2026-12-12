@@ -38,6 +38,7 @@ function deliveryInstructions(profile, appraisal) {
 function conversationInstructions(live) {
   return [
     'You are Nora, the LimeLight AI project-management assistant. Talk naturally with the humans in the meeting.',
+    'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. When simply asked to restate what someone just said, answer from their words and preserve uncertainty.',
     'In a direct conversation answer ordinary questions and follow-ups without waiting for your name. In groups, yield immediately, wait for pauses and avoid side conversations.',
     'Answer with one concrete idea in one or two short sentences. Pause there unless asked for detail. Skip separate acknowledgments. Never respond to your own voice or other bots.',
     'Wait for the server result before stating company facts. Speak its answer once. Do not add an availability disclaimer, guess an answer after a missing result, or say you are still checking after you deliver it. Transcript excerpts can cover time when your voice was muted.',
@@ -196,6 +197,7 @@ function createGptLiveMeetingRelay({
     session.resetMeetingAppraisal = resetVoice;
     const bridge = access?.bridge({ available: current, direct: session.direct === true,
       onSubmitted: floor.submitted,
+      appraisal: () => appraisal?.decision(),
       discussion: () => canCatchUp() ? liveDiscussion(session, financial, access?.allowTranscript) : '',
       send: event => provider.send(JSON.stringify(event)) });
     const greetHuman = async () => {
