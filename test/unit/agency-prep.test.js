@@ -168,8 +168,8 @@ test('prep binds live owners and dates to task links, skips quiet runs, reads pa
       assert.doesNotMatch(launch.text,/Chris/);
       assert.equal(wiki.text,'Review the header before launch.');
       return {points:[{ref:proof.ref,quote:'Artwork proof',text:'Check what is holding up the artwork.'},
-        {ref:launch.ref,quote:'Review & launch',text:attempts===1?'This is due tomorrow.':'Check for final approval.'}],
-        question:'Who can unblock the artwork?'};
+        {ref:launch.ref,quote:'Review & launch',text:'This is the clearest live blocker because it was due.'}],
+        question:attempts===1?'Is the launch due tomorrow?':'Who can unblock the artwork?'};
     }});
   const job={origin:{requester:'U1'},args:{ids:[client.id]}};
   job.result=await prep.execute(job,{question:'Prep me for Creative Candles'},AbortSignal.timeout(3000));
@@ -178,7 +178,7 @@ test('prep binds live owners and dates to task links, skips quiet runs, reads pa
   assert.ok(job.result.text.includes(today));
   assert.match(job.result.text,/tasks\/16\|Artwork proof>  No individual owner listed · blocked · no due date listed/);
   assert.match(job.result.text,/Who can unblock/);
-  assert.doesNotMatch(job.result.text,/tomorrow|Restricted|salary|Hidden|Unsafe|quiet run|Fleet|metadata/);
+  assert.doesNotMatch(job.result.text,/blocker|tomorrow|Restricted|salary|Hidden|Unsafe|quiet run|Fleet|metadata/);
   assert.ok(await prep.validate(job));
   tasks[0].assignees=[];assert.equal(await prep.validate(job),false);
   tasks[0].assignees=row.assignees;included.tasklists[4].isPrivate=true;
