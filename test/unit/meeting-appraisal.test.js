@@ -45,16 +45,18 @@ test('a blocked launch can recover after partial progress and a routine follow-u
 });
 
 test('unrelated resolutions and expired concerns cannot trigger relief', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const step=async ms=>{t.mock.timers.tick(ms);await Promise.resolve();};
   let event = 'setback', issueIndex = -1;
   const f = fixture(async ({issues}) => ({ event, issueIndex: issues.length ? issueIndex : -1 }), { lifetimeMs: 20 });
   t.after(f.reset);
-  f.fragment('Launch A is blocked.'); await delay(8);
+  f.fragment('Launch A is blocked.'); await step(8);
   event = 'resolved';
-  f.fragment('Project B shipped.'); await delay(8);
+  f.fragment('Project B shipped.'); await step(8);
   event = 'setback';
-  f.fragment('Launch A is blocked.'); await delay(45);
+  f.fragment('Launch A is blocked.'); await step(8);await step(37);
   issueIndex = 0; event = 'resolved';
-  f.fragment('The launch is clear.'); await delay(8);
+  f.fragment('The launch is clear.'); await step(8);
   assert.deepEqual(f.cues, ['concerned', 'encouraged', 'concerned', 'steady', 'encouraged']);
 });
 

@@ -4,7 +4,8 @@
 // validated labels cross into the application. Model text is never a command.
 const events=['routine','unclear','setback','progress','resolved','strain','repair'];
 const moves=['work','chat','celebrate','listen','recall','prioritize','prepare','close','pause'];
-const workload=['change_requested','lookup_requested','personal_task_list','individual_item','other_person','none'];
+const subject=['quoted_or_hypothetical','third_party','we_or_our','speaker_alone','unspecified'];
+const workload=['change_requested','speaker_statement','lookup_requested','personal_task_list','individual_item','other_person','none'];
 const focus=['current','last','conversation'];
 const fields={
   move:{type:'string',enum:moves},
@@ -28,9 +29,13 @@ function valid(value) {
 }
 async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,signal,post=fetch}) {
   if(!apiKey)throw new Error('Appraisal unavailable');
-  const properties=voice ? {...fields,issueIndex:{type:'integer',minimum:-1,maximum:3}} : {workload:{type:'string',enum:workload},...fields};
+  const properties=voice ? {...fields,issueIndex:{type:'integer',minimum:-1,maximum:3}} : {subject:{type:'string',enum:subject},workload:{type:'string',enum:workload},...fields};
   const system=criteria+(voice ? ' For the meeting use issueIndex for the matching recent issue, -1 for a new or uncertain issue. A shared word or client alone never matches. An actual remaining obstacle with improvement is progress. A denial of a rumored cancellation is routine. Reported risks may be hypothetical. Never close when speech is incomplete.' :
-    ' Use recall to distinguish what the speaker just established from what is uncertain. Never infer a project from unrelated earlier turns. First identify the operation in the latest message. Any request to change records, send, schedule, reschedule, move or perform work takes precedence as change_requested. Use lookup_requested for external facts and calendar availability. individual_item for one deliverable, one project, or narrowing the next step on an existing topic. other_person for anyone else. personal_task_list ONLY for an actual request to choose across the speaker’s work queue (move prioritize), including a general first step when overloaded with unspecified work. none for everything else, especially quotes, distress alone and hypotheticals. Never infer a request from earlier turns. Any follow-up question needing live facts or dates must be work, even after thanks.');
+    [
+      ' Identify whose work the question is about before considering the mood. subject is quoted_or_hypothetical for reported speech, examples and imagined requests, third_party for a named teammate or another person, we_or_our for any plural or shared ownership even if the writer is included, speaker_alone exclusively for the writer’s individual work (including implied self when asking for personal help), unspecified otherwise. Someone describing their own feelings can ask about a different person.',
+      'Classify the current request only. Never infer the subject from an old topic. Use change_requested for changes, scheduling, sends and writes. Choose other_person when asked about someone else’s work, individual_item for advice about one deliverable or project. Use personal_task_list only for speaker_alone when choosing across the writer’s own queue, including sorting out unspecified work when overloaded. Never select it for a single item, a quote, a hypothetical or distress alone.',
+      'Use speaker_statement with recall when asked to distinguish or restate supplied facts, even about decisions. Prefer current focus when the latest message suffices. Use lookup_requested for a question requiring external facts or availability, even after thanks. Use none otherwise, including sharing news without a request.'
+    ].join(' '));
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:voice?'gpt-5.4-nano':'gpt-5.4-mini',store:false,reasoning_effort:'none',max_completion_tokens:90,
@@ -43,7 +48,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,sig
   const choice=(await response.json()).choices?.[0];
   if(choice?.finish_reason!=='stop'||choice.message?.refusal)throw new Error('Incomplete appraisal');
   const value=JSON.parse(choice.message.content);
-  if(!valid(value) || (!voice && !workload.includes(value.workload)) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
+  if(!valid(value) || (!voice && (!workload.includes(value.workload) || !subject.includes(value.subject))) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
      (voice && (!Number.isInteger(value.issueIndex)||value.issueIndex< -1||value.issueIndex>=dialogue.recentIssues.length)))
     throw new Error('Invalid appraisal');
   return value;

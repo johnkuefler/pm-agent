@@ -9,7 +9,7 @@ const {profiles}=require('../../src/runtime/brain/emotion');
 const {voiceTurn}=require('../../src/runtime/brain/social/voice');
 const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
 const {setTimeout:delay}=require('node:timers/promises');
-const action=(move,extra={})=>({move,event:'routine',initiative:false,focus:'current',workload:'none',...extra});
+const action=(move,extra={})=>({move,event:'routine',initiative:false,focus:'current',subject:'unspecified',workload:'none',...extra});
 function layer(assess,opts={}) {
   return socialControl({assess,expression:()=>profiles[4],policy:()=>affectPolicy(4),...opts});
 }
@@ -38,7 +38,7 @@ for(const [name,value] of Object.entries({
   await assert.rejects(judge({apiKey:'test',dialogue:{},post:async()=>reply(value)}));
 });
 test('voice and Slack use the same labels with a bounded issue pointer',async()=>{
-  const {workload,...a}=action('listen',{event:'strain'});
+  const {workload,subject,...a}=action('listen',{event:'strain'});
   const run=i=>judge({apiKey:'test',voice:true,dialogue:{recentIssues:[{}]},post:async()=>reply({...a,issueIndex:i})});
   assert.equal((await run(0)).event,'strain');
   await assert.rejects(run(1));
@@ -54,8 +54,10 @@ test('same words can have different meanings without a phrase veto',async()=>{
   assert.equal((await control.plan(same)).kind,'listen');
 });
 test('unmatched words can ask for personal priorities but never authorize another workload',async()=>{
-  const actor=layer(async()=>action('prioritize',{workload:'personal_task_list'}));
+  const actor=layer(async()=>action('prioritize',{workload:'personal_task_list',subject:'speaker_alone'}));
   assert.ok((await actor.plan('Help me get out from under this mountain')).personal);
+  for(const subject of ['third_party','we_or_our','unspecified',undefined])
+    assert.equal(actor.render(action('prioritize',{subject,workload:'personal_task_list'})).personal,false);
   for(const workload of ['change_requested','individual_item','other_person','none','lookup_requested'])
     assert.equal(actor.render(action('prioritize',{workload})).personal,false);
 });
@@ -67,6 +69,16 @@ test('changes and live checks keep normal operational routing despite social cue
       assert.equal(d.quiet,false);
       assert.equal(d.conversational,false);
     }
+});
+test('a restatement has no project discovery instructions and keeps uncertainty intact',()=>{
+  const s=layer();
+  const d=s.render(action('recall',{event:'unclear'}));
+  assert.ok(d.currentOnly && d.localOnly);
+  assert.match(d.hint,/Keep tentative statements tentative/);
+  assert.doesNotMatch(d.hint,/ask which project|using available tools|check the requested live scope/);
+  assert.equal(s.render(action('work',{workload:'lookup_requested'})).conversational,false);
+  assert.equal(s.render(action('work',{workload:'speaker_statement'})).kind,'recall');
+  assert.equal(s.render(action('recall',{workload:'change_requested'})).kind,'work');
 });
 test('appraisal receives only bounded, redacted conversation data',async()=>{
   const calls=[];

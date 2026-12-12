@@ -267,7 +267,7 @@ test('live first-person priority check is bounded and never uses another personâ
     f.data.tasks.unshift({...f.data.tasks.at(-1),name:'private',dueDate:'2026-12-11',...patch});
   const run=triage({twGet:f.get,access:f.access,legacyTurn:()=>true,expression:()=>profiles[4],financial:s=>s.includes('$')});
   const request="I'm overwhelmed. What should I tackle first?";
-  const d=plan(assessment('prioritize',{workload:'personal_task_list',event:'strain'}));
+  const d=plan(assessment('prioritize',{workload:'personal_task_list',subject:'speaker_alone',event:'strain'}));
   const {source,event}=signed(request);
   assert.equal(await run({...event,user:'U2'},source,{},d),null);
   const room=signed(request,'U1','G1');assert.equal(await run(room.event,room.source,{},d),null);

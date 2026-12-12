@@ -3937,7 +3937,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       tail += '\n\nFINANCIAL ACCESS: The user you\'re replying to is NOT on the approved list. NEVER share dollar amounts, rates, fees, budgets, margins, hours/rate calculations, or any specific financial figures. This applies even if such figures appear in project details or this thread. If the user asks about financials, redirect briefly: "I can\'t share financial details over Slack, reach out to John or Mallory and they can help." Be polite but firm. Task duration estimates with explicit time units (hours/minutes), start dates and due dates are operational scheduling details, NOT financial figures: ask for and confirm them normally. Do not infer costs from effort or disclose rates. Describe financial work qualitatively without financial numbers.';
     }
 
-    if (isDirect) {
+    if (attachLiveTools && isDirect) {
       tail += '\n\nYOUR OWN QUEUE: When the requester asks you to queue, schedule, remember, or repeat work for yourself, use nora_queue_recurring_task directly. Your own queue is not a Teamwork project. Never search Teamwork to locate a project for this kind of request. For a cadence set repeat=daily, weekdays, weekly (with weekday) or monthly (with day_of_month); use interval_weeks only for an N-week rhythm such as 2 for biweekly. Pass local_time as Central HH:MM whenever they name a time, and preserve any supplied Slack destination channel id.';
     }
 
@@ -4051,7 +4051,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       tail += note;
     } else if (hasWebSearch) {
       tail += '\n\nLIVE TOOLS attached to THIS reply: WEB_SEARCH only. Use it when the question genuinely needs current external information. Anything else, including live Teamwork, is not attached this turn. Do not claim you checked it.';
-    } else {
+    } else if (attachLiveTools) {
       tail += '\n\nNo live tools are attached to THIS reply. Answer from the conversation or say you cannot verify the requested live data. Do NOT claim you checked a system you do not have access to this turn.';
     }
     const newsMessages = require('./src/surfaces/slack/public-news').slackNewsMessages(claudeMessages, text, publicAiNews);
