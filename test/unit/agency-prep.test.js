@@ -321,6 +321,22 @@ test('a valid quote cannot turn unrelated current work into the main decision of
   assert.match(result.text,/Worth checking.*\n.*Build media deck/);
   assert.doesNotMatch(result.text,/main item|activation/);
 });
+test('a writer outage preserves related completed work using a phrase from both the transcript and the task',async()=>{
+  const now=Date.now(),topic='Prepare the winter sale artwork';
+  const meeting={type:'meeting',title:'Creative Candles',text:topic,at:now-86400000,key:'m',
+    url:'https://example.com/m',followUps:[{topic,quote:'The winter sale is planned.'}]};
+  const row={type:'teamwork',title:'Website',text:'Activate Winter Sale',at:now,key:'11',url:'https://example.com/app/tasks/99',
+    task:{id:'99',name:'Activate Winter Sale',status:'completed',completedAt:new Date(now-5000).toISOString()}};
+  const agency={clients:()=>[client],read:async()=>({meetings:[{id:'m'}]}),prepareSources:async()=>({sections:[],missing:[]}),
+    prepTasks:async()=>[row]};
+  const service=clientPrep({agency,financial,scopeNow:()=>null,documents:{read:async()=>[]},
+    history:{pages:async()=>[meeting],allowed:async()=>true},ask:async()=>{throw Error('timeout');}});
+  const result=await service.execute({origin:{requester:'U1'},args:{ids:['cc']}},{question:'Prep me for Creative Candles'},AbortSignal.timeout(3000));
+  assert.match(result.text,/Winter sale · Outcome unconfirmed/);
+  assert.match(result.text,/Related task .*tasks\/99.*marked complete/);
+  assert.doesNotMatch(result.text,/artwork|Tasks from the call/);
+  assert.deepEqual(require('../../src/surfaces/slack/prep-follow-through').sharedPhrases([{topic,quote:'Check the inbox',candidates:[row]}]),[]);
+});
 test('a page outage reports missing evidence without inventing a source',async()=>{
   const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');
   const docs=agencyDocuments({store:{read:async()=>({updated:Date.now(),clients:{cc:['4']}})},knowledge:async()=>{throw Error('blocked');}});
