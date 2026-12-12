@@ -1,6 +1,7 @@
 'use strict';
 
 const { keyFor } = require('./collaboration-store');
+const {voiceKeys}=require('./reply-checks');
 const hour = 3600000;
 const historyKey = keyFor('quality','hours');
 const audioKeys = ['onsetSamples','onsetFast','lookupSubmissions','lookupAudio'];
@@ -45,6 +46,11 @@ function measure(rows, jobs, lookups, voice, at) {
     if (['failed','error_message_delivered','unconfirmed'].includes(r.handling_status)) add('deliveryIssues');
     if (r.handling_status !== 'delivered' || r.response_kind === 'reaction') continue;
     add('replies');
+    if (r.response_kind==='scoped_reply') {
+      add('scopedReplies');
+      for (const key of ['scopedChecked','scopedPair','scopedRepeat','sourceCompared','sourceConcern'])
+        if(r.metadata?.quality?.[key]===true)add(key);
+    }
     const id = request(r.channel_id,r.user_id,r.inbound_ts);
     // A multi-part reply is valid. Flag a receipt attributed to two different asks.
     if (id && Array.isArray(r.response_slack_timestamps)) {
@@ -72,6 +78,10 @@ function measure(rows, jobs, lookups, voice, at) {
     const a = r.metadata?.assessment;
     if (!a) continue;
     add('reviewed');
+    if (['yes','no'].includes(a.advanced))add('followupsRated');
+    if (a.advanced==='no')add('noProgress');
+    if (['yes','no'].includes(a.reducedWork))add('effortRated');
+    if (a.reducedWork==='yes')add('reducedWork');
     if (a.completed === 'no') add('incomplete');
     if (a.accurate === 'no') add('inaccurate');
     if (a.respectedPermissions === 'no') add('permissionConcerns');
@@ -80,7 +90,7 @@ function measure(rows, jobs, lookups, voice, at) {
   for (const v of voice) {
     const add = record(v.at ?? v.expires-24*hour);
     if (Number.isSafeInteger(v.onsetSamples)) add('trackedTurns',count(v.turns));
-    for (const k of ['turns','quietTurns','yields',...audioKeys]) add(k,count(v[k]));
+    for (const k of ['turns','quietTurns','yields',...audioKeys,...voiceKeys]) add(k,count(v[k]));
   }
   for (const l of lookups) {
     const add = record(l.started);

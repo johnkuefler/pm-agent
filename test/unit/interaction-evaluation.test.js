@@ -95,7 +95,7 @@ test('Slack timing uses precise dates, separates deferred work by requester and 
     turn(2,{response_kind:'reaction'}),turn(50,{handling_status:'intentionally_skipped'}),
     turn(-2,{responded_at:null,inbound_ts:'3.3'}),turn(3,{handling_status:'unconfirmed'})];
   const {daily:d}=await evaluate(memory(),rows,[job],[],[],now);
-  assert.deepEqual(d,{replies:5,acks:1,fastAcks:1,preps:1,fastPreps:1,timed:3,fast:2,deliveryIssues:1});
+  assert.deepEqual(d,{replies:5,scopedReplies:1,acks:1,fastAcks:1,preps:1,fastPreps:1,timed:3,fast:2,deliveryIssues:1});
   for (const change of [{status:'failed'},{delivery:{state:'unconfirmed',at:received+22}}]) {
     const {daily}=await evaluate(memory(),[turn(2000)],[{...job,...change}],[],[],now);
     assert.deepEqual(daily,{replies:1,acks:1});
@@ -233,6 +233,10 @@ test('dashboard handles sparse data, partial weeks and untrusted model fields',a
   vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/dashboard-slack-log.js'),'utf8'),ctx);
   const html=ctx.renderInteractionQuality(await store.read(reportKey));
   assert.match(html,/No sample/);
+  assert.match(html,/Answer checks and feedback/);
+  const scoped=ctx.renderSlackConversation({metadata:{quality:{sourceConcern:true,scopedRepeat:true}}});
+  assert.match(scoped,/Similar replies/);
+  assert.match(scoped,/Check source match/);
   assert.match(html,/23 \/ 168/);
   assert.doesNotMatch(html,/undefined|NaN|Infinity/);
   assert.match(ctx.renderInteractionQuality({status:'pending'}),/Waiting/);

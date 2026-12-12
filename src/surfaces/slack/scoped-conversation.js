@@ -139,7 +139,8 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
         return 'handoff';
       }
       const refs = result.sources.map(s => '<' + s.url + '|' + String(s.title).replace(/[<>|&]/g, ' ').slice(0, 180) + '>');
-      const delivered = await post(origin, [result.text, refs.join(' · ')].filter(Boolean).join('\n'));
+      const delivered = await post(origin, [result.text, refs.join(' · ')].filter(Boolean).join('\n'),
+        {sourceMismatch:result.sourceMismatch,revision:current.revision && JSON.stringify([current.revision,note?.version])});
       if (!delivered?.ok) throw new Error('Slack delivery was not confirmed.');
       if (appraisal?.organization) {
         const workflow=keyFor('workflow',[origin.team,origin.channel,origin.user]);

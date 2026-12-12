@@ -140,11 +140,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (result.briefTurn) append('session.thinking.append',
         'The following is the complete audience-checked client answer. Speak its facts once. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
-      say([...result.text].slice(0, 850).join(''));
+      const spoken=[...result.text].slice(0,850).join('');
+      say(spoken);
       submitted = true;
       status = 'submitted';
       submittedAt = now();
-      onSubmitted?.();
+      onSubmitted?.(spoken,result.sourceMismatch);
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(result.organization && {organization:true}),

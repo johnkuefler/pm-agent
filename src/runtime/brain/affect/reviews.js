@@ -71,6 +71,7 @@ function answerReviews({store, policy, now, interest}) {
         const track = { ...latest.track };
         if (cmd !== 'check') {
           target.verdict = cmd;
+          target.verdictAt = at;
           if (cmd === 'harm') { track.lastMiss = at; target.checked = false; }
           Object.assign(track, rules.review(track, cmd, at));
         }

@@ -66,11 +66,15 @@ const reviewLabels = {
   understood:'Understanding', completed:'Completion', accurate:'Accuracy', necessaryQuestions:'Clarification',
   natural:'Natural phrasing', respectedPermissions:'Permissions', appropriateTone:'Tone', respectedEnding:'Restraint',
   usefulInitiative:'Initiative', recovered:'Recovery', unwantedOffer:'Unwanted offers',
+  advanced:'Follow-up progress', reducedWork:'Extra work for the requester',
 };
 
 function reviewConcerns(item) {
   const a = item.metadata?.assessment;
-  return Object.keys(reviewLabels).filter(k=>a?.[k]===(k==='unwantedOffer'?'yes':'no')).map(k=>reviewLabels[k]);
+  const flags=Object.keys(reviewLabels).filter(k=>a?.[k]===(k==='unwantedOffer'?'yes':'no')).map(k=>reviewLabels[k]);
+  if(item.metadata?.quality?.scopedRepeat===true)flags.push('Similar replies');
+  if(item.metadata?.quality?.sourceConcern===true)flags.push('Check source match');
+  return flags;
 }
 
 function renderInteractionQuality(report) {
@@ -86,6 +90,9 @@ function renderInteractionQuality(report) {
     line('Replies under 3s',ratio(w.fast,w.timed)),line('Corrections',n(w.corrections)),
     line('Completion flags',ratio(w.incomplete,w.reviewed)),line('Tone or restraint flags',ratio(w.socialConcerns,w.reviewed)),
     line('Accuracy / permission flags',n(w.inaccurate)+' / '+n(w.permissionConcerns)),
+    line('Follow-ups without progress',ratio(w.noProgress,w.followupsRated)),
+    line('Similar restricted replies',ratio(w.scopedRepeat,w.scopedPair)),
+    line('Possible spoken changes',ratio(w.lookupDiverged,w.lookupCompared)),
     line('Zoom starts under 1.5s',ratio(w.onsetFast,w.onsetSamples)),line('Lookups submitted',ratio(w.submitted,w.lookups)));
   const warnings = [
     Date.now()-report.at>900000 && 'Review is over 15 minutes old.',
@@ -113,7 +120,22 @@ function renderInteractionQuality(report) {
       line('Lookups submitted',ratio(d.submitted,d.lookups)),line('With source records',ratio(d.withSources,d.submitted)),
       line('Average lookup time',n(d.timedLookups)?ms(n(d.lookupMs)/d.timedLookups):'No sample'),
       line('Audio after submission',ratio(d.lookupAudio,d.lookupSubmissions)))+
-    '</div><p>Audio is measured at the relay in instrumented sessions after close. Interruptions can prevent playback. Spoken content and participant reception are unverified.</p>'+
+    '</div><details><summary>Answer checks and feedback</summary><div class="quality-columns">'+
+    group('Slack · review and feedback',
+      line('Follow-ups without progress',ratio(d.noProgress,d.followupsRated)),
+      line('Likely saved effort',ratio(d.reducedWork,d.effortRated)),
+      line('Reported helpful',n(report.feedback?.helped)),
+      line('Reported rework / repaired',n(report.feedback?.harm)+' / '+n(report.feedback?.repaired)))+
+    group('Slack · restricted replies',
+      line('Checked locally',ratio(d.scopedChecked,d.scopedReplies)),
+      line('Similar successive replies',ratio(d.scopedRepeat,d.scopedPair)),
+      line('Possible source gaps',ratio(d.sourceConcern,d.sourceCompared)))+
+    group('Zoom · audible replies',
+      line('With captions',ratio(d.captioned,d.onsetSamples)),
+      line('Similar successive replies',ratio(d.captionRepeats,d.captionPairs)),
+      line('Possible changes after lookup',ratio(d.lookupDiverged,d.lookupCompared)),
+      line('Possible source gaps',ratio(d.voiceSourceConcerns,d.voiceSources)))+
+    '</div><p>Only assessable pairs count. Local checks flag wording, numbers and possible contradictions. A paraphrase can trigger a flag. The relay compares captions with the supplied answer after audio starts. It cannot verify what participants heard. Feedback comes from explicit private reports.</p></details>'+
     '<details><summary>Slack text review · '+ratio(d.reviewed,d.replies)+' replies assessed</summary>'+
     '<p>Use the Outcome filter to inspect flagged replies. These model judgments need human review. Unknown includes insufficient evidence and inapplicable questions.</p>'+
     '<div class="quality-columns">'+group('Flags / assessed · unknown',...Object.entries(reviewLabels).map(([key,label])=>{

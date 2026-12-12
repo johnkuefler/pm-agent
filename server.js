@@ -1257,22 +1257,22 @@ app.post('/join', requireAuth, async (req, res) => {
 // Dedup window so a redelivered Slack event (or the app posting twice) can't double-join a meeting.
 const recallCollaboration = recallAdapter({ http: axios, base: RECALL_BASE, start: startMeetingJoin, issueToken: issueMeetingVoiceToken,
   registerToken: registerMeetingVoiceToken, persistTokens: persistSessionTokens, store: () => collaboration.store, sessions: () => sessions });
-async function auditScopedReceipt(origin, receipt, kind, message) {
+async function auditScopedReceipt(origin, receipt, kind, message, observation) {
   if (!origin.inboundTs) return;
   const delivered = receipt?.ok === true && Boolean(receipt.ts);
   await slackConversationAudit.mark(slackAuditInteractionId(origin.channel, origin.inboundTs), {
     handling_status: delivered ? 'delivered' : 'unconfirmed', response_kind: kind,
-    metadata: message ? {quality:require('./src/runtime/interaction-quality').signals('',message)} : {},
+    metadata: message ? {quality:collaboration.quality.scoped(origin,message,delivered,observation)} : {},
     responded: delivered, response_slack_timestamps: delivered ? [receipt.ts] : [],
   });
 }
-async function postScopedSlack(origin, message) {
+async function postScopedSlack(origin, message, observation) {
   const receipt = await postSlackMessageReceipt(origin.channel, message);
   if (receipt?.ok && origin.thread && /^[CG]/.test(origin.channel)) {
     markThreadJoined(origin.channel, origin.thread);
     markThreadJoined(origin.channel, 'main');
   }
-  await auditScopedReceipt(origin, receipt, 'scoped_reply', message);
+  await auditScopedReceipt(origin, receipt, 'scoped_reply', message, observation);
   return receipt;
 }
 const collaboration = createCollaboration({ app, db, publicNews: publicAiNews, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
