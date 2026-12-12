@@ -2570,7 +2570,7 @@ const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
   access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
-require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, requireAuth, requireOperatorAuth});
+require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
 const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
   browser:trainingBrowser,
   social:collaboration.social, personal:collaboration.personal,
@@ -2579,6 +2579,8 @@ const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, 
 const {jobReceipts,requestJobId} = require('./src/runtime/job-receipts');
 const jobOutcome = require('./src/surfaces/slack/job-outcome');
 const assignments = require('./src/surfaces/slack/assignments').assignments({db,store:collaboration.store,
+  prep:require('./src/surfaces/slack/client-prep').clientPrep({agency:collaboration.agency,history:collaboration.history,
+    documents:collaboration.documents,scopeNow:collaboration.tutorialSources.scope,bridge:trainingBrowser,financial:containsFinancialContent}),
   bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent,
   agency:collaboration.agency,enabled:()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1'});
 const jobDelivery = jobReceipts({db,dispatch,validate:job=>jobOutcome.isBrowser(job)?browserTasks.validate(job):assignments.validate(job),render:job=>jobOutcome.render(job,renderJobResult)});
@@ -3640,8 +3642,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
     ?? await privateVideo.inbound(event, sourceAttestation)
-    ?? await browserTasks.handle(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)
+    ?? await browserTasks.handle(event, sourceAttestation)
     ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
     if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, privateReply);
@@ -3902,7 +3904,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const conversationPolicy = slackConversationPolicy(decision);
     if (dmProfile && decision.kind === 'record' && await privateVideo.request(
       {...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision)) return;
-    if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile)) return;
+    if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile,assignments.handle)) return;
     claudeMessages = social.replyWindow(decision,claudeMessages,text);
     // URL READING: gather links from the current message + the thread, fetch their real
     // content server-side, and feed it to her. This is what lets her actually read a page

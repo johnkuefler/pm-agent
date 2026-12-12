@@ -86,7 +86,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
   const participation = require('./brain/social/participation').participation({store,avoidHumor:personal.avoidHumor});
   const prioritize = require('./brain/social/triage').triage({access,twGet,financial,legacyTurn,expression});
-  const history = require('./brain/agency-history').agencyHistory({db,store,financial});
+  const historyDirectory = require('./brain/history-directory').historyDirectory({store,access,workspace:()=>slackPolicy()?.workspace});
+  const history = require('./brain/agency-history').agencyHistory({db,store,financial,directory:historyDirectory});
   const briefs = require('./brain/agency-delivery').agencyDelivery({personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, taskIntake: tasks, reviews:affect.reviews });
@@ -142,8 +143,9 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
       const result=await briefs.respond(question,client,async()=>{
         const current=roster();
         const participants=[...(current?.values() || [])].filter(p=>p.present);
-        const users=current?.fromAdmission && !current.uncertain && participants.length
-          ? await access.accounts(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
+        const shared=scopeNow();
+        const users=shared?.resources.some(id=>shared.catalog?.[id]?.type==='meeting') && current?.fromAdmission && !current.uncertain && participants.length
+          ? await historyDirectory.audience(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
         return {staff:false,users,scope:scopeNow()};
       },options.signal,correction ? undefined : prior);
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),question:sourceFollow(question)?prior?.question:question,urls:result.sources.map(s=>s.url)}};
@@ -224,9 +226,16 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return !enrolled(cfg, origin) || conversations.legacy(cfg, origin);
   }
   const spokenTasks = require('../surfaces/meeting/spoken-task-runtime').meetingTasks({access,zoom,store,financial,slack,taskIntake,legacyTurn});
-  async function assist(event,source,decision,profile) {
+  async function assist(event,source,decision,profile,prepare) {
     if(!decision.personal && decision.kind!=='prepare')return false;
     if(!event || event.file_ids?.length || event.subtype || !require('../surfaces/slack/drive-pdfs').signedActor(event,source))return false;
+    if(decision.kind==='prepare'&&prepare&&!event.thread_ts&&agency.client(event.text)){
+      const message=await prepare(event,source,true);
+      if(message!=null){
+        if(message)await post({channel:event.channel,inboundTs:event.ts},message);
+        return true;
+      }
+    }
     if(decision.kind==='prepare')return briefs.inbound({event,team_id:source.source_snapshot.team_id},source,true);
     if(!decision.personal)return false;
     const reply=await prioritize(event,source,profile,decision);

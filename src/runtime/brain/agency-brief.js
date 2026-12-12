@@ -38,6 +38,24 @@ function matchClient(text, clients, short=false) {
   return matches[0].r;
 }
 
+// A title may use a shared acronym. Require a unique project term
+// alongside it, and never combine two unrelated clients in a single brief.
+function meetingClient(title,clients){
+  const matches=clients.filter(c=>matchClient(title,[c],true));
+  if(matches.length<=1)return matches[0]||null;
+  const common=matches[0].aliases.filter(a=>a.length>=2&&wordMatch(title,a)&&
+    matches.every(c=>c.aliases.some(alias=>norm(alias)===norm(a))));
+  if(!common.length)return null;
+  const words=norm(title).split(' ').filter(w=>w.length>=4&&!/^(meeting|call|team|check|internal|external|weekly|monthly|work|project|planning|review|status|discussion|update|session|development|support|ongoing|client|sync|kickoff|rebuild)$/.test(w));
+  const candidates=matches.filter(c=>c.projects.some(p=>words.some(w=>wordMatch(p.name,w)&&
+    !matches.some(other=>other!==c&&other.projects.some(row=>wordMatch(row.name,w))))));
+  return candidates.length===1?candidates[0]:null;
+}
+function briefState(row,stamp=Date.now()){
+  if(!row?.updated||stamp-row.updated>=2*HOUR||!row.summary?.text||!row.sections?.length)return 'failed';
+  return row.failures||row.summary.extractive||stamp-row.updated>70*60000?'degraded':'healthy';
+}
+
 function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=console}) {
   let clients=[], registryAt=0, meetings={};
   async function warm() {
@@ -117,7 +135,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     for (const row of rows) {
       if (!/^[\w-]+$/.test(row.id)) continue;
       const title=row.title || recovered.get(row.id);
-      const r=title && safe(title) && matchClient(title,all,true);
+      const r=title && safe(title) && meetingClient(title,all);
       if (!r){unassigned.push({id:row.id,date:row.ended});continue;}
       if (!assigned.has(r.id)) assigned.set(r.id,[]);
       assigned.get(r.id).push({id:row.id,date:row.ended});
@@ -126,7 +144,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   }
   async function refresh(r,historyIds,signal) {
     const key=briefKey(r.id),stamp=now();
-    const claim=await store.update(key,prev=>prev?.next>stamp?null:{...prev,next:stamp+120000,attempt:stamp,
+    const claim=await store.update(key,prev=>prev?.next>stamp&&!(prev.summary?.extractive&&!prev.status&&!prev.attempt)?null:{...prev,next:stamp+120000,attempt:stamp,
       forecast:affect?.forecast(prev?.observation,stamp)});
     if(!claim.changed)return;
     const jobs=[...r.projects.map(p=>()=>project(p,signal)),...r.agents.map(a=>()=>fleet(r,a,signal)),...r.vaults.map(v=>()=>wiki(v,signal))];
@@ -148,11 +166,15 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       if (!summary) failures++;
     }
     signal?.throwIfAborted();
-    const outcome=affect?.outcome(claim.value.observation,claim.value.forecast,!failures,stamp);
+    const status=briefState({updated:stamp,sections,summary,failures},stamp);
+    const healthy=status==='healthy';
+    const retries=healthy?0:Math.min(5,(claim.value.retries||0)+1);
+    const outcome=affect?.outcome(claim.value.observation,claim.value.forecast,healthy,stamp);
+    const delay=healthy?HOUR:Math.min(30*60000,Math.max(outcome?.retryMs||0,3*60000*2**(retries-1)));
     const saved=await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections,hash,summary,meetings:historyIds,failures,updated:stamp,
       ...(synthesisIssues.length && {synthesisIssues}),
-      observation:outcome?.observation,next:stamp+(failures ? outcome?.retryMs || 5*60000 : HOUR)});
-    return saved.changed && !failures;
+      status,retries,observation:outcome?.observation,next:stamp+delay});
+    return saved.changed && healthy;
   }
   async function tick({signal}={}) {
     const stamp=now();const prior=await store.read(registryKey);
@@ -176,7 +198,8 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     clients=current.clients;registryAt=current.updated;
     const due=(await Promise.all(clients.map(async r=>{
       const previous=await store.read(briefKey(r.id));
-      return {r,next:previous?.next||0,updated:previous?.updated||0,previous:previous?.observation};
+      const legacy=previous?.summary?.extractive&&!previous.status&&!previous.attempt;
+      return {r,next:legacy?0:previous?.next||0,updated:previous?.updated||0,previous:previous?.observation};
     }))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
     const plan=await affect?.schedule(due,stamp);
     const concurrency=plan?.concurrency || 4;
@@ -188,7 +211,35 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     }
     if(plan?.consolidateFirst && consolidated)await affect.consolidated(stamp);
   }
-  return {warm,tick,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+  async function health(){
+    const reg=await store.read(registryKey);
+    const counts={healthy:0,degraded:0,failed:0};
+    const saved=new Map((await store.scan('agencybrief')).map(({value})=>[value.client,value]));
+    const problems=[];
+    for(const c of reg?.clients||[]){
+      const b=saved.get(c.id),state=briefState(b,now());
+      counts[state]++;
+      if(state!=='healthy')problems.push({name:c.name,state,next:b?.next||null});
+    }
+    const history=Object.values(reg?.history||{}).flat();
+    return {...counts,problems,updated:reg?.updated||null,meetings:reg?.inventory||0,matched:history.length};
+  }
+  return {warm,tick,health,clients:()=>now()-registryAt<2*HOUR?clients:[],client:q=>now()-registryAt<2*HOUR?matchClient(q,clients):null,
+    async prepareSources(client,signal){
+      const routes=[...client.projects.map(p=>['teamwork',()=>project(p,signal)]),
+        ...client.agents.map(a=>['fleet',()=>fleet(client,a,signal)]),...client.vaults.map(v=>['wiki',()=>wiki(v,signal)])];
+      const sections=[],missing=new Set();
+      for(let i=0;i<routes.length;i+=4){
+        signal.throwIfAborted();
+        const results=await Promise.allSettled(routes.slice(i,i+4).map(([,fn])=>fn()));
+        results.forEach((r,j)=>{
+          const pages=r.status==='fulfilled'?[r.value].flat().filter(p=>safe(p?.text)&&safe(p.title)):[];
+          if(!pages.length)missing.add(routes[i+j][0]);
+          sections.push(...pages);
+        });
+      }
+      return {sections,missing:[...missing]};
+    },
     async currentSections(sections,client,signal,question,pointer) {
       return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question,pointer ? norm(pointer.title) : targetTaskName(question,client)) : s));
     },
@@ -200,7 +251,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       const b=await store.read(briefKey(id));
       if(!b?.updated || now()-b.updated>=2*HOUR)return null;
       const grants={wiki:new Set(client.vaults),teamwork:new Set(client.projects.map(p=>p.id)),fleet:new Set(client.agents.map(a=>a.slug))};
-      return {...b,sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};
+      return {...b,status:briefState(b,now()),sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};
     }};
 }
-module.exports={agencyBriefs,briefKey,registryKey,matchClient,locked,asksNextDue,targetTaskName};
+module.exports={agencyBriefs,briefState,meetingClient,briefKey,registryKey,matchClient,locked,asksNextDue,targetTaskName};
