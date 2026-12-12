@@ -72,6 +72,22 @@ const loadConnections=(()=>{
       text(JSON.stringify({...payload,nonce:ticket.nonce})));
     return btoa(String.fromCharCode(...new Uint8Array(wrapped),...iv,...new Uint8Array(encrypted)));
   }
+  async function health(){
+    const summary=el('health'),detail=el('health-detail');
+    if(!summary||!detail)return;
+    detail.textContent='';
+    try{
+      const r=await operatorApi('/admin/connections/knowledge');
+      if(!r.ok)throw Error();
+      const data=await r.json();
+      if(!data.updated)throw Error();
+      const stale=Date.now()-data.updated>=7200000;
+      summary.textContent='Client knowledge · '+(stale?'Directory overdue · ':'')+data.healthy+' healthy · '+data.degraded+' degraded · '+data.failed+' failed';
+      detail.textContent=['Directory refreshed '+new Date(data.updated).toLocaleString(),
+        data.matched+' of '+data.meetings+' meeting records matched to one client. Attendance is checked separately.',
+        ...data.problems.map(p=>p.name+' · '+p.state+(p.next?' · next check '+new Date(p.next).toLocaleTimeString():''))].join('\n');
+    }catch{summary.textContent='Client knowledge unavailable';}
+  }
   async function approvals(){
     const panel=el('approvals');
     if(!panel)return;
@@ -119,7 +135,7 @@ const loadConnections=(()=>{
     busy=true;
     close();
     el('refresh').disabled=true;list.inert=true;el('reserve').disabled=true;
-    approvals();
+    health();approvals();
     status.textContent=cmd?'Checking connection...':'Checking hosted browser...';
     try{
       let data=await call(cmd);

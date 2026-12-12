@@ -1,5 +1,6 @@
 'use strict';
 
+const preparation=require('./client-prep');
 const {signedActor}=require('./drive-pdfs');
 const {keyFor}=require('../../runtime/collaboration-store');
 const {hash}=require('../../runtime/source-attestation');
@@ -66,10 +67,10 @@ async function statusFor(db,o) {
   return lines.length?'Recent work for you\n• '+lines.join('\n• '):'I found no recent background work in this DM or confirmed post-call requests.';
 }
 
-function assignments({db,store,bind,authorized,agency,queue,financial,enabled,synthesize=summarize,history=fetchSlackChannelHistory,clock=Date.now}) {
-  async function handle(e,source) {
+function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabled,synthesize=summarize,history=fetchSlackChannelHistory,clock=Date.now}) {
+  async function handle(e,source,forced=false) {
     if(e.type!=='message'||e.channel_type!=='im'||e.subtype||e.files?.length||e.thread_ts||!e.text||!/^D[A-Z0-9]+$/.test(e.channel))return null;
-    const request=intent(e.text);
+    const request=prep&&preparation.request(e.text,forced)||(!forced&&intent(e.text));
     if(!request || !signedActor(e,source) || financial(e.text))return null;
     try {
       const o=await bind({kind:'slack',channel:e.channel,requester:e.user,thread_ts:null},source);
@@ -82,9 +83,16 @@ function assignments({db,store,bind,authorized,agency,queue,financial,enabled,sy
       }
       if(request.invalid || (request.due && Date.parse(request.due)<=clock()))return 'Please give me a future date in YYYY-MM-DD format. You can add a 24-hour Central time.';
       if(!enabled())return 'Client briefings are unavailable right now.';
-      if(request.names.length>5)return 'Which five clients should I start with?';
+      if(request.names?.length>5)return 'Which five clients should I start with?';
       await agency.warm();
       const directory=agency.clients();
+      if(request.prep){
+        const client=preparation.clientFor(request.question,directory);
+        if(!client)return 'Which client should I prepare for? Please include their full name so I can check the right records.';
+        await queue({connectionId:'native-nora-brief',toolName:'portfolio_brief',label:'meeting prep',origin:o,
+          args:{ids:[client.id],digest:hash(e.text),prep:true}});
+        return 'I’ll check the project and any meeting notes I can verify for you, then send one brief here.';
+      }
       const exact=name=>directory.filter(c=>c.aliases.some(alias=>norm(alias)===norm(name)));
       const whole=exact(request.names.join(' and '));
       const clients=whole.length ? [whole] : request.names.map(exact);
@@ -101,7 +109,7 @@ function assignments({db,store,bind,authorized,agency,queue,financial,enabled,sy
     if(!enabled() || !/^\d+\.\d+$/.test(o.request_ts) || !/^D[A-Z0-9]+$/.test(o.channel) || o.thread_ts!==null || !args?.ids?.length || args.ids.length>5 ||
       Math.abs(clock()-Number(o.request_ts)*1000)>3600000 || !await authorized(o))return false;
     const m=(await history(o.channel,o.request_ts,1))?.[0];
-    return m?.ts===o.request_ts && !m.edited && !m.subtype && !m.bot_id && m.user===o.requester && hash(m.text)===args.digest && intent(m.text);
+    return m?.ts===o.request_ts && !m.edited && !m.subtype && !m.bot_id && m.user===o.requester && hash(m.text)===args.digest && !m.app_id && !m.thread_ts && !m.files?.length && !financial(m.text) && (args.prep?preparation.request(m.text,true):intent(m.text));
   }
 
   async function execute(job) {
@@ -109,6 +117,9 @@ function assignments({db,store,bind,authorized,agency,queue,financial,enabled,sy
     if(!request)throw Error('Assignment changed');
     const signal=AbortSignal.timeout(90000);
     await agency.warm();
+    if(job.args.prep){
+      try{return await prep.execute(job,request,signal);}catch{throw Error('Meeting preparation unavailable');}
+    }
     const parts=[],inputs=[];
     for(const id of job.args.ids) {
       signal.throwIfAborted();
@@ -129,7 +140,7 @@ function assignments({db,store,bind,authorized,agency,queue,financial,enabled,sy
       if(sources.some(p=>!p || !/^https:\/\/[^\s<>|]+$/.test(p.url) || financial(p.url)))throw Error('Invalid source');
       inputs.push({id,hash:brief.hash,updated:brief.updated});
       const links=[...new Set(sources.map(p=>p.url))].slice(0,3);
-      parts.push('*'+client.name+'* ('+new Date(brief.updated).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' CT)'+(brief.failures?' (partial coverage)':'')+'\n'+summary.text+'\n'+links.join(' '));
+      parts.push('*'+client.name+'* ('+new Date(brief.updated).toLocaleString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' CT)'+(brief.failures||brief.summary?.extractive?' (partial coverage)':'')+'\n'+summary.text+'\n'+links.join(' '));
     }
     const text='From the latest available client snapshots\n\n'+parts.join('\n\n');
     if(!inputs.length || text.length>11000 || financial(text))throw Error('No safe briefing');
@@ -142,6 +153,7 @@ function assignments({db,store,bind,authorized,agency,queue,financial,enabled,sy
     if(job.status!=='done')return true;
     await agency.warm();
     if(!job.result?.inputs?.length)return false;
+    if(job.args.prep)return Boolean(prep)&&prep.validate(job);
     for(const input of job.result.inputs) {
       const b=await agency.read(input.id);
       if(!b || b.updated<input.updated || fingerprint(selected(b.sections))!==input.hash)return false;

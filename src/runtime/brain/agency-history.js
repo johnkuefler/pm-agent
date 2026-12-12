@@ -6,12 +6,12 @@ const {accountKey}=require('./agency-access');
 const attendanceKey=bot=>keyFor('attendance',bot);
 function zoomAccount(p) {
   const z=p?.extra_data?.zoom;
-  return z && !z.guest && typeof z.conf_user_id==='string' && z.conf_user_id.length<=180 ? z.conf_user_id : null;
+  return z && z.guest===false && !p.is_bot && typeof z.conf_user_id==='string' && z.conf_user_id.length>0 && z.conf_user_id.length<=180 ? z.conf_user_id : null;
 }
-function agencyHistory({db,store,financial}) {
+function agencyHistory({db,store,financial,directory}) {
   async function attendees(id,signal) {
     const old=await store.read(attendanceKey(id));
-    if(old?.verified && old.refreshAfter>Date.now())return old.accounts;
+    if(old?.verified && (!directory||old.signedInOnly) && old.refreshAfter>Date.now())return old.accounts;
     const {data:bot}=await axios.get('https://'+process.env.RECALL_REGION+'.recall.ai/api/v1/bot/'+encodeURIComponent(id)+'/',{
       headers:{Authorization:'Token '+process.env.RECALL_API_KEY},timeout:4500,signal});
     if(bot.id!==id || !bot.status_changes?.some(s=>s.code==='done')) {
@@ -28,27 +28,36 @@ function agencyHistory({db,store,financial}) {
     }
     const result=[...accounts];
     const title=bot.recordings?.map(r=>r.media_shortcuts?.meeting_metadata?.data?.title).find(t=>typeof t==='string' && !financial(t));
-    await store.update(attendanceKey(id),()=>({id,verified:true,accounts:result,title:title?.slice(0,250)||null,refreshAfter:Date.now()+30*86400000}));
+    await store.update(attendanceKey(id),()=>({id,verified:true,signedInOnly:true,accounts:result,title:title?.slice(0,250)||null,refreshAfter:Date.now()+30*86400000}));
     return result;
   }
   async function allowed(id,users,signal) {
     if(!users?.length || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))return false;
     const ids=await attendees(id,signal);
+    if(directory){
+      if((await db.getState('meeting-assistance:'+id))?.deleted)return false;
+      const links=await directory.resolve(users);
+      return users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u));
+    }
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
   async function pages(meetings,users,signal) {
     const found=[];
-    const linkedAccounts=new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value.user]));
+    if(!users?.length)return [];
+    const linkedAccounts=directory ? new Map([...(await directory.resolve(users))].map(([key,row])=>[key,row.user])) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value.user]));
+    if(!linkedAccounts.size)return [];
     const verified=new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value.accounts]));
     const eligible=meetings.filter(m=>users.every(user=>verified.get(m.id)?.some(a=>linkedAccounts.get(accountKey(a))===user)));
     const pending=meetings.filter(m=>!verified.has(m.id)).slice(0,3);
     for(const m of [...eligible,...pending]) {
       if(found.length>=3)break;
-      if(!await allowed(m.id,users,signal).catch(()=>false))continue;
+      const ids=await attendees(m.id,signal).catch(()=>[]);
+      if(!users.every(user=>ids.some(id=>linkedAccounts.get(accountKey(id))===user)))continue;
       const row=await db.getState('meeting-assistance:'+m.id);
+      if(row?.deleted || (row && row.bot_id!==m.id))continue;
       const transcript=await db.getTranscript(m.id);
-      if(row?.deleted || (row && row.bot_id!==m.id) || !transcript?.ended || !transcript.transcript?.length)continue;
+      if((transcript?.bot_id&&transcript.bot_id!==m.id)||!transcript?.ended || !transcript.transcript?.length)continue;
       const title=row?.meta?.title || (await store.read(attendanceKey(m.id)))?.title || 'Meeting record';
       const notes=row?.notes?.status==='ready'?row.notes.result:null;
       // A risk mentioned on a call is historical evidence, not current task
@@ -67,17 +76,24 @@ function agencyHistory({db,store,financial}) {
   async function tick({signal}={}) {
     const all=(await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0);
     const known=new Map((await store.scan('attendance')).map(row=>[row.value.id,row.value]));
-    const due=all.filter(t=>!(known.get(t.bot_id)?.refreshAfter>Date.now())).slice(0,24);
+    const due=all.filter(t=>{
+      const row=known.get(t.bot_id);
+      return !(row?.refreshAfter>Date.now())||directory&&row.verified&&!row.signedInOnly;
+    }).slice(0,24);
     for(let i=0;i<due.length;i+=4) {
       signal?.throwIfAborted();
       await Promise.all(due.slice(i,i+4).map(async t=>{
         try { await attendees(t.bot_id,signal); }
-        catch { if(!signal?.aborted)await store.update(attendanceKey(t.bot_id),()=>({id:t.bot_id,verified:false,accounts:[],refreshAfter:Date.now()+3600000})); }
+        catch { if(!signal?.aborted)await store.update(attendanceKey(t.bot_id),old=>({...old,id:t.bot_id,verified:false,accounts:[],refreshAfter:Date.now()+3600000})); }
       }));
     }
   }
   async function linked(users) {
     if(!users.length)return false;
+    if(directory){
+      const links=await directory.resolve(users);
+      return users.every(user=>[...links.values()].some(l=>l.user===user));
+    }
     const rows=await store.scan('zoomidentity');
     return users.every(user=>rows.some(r=>r.value.user===user));
   }

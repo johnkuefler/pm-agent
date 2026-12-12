@@ -22,6 +22,7 @@ function render(job,renderResult) {
   if(isMove(job) && result?.message)return {text:result.message};
   if(isVideo(job) && result?.file)return {file:result.file};
   if(isVideo(job) && result?.message)return {text:result.message};
+  if(isBrief(job)&&job.args?.prep&&job.status!=='done')return {text:'I couldn’t verify enough current information for your meeting brief.'};
   if(isBrief(job))return {text:result?.text || 'I couldn’t verify a current briefing. No action was taken.'};
   if(job.status!=='done')return {text:'I couldn’t verify completion. Please check the destination before retrying to avoid a duplicate.'};
   return {text:renderResult(result,job.label || job.tool_name)};

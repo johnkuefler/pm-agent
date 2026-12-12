@@ -25,7 +25,7 @@ function summary({accounts,nonce,spki}){
     return {id,label,enabled:enabled===true,state,checked:checked?new Date(checked).toISOString():null};
   })};
 }
-function registerConnections(app,{bridge,browserTasks,requireAuth,requireOperatorAuth}){
+function registerConnections(app,{bridge,browserTasks,agency,requireAuth,requireOperatorAuth}){
   const router=Router();
   router.use((req,res,next)=>{
     res.set('Cache-Control','no-store');
@@ -41,6 +41,9 @@ function registerConnections(app,{bridge,browserTasks,requireAuth,requireOperato
       res.json(summary(data));
     }catch{res.sendStatus(409);}
   }
+  router.get('/knowledge',async(req,res)=>{
+    try{res.json(await agency.health());}catch{res.sendStatus(503);}
+  });
   router.get('/approvals',async(req,res)=>{
     try{res.json(await browserTasks.list());}catch{res.sendStatus(503);}
   });
