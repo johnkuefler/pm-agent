@@ -8,13 +8,13 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The browser process owns its local profile. A job may ask for a visible
 // control by name. It cannot address another site or extract session data.
 async function launch(key,state,scenario) {
-  const workspace=key==='workspace';
+  const workspace=key==='workspace'||key==='assignments';
   if(!workspace&&!Object.hasOwn(samples,key))throw Error('Unknown training space');
   if(hosted&&!state)throw Error('Sign in to Teamwork');
   // A workspace remembers the last tab in browser storage. Replay in a
   // fresh context from the same grant so practice cannot change the route.
   const data=require('./demo-data');
-  const demo=workspace?data.demoData(scenario):null;
+  const demo=key==='assignments'?require('./my-work').exercise(scenario):workspace?data.demoData(scenario):null;
   const exercise=key==='launch'&&scenario?data.practice(samples.launch,scenario):null;
   let active=await openContext(key,state,demo,exercise),opened=false;
   return {
@@ -37,12 +37,14 @@ async function openContext(key,state,demo,exercise) {
   const ctx=await browser(state,false,workspace);
   try{
     const page=ctx.pages()[0]||await ctx.newPage();
+    const work=key==='assignments'?require('./my-work').myWork(page,demo):null;
     ctx.on('page',tab=>{if(tab!==page)tab.close().catch(()=>{});});
     page.setDefaultTimeout(2200);
     await ctx.routeWebSocket('**/*',ws=>ws.close());
     const priority=workspace||exercise?null:require('./priority-action').priorityAction(page,sample);
     await ctx.route('**/*',async route=>{
       const req=route.request(),which=network(req.method(),req.url(),req.isNavigationRequest(),sample);
+      if(work&&await work.route(route))return;
       if(demo&&which==='read'&&req.method()==='GET'&&!req.isNavigationRequest()){
         const url=new URL(req.url());
         if(url.origin===site&&url.pathname==='/me.json'){
@@ -70,7 +72,7 @@ async function openContext(key,state,demo,exercise) {
       if(which==='local')return route.fulfill({json:{STATUS:'OK'}});
       return which==='read'?route.continue():route.abort('blockedbyclient');
     });
-    const app=workspace?require('./workspace').workspace(page,demo):adapter(page,sample);
+    const app=work||(workspace?require('./workspace').workspace(page,demo):adapter(page,sample));
     let steps=0;
     async function snap(){
       if(workspace)return app.snap();

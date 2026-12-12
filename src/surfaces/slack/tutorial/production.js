@@ -8,7 +8,7 @@ const fps=24, stride=48000/fps;
 
 async function narrate(lesson,speaker,style,actor,safe){
   const takes=[],deadline=Date.now()+165000;
-  let next=0,retries=2,failed=false;
+  let next=0,retries=Math.max(2,Math.ceil(lesson.lines.length/2)),failed=false;
   // Two short, bounded takes at once. Retry only private audio, never publication.
   async function lane(){
     while(!failed&&next<lesson.lines.length){

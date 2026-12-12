@@ -10,6 +10,8 @@ Task demonstrations can customize the Website launch practice project, task list
 
 If Nora gets stuck on a Teamwork workspace screen, she can consult Teamwork help and try again using the controls she can see. The final recording is reviewed against the actual screens. For other workflows, include the procedure in the DM or name an accessible Confluence page. A general product tutorial can also use an approved vendor help article. Nora searches an index with a short topic, reads the cited article without account credentials and checks for changes before delivery. She labels illustrated walkthroughs and links the source when available. An illustration cannot satisfy a request specifically requiring real footage. If she cannot verify the steps she asks for more detail.
 
+For a personal work walkthrough, try "Show me in a video how to find my tasks and read the latest comment in Teamwork." The recorder opens My work, verifies the task groups and opens a fictional task through the embedded My tasks view. It scrolls within the task panel and verifies two example comments. The exercise uses the existing practice project. A missing list or discussion blocks delivery.
+
 ## Browser tasks in Slack
 
 Send a new one-to-one DM. Examples include "Compare the installation steps on these two pages" with the HTTPS links, "Use your browser to check which repeat options Teamwork training has" and "Use your browser to set Check the contact form in Teamwork training to low priority." Dedicated tools remain the first choice for supported work. The browser tool takes no model-supplied parameters. Only the verified original message can supply a task and starting destinations.
