@@ -17,7 +17,7 @@ function browserPreview(){
     if(!screen)return;
     const {still,view}=screen;
     const workspace=/^\/app\/(?:time|work|projects|tasks|reports|planning)(?:\/[a-z][a-z-]*){0,3}( menu)?$/.test(view);
-    if(!workspace&&!['Table','List','Board','task'].includes(view)||typeof still!=='string'||still.length>400000||
+    if(!workspace&&!['Table','List','Board','task','Practice home','Practice list','Practice task','Practice comments'].includes(view)||typeof still!=='string'||still.length>400000||
         !/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(still)||typeof label!=='string'||label.length>80)return;
     current={...current,label,still};
     if(pointer&&Number.isInteger(pointer.x)&&Number.isInteger(pointer.y)&&

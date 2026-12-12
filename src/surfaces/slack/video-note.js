@@ -60,16 +60,20 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       const plan=speaker.plan?await speaker.plan(text,style):{intent:'record',script:await speaker.write(text,style)};
       if(['slack','teamwork','supplied','guide','public'].includes(plan.intent)){
         producingTutorial=true;
-        const live=plan.intent==='teamwork';
+        const live=plan.intent==='teamwork'||plan.intent==='public'&&plan.screen==='project'&&/\bteamwork\b/i.test(text);
         const footage=/\b(?:screen recording|record (?:your|the) (?:screen|browser)|real footage)\b/i.test(text);
         const workspace=(plan.intent==='public'||plan.intent==='supplied'&&footage)&&/\bteamwork\b/i.test(text)&&!/\bmobile\b/i.test(text);
+        const assignments=(live||workspace)&&['assignments','comments'].includes(plan.screen);
         let lesson;
-        if(live||workspace){
+        if(assignments){
+          lesson=await require('./tutorial/assignments').record({text,style,safe,current,bridge:browser,ask,comments:plan.screen==='comments'});
+        }else if(live||workspace){
           const manual=plan.intent==='public'&&safe(plan.query)&&plan.query?
             signal=>require('./tutorial/public-guide').manuals(plan.query,signal,sources?.manualTransport):null;
           if(browser?.ready())lesson=await require('./tutorial/browser').walkthrough({text,style,bridge:browser,safe,current,ask,workspace,manual});
           if(!lesson&&!await current())return {message:fallback};
         }
+        if(!lesson&&assignments)return {message:'I couldn’t verify the example in My tasks. I held the video so you don’t get a checklist with the screens missing.'};
         if(!lesson&&!live&&!footage)lesson=await require('./tutorial/guide').prepare({plan,text,style,safe,origin:o,sources,ask});
         if(!lesson)return {message:'I couldn’t verify all the steps, so I held off recording. Send a new video request with the steps or the exact Confluence page title and I can make an illustrated walkthrough.'};
         const allowed=async()=>Boolean(await current()&&(!lesson.valid||await lesson.valid()));

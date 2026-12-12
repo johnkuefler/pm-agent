@@ -226,6 +226,28 @@ test('the timesheet DM uses the workspace, rehearses and records navigation, the
   assert.equal(f.calls.length,0);
 });
 
+test('finding personal tasks and reading comments requires visible evidence in the recording',async t=>{
+  for(const mode of ['ok','changed','missing','offline']){
+    const f=fixture(t,'Make a video showing how to find my task list and read comments in Teamwork.');
+    f.plan.intent='public';f.plan.screen='comments';
+    const tasks=['Test contact form','Edit site copy','Review images'],comments=['Fix the label.','Ready to test again.'];
+    let state;
+    f.deps.browser={ready:()=>mode!=='offline',run:fn=>fn(async cmd=>{
+      if(cmd.op==='open')state='home';
+      if(cmd.label==='Sidebar: My work')state='list';
+      if(cmd.label==='Open Test contact form')state='task';
+      if(cmd.label==='Scroll down to Comments')state='comments';
+      const options={home:['Sidebar: My work'],list:['Show My tasks','Show Today','Open Test contact form'],
+        task:['Scroll down to Comments'],comments:['Show latest comment']}[state];
+      const example=state==='home'?undefined:{view:state,tasks,...(state==='comments'?{comments:mode==='missing'||cmd.capture&&mode==='changed'?[]:comments}:{})};
+      return {view:'Practice '+state,options,example,still:'/9j/still',frames:['/9j/clip'],pointer:{x:44,y:37}};
+    })};
+    f.deps.ask=async(_,d)=>d.actions?{title:'My tasks',approved:true,...Object.fromEntries(Object.entries(d.actions).map(([k,action])=>[k,{heading:action,line:action+' in Comments.'}]))}:{tasks,comments};
+    await f.enqueue();await f.execute();
+    assert.equal(f.sent.length,mode==='ok'?1:0);
+    assert.equal(f.calls.length,0);
+  }
+});
 test('public documentation requires a supported article and a fresh read before sharing',async t=>{
   const {article}=require('../../src/surfaces/slack/tutorial/public-guide');
   const source='https://support.google.com/docs/answer/1234';

@@ -448,27 +448,35 @@ function navigation(j,p){
 }
 function browser(j,p){
   if(workspace)return navigation(j,p)
-  label(j,'Teamwork   /   '+headings[j])
+    label(j,(clips[j].product||'Teamwork')+'   /   '+headings[j])
   const {pointer:hit}=clips[j],starts=clips[j-1]?.pointer||{x:95,y:460}
   const k=1490/1184
   const x=66,y=119
-  const index=Math.floor(cl((p-.34)/.24)*(images.length-1))
+    const index=Math.floor(cl((p-.34)/.24)*(images.length-1))
   shade(36,14,()=>rect(x,y,1490,620*k,24,paper))
   group(()=>{
     rect(x,y,1490,620*k,24);g.clip()
     g.translate(x,y);g.scale(k,k)
     const focus=cl((p-.04)/.29)*cl((1-p)/.19)
-    const zoom=1+ease(focus)*.44
-    g.translate(hit.x*(1-zoom),hit.y*(1-zoom));g.scale(zoom,zoom)
+      const zoom=1+ease(focus)*(hit.pointOnly?.63:.44)
+      const anchorX=hit.pointOnly?cl((hit.x-285)/610)*1184:hit.x
+      g.translate(anchorX*(1-zoom),hit.y*(1-zoom));g.scale(zoom,zoom)
     g.drawImage(images[index],0,0,1184,620)
     const motion=ease((p-.06)/.26)
     const cx=lerp(starts.x,hit.x,motion),cy=lerp(starts.y,hit.y,motion)
-    if(p>.27&&p<.53){
+      if(hit.pointOnly){
+        alpha(ease(focus),()=>rect(hit.x-42,hit.y-15,84,30,8,'#ffc43b15','#e99d16',1.8))
+      }else if(p>.27&&p<.53){
       const a=(p-.27)/.26
       dot(hit.x,hit.y,16+15*s(a*pi),'#ffb82740','#ec9505',2)
     }
-    alpha(hit.pointOnly?1:1-cl((p-.51)/.15),()=>pointer(cx,cy))
+      alpha(hit.pointOnly?1:1-cl((p-.51)/.15),()=>pointer(cx,cy+(hit.pointOnly?10:0)))
   })
+    if(clips[j].example||clips[j].product){
+      text('STEP '+(j+1)+' OF '+clips.length,1715,226,29,'Black',sea,'center')
+      text(clips[j].product?'Practice session':'Sample data',1715,284,26,'Med',paper,'center')
+      clips.forEach((_,i)=>rect(1600+i*220/clips.length,338,220/clips.length-5,8,4,i<=j?sea:'#ffffff44'))
+    }
 }
 g.scale(2/3,2/3)
 function frame(img,i){

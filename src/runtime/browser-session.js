@@ -17,7 +17,7 @@ async function rehearse(rpc,space,decide,deadline,show=()=>{},scenario) {
     show(phase,0,space==='workspace'?'Teamwork navigation':'Training project',first);
     return first;
   };
-  const actions=[],seen=new Set(),limit=space==='workspace'?9:6;
+  const actions=[],seen=new Set(),limit=['workspace','assignments'].includes(space)?9:6;
   let state=await open('rehearsal');
   while(actions.length<=limit){
     const label=await decide(state,actions.map(a=>a.label));
