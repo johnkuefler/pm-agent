@@ -105,3 +105,16 @@ test('motion targets the mouth only and captions reject control sequences',()=>{
   assert.match(subtitles([{text:'Welcome!',at:0}],2010),/Welcome!/);
   assert.equal(matches('We’d love that.',[{text:"We'd love that!"}]),true);
 });
+test('a second intent decision must agree before a script can reach the recorder',async()=>{
+  const {write}=require('../../src/surfaces/slack/video-voice');
+  for(const intent of ['words','skip','other','record']){
+    const result=await write(text,'plain',async(_,opts)=>{
+      const payload=JSON.parse(opts.body);
+      assert.equal(payload.response_format.json_schema.strict,true);
+      assert.equal(payload.store,false);
+      assert.equal(payload.tools,undefined);
+      return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({intent,script:line})}}]})};
+    });
+    assert.equal(result,intent==='record'?line:'');
+  }
+});
