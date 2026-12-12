@@ -34,6 +34,7 @@ function fixture(intent='priority'){
     ask:async(_,d)=>{
       prompts.push(d);
       if(d.forms)return {index:0,values:state.values};
+      if(d.choices&&!d.visited)return {index:state.index??1};
       if(d.choices&&state.stop)return {answer:state.answer,next:-1,sources:[0]};
       if(d.choices)return {answer:state.answer,next:d.visited.length===1?1:-1,sources:[0,1]};
       return {intent,to:'low'};
@@ -207,4 +208,21 @@ test('a failed second read cannot produce a comparison from model memory',async(
   const result=await f.browser.execute(f.jobs[0]);
   assert.equal(f.prompts.length,1);
   assert.match(result.text,/couldn’t verify/);
+});
+test('a requested link must be observed before answering and Slack syntax is escaped',async()=>{
+  const f=fixture('read');f.state.stop=true;f.state.answer='A callback looks like () => <test> & more';
+  await f.send('Use your browser to follow the link to Documentation at https://example.org/');
+  const result=await f.browser.execute(f.jobs[0]);
+  assert.equal(f.calls[1].index,1);
+  assert.match(result.text,/=&gt; &lt;test&gt; &amp; more/);
+  assert.match(result.text,/example.org\/docs/);
+});
+test('unknown links and attempted Slack mentions cannot be returned as evidence',async()=>{
+  for(const index of [-1,1]){
+    const f=fixture('read');f.state.index=index;f.state.answer='<!channel> click here';
+    await f.send('Use your browser to follow the link to Documentation at https://example.org/');
+    const result=await f.browser.execute(f.jobs[0]);
+    assert.equal(f.calls.length,index===1?2:1);
+    assert.doesNotMatch(result.text,/channel|click here/);
+  }
 });
