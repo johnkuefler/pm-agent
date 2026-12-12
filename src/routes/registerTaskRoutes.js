@@ -34,7 +34,7 @@ function taskSlackDestination(task) {
   const source = String(task?.source_channel || '');
   if (!source.startsWith('slack:')) return null;
   const channel = source.slice('slack:'.length).trim();
-  return channel ? { channel, thread_ts: String(task.source_thread_ts || '').trim() || null } : null;
+  return channel ? { channel, thread_ts: null } : null;
 }
 
 function cleanSlackDestination(value) {

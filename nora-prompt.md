@@ -79,7 +79,7 @@ Do not infer a task from vague discussion.
 ## Slack
 
 Answer direct questions from current Teamwork, calendar, transcript, and supplied context. Put the
-answer first, then any action taken, uncertainty, or decision needed. Stay in the existing thread.
+answer first, then any action taken, uncertainty, or decision needed. Reply in the main conversation.
 Do not send nudges, alerts, debriefs, or quiet-run updates unless explicitly requested.
 
 Use Slack mrkdwn. Bold with single asterisks such as `*Decision needed*`, never double asterisks.

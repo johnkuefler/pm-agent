@@ -1267,8 +1267,11 @@ async function auditScopedReceipt(origin, receipt, kind, message) {
   });
 }
 async function postScopedSlack(origin, message) {
-  const receipt = await postSlackMessageReceipt(origin.channel, message, origin.thread);
-  if (receipt?.ok && origin.thread && /^[CG]/.test(origin.channel)) markThreadJoined(origin.channel, origin.thread);
+  const receipt = await postSlackMessageReceipt(origin.channel, message);
+  if (receipt?.ok && origin.thread && /^[CG]/.test(origin.channel)) {
+    markThreadJoined(origin.channel, origin.thread);
+    markThreadJoined(origin.channel, 'main');
+  }
   await auditScopedReceipt(origin, receipt, 'scoped_reply', message);
   return receipt;
 }
@@ -3065,7 +3068,7 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
   // perspective, but the sender should still see an immediate, provider-independent response.
   const receiptText = 'I see the attachment, pulling it down now.';
   const receiptPost = await axios.post('https://slack.com/api/chat.postMessage', {
-    channel, thread_ts: threadTs, text: receiptText
+    channel, text: receiptText
   }, {
     headers: { Authorization: `Bearer ${slackToken}`, 'Content-Type': 'application/json' },
     timeout: SLACK_CONTROL_TIMEOUT_MS,
@@ -3131,7 +3134,6 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
     try {
       failurePost = await axios.post('https://slack.com/api/chat.postMessage', {
         channel,
-        thread_ts: threadTs,
         text
       }, {
         headers: { Authorization: `Bearer ${slackToken}`, 'Content-Type': 'application/json' },
@@ -3158,7 +3160,7 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
     event, files: savedFiles, failed: failedFiles, source: sourceAttestation,
   });
   if (filed) {
-    const delivery = await postSlackMessageReceipt(channel, filed, threadTs);
+    const delivery = await postSlackMessageReceipt(channel, filed);
     await slackConversationAudit.mark(auditInteractionId, { handling_status: delivery.ok ? 'delivered' : 'failed',
       response_kind: 'file_intake', response_text: filed, responded: delivery.ok,
       response_slack_timestamps: [...responseTimestamps, ...(delivery.ok && delivery.ts ? [delivery.ts] : [])] });
@@ -3209,7 +3211,6 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
   try {
     ackPost = await axios.post('https://slack.com/api/chat.postMessage', {
       channel,
-      thread_ts: threadTs,
       text: ackText
     }, {
       headers: { Authorization: `Bearer ${slackToken}`, 'Content-Type': 'application/json' },
@@ -3556,6 +3557,13 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   if (!event) return;
 
   if (event.bot_id || event.app_id || event.subtype === 'bot_message') {
+    // A top-level post (including an uploaded video) can start a conversation
+    // outside the request handler. Remember participation, never the bot text.
+    if (event.type === 'message' && event.user && event.user === noraBotUserId && !event.thread_ts
+        && /^[CG]/.test(event.channel) && externalSourceAttestation.audit(sourceAttestation).complete_chain_verified) {
+      markThreadJoined(event.channel, 'main');
+      markThreadJoined(event.channel, event.ts);
+    }
     const link = authorizedZoomAppLink(body, sourceAttestation, process.env.NORA_ZOOM_APP_DM_BINDINGS);
     if (link && event.user !== noraBotUserId && !(await collaboration.botDm(body, link))) await handleSlackAutoJoin(event, link);
     return;
@@ -3564,6 +3572,11 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
 
   // Only handle app_mention and message event types
   if (event.type !== 'app_mention' && event.type !== 'message') return;
+  // Group DMs are shared. A message subscription must never opt bystanders
+  // into private DM approvals, file intake, tools, or personal history.
+  if (event.channel_type === 'mpim' && event.type === 'message') {
+    return decideThreadTurn([], event.text || '', body, sourceAttestation);
+  }
   if (event.subtype === 'message_changed') return decideThreadTurn([], '', body, sourceAttestation);
 
   // File-share messages arrive with subtype: 'file_share' and a files[] array. We
@@ -3574,13 +3587,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   const text = event.text || '';
   const channel = event.channel;
   const user = event.user;
-  // Where she posts her reply. In a 1:1 DM, reply INLINE in the conversation rather than spawning
-  // a thread on every message — threads in a DM are just clutter (John asked for plain replies
-  // there). In channels she still threads: the join/staleness/continuation machinery is built on
-  // threads and threading is good channel etiquette. Either way honor an explicit thread_ts — if
-  // the person replied inside an existing thread, stay in it. (Conversation MEMORY keys off the
-  // raw event.thread_ts, not this value, so making DMs inline doesn't touch her continuity.)
-  const isDMEvent = event.channel_type === 'im' || event.channel_type === 'mpim';
+  // Keep the source ID for context, authorization and recovery only.
+  const isDMEvent = event.channel_type === 'im';
   const threadTs = event.thread_ts || (isDMEvent ? undefined : event.ts);
   // Strip @mention tags from the text
   const query = text.replace(/<@[A-Z0-9]+>/g, '').trim();
@@ -3634,7 +3642,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   // strictly opt-in via DM — if someone wants Nora to do something with a file in a
   // channel, they should DM it to her.
   if (hasFiles) {
-    const isDM = event.channel_type === 'im' || event.channel_type === 'mpim';
+    const isDM = event.channel_type === 'im';
     if (!isDM) {
       console.log(`📎 Ignoring channel file drop (channel_type=${event.channel_type}, channel=${channel}) — file handling is DM-only`);
       await slackConversationAudit.mark(auditInteractionId, {
@@ -3658,6 +3666,9 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   // Decide whether to respond at the routing level (DM, mention, or active thread).
   if (!shouldRespond(event)) {
     if (externalSourceAttestation.audit(sourceAttestation).complete_chain_verified) {
+      if (!event.thread_ts && isThreadActive(channel, 'main') && !text.includes('<@' + noraBotUserId + '>')) {
+        return decideThreadTurn([], text, body, sourceAttestation);
+      }
       await ambientBanter.handle(event, noraBotUserId, body.team_id);
     }
     await slackConversationAudit.mark(auditInteractionId, {
@@ -3686,7 +3697,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   console.log(`💬 Slack [${event.type}/${event.channel_type || '?'}${event.thread_ts ? '/thread' : ''}] from ${user}: ${query.slice(0, 100)}`);
 
   // Pass the RAW thread_ts (undefined for a top-level message) alongside the coalesced threadTs.
-  // The raw one keys the in-memory session; the coalesced one is where we post/fetch the thread.
+  // The raw one keys the session. The coalesced one identifies the source for reads.
   await handleSlack(channel, user, query, threadTs, event.channel_type, event.thread_ts, event.ts,
     sourceAttestation, { directMention: isMention });
 }
@@ -3815,10 +3826,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       // Top-level channel message, first turn of this session: bootstrap with recent channel context
       // so she isn't blind to what was just said before she was looped in. On CONTINUATION we do NOT
       // re-fetch — the accumulated in-memory history below already holds the full back-and-forth
-      // INCLUDING her own replies. (conversations.history can't see her replies — they're threaded
-      // under each message — so re-fetching every turn would silently drop her side of the convo and
-      // she'd think she never answered. Trusting in-memory on continuation is what actually restores
-      // continuity.) A 25-message window so the anchoring question survives some channel cross-talk.
+      // including her replies. Keep unrelated new channel chatter out of the ongoing exchange.
       threadMsgs = await settleWithinAbortable(
         signal => fetchSlackChannelHistory(channel, threadTs, 25, { signal }),
         1800, null, 'Slack channel context');
@@ -4301,8 +4309,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
           Math.min(8000, slackTerminalAt - Date.now()));
         const res = await axios.post('https://slack.com/api/chat.postMessage', {
           channel,
-          ...formatSlackMessagePayload(segments[i]),
-          thread_ts: threadTs
+          ...formatSlackMessagePayload(segments[i])
         }, {
           headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeout: deliveryBudgetMs,
         });
@@ -4331,6 +4338,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     // DMs aren't tracked (every DM message is responded to via channel_type check).
     if (postRes?.data?.ok && channelType !== 'im' && channelType !== 'mpim') {
       markThreadJoined(channel, threadTs);
+      markThreadJoined(channel, 'main');
     }
     const verifiedTasks = [...taskResults.values()].filter(item => item.result.verified);
     await collaboration.personal.remember(sourceAttestation, verifiedTasks.map(item => item.result.task_id),decision).catch(() => {});
@@ -4351,8 +4359,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       // all, so it never inherits the deadline that just expired.
       errorPost = await axios.post('https://slack.com/api/chat.postMessage', {
         channel,
-        text: errorText,
-        thread_ts: threadTs
+        text: errorText
       }, {
         headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeout: SLACK_DELIVERY_FLOOR_MS,
       });
@@ -5014,7 +5021,7 @@ function nativeHourlyTaskToolset(task, successfulActions, delivery = null) {
   }
   if (!fixedDeliveryChannel) add({
     name: 'nora_reply_to_task_origin',
-    description: 'Reply to the exact Slack channel/thread where this queued task originated. Use after completing the requested work when the task has a Slack source. The destination is fixed by the task; provide only the truthful result text.',
+    description: 'Reply in the Slack channel where this queued task originated. Use after completing the requested work when the task has a Slack source. The destination is fixed by the task; provide only the truthful result text.',
     input_schema: { type: 'object', properties: {
       text: { type: 'string', description: 'concise, specific completion or blocker message' },
     }, required: ['text'] },
@@ -5023,8 +5030,8 @@ function nativeHourlyTaskToolset(task, successfulActions, delivery = null) {
     if (!channel || !String(task.source_channel || '').startsWith('slack:')) {
       return { error: 'This task does not have a Slack origin.' };
     }
-    const ok = await postSlackMessage(channel, String(text || '').trim(), task.source_thread_ts || null);
-    return ok ? { ok: true, channel, thread_ts: task.source_thread_ts || null }
+    const ok = await postSlackMessage(channel, String(text || '').trim());
+    return ok ? { ok: true, channel, thread_ts: null }
       : { error: 'Slack did not confirm delivery to the task origin.' };
   }, { write: true });
 

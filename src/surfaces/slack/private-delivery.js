@@ -36,7 +36,7 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
       if (!text || /<[@!]/.test(text) || (financial(text) && !(o.channel.startsWith('D') && approved(o.requester)))) {
         text = 'I withheld the result because I could not safely share it here.';
       }
-      const r = await send(o.channel, text, o.thread_ts);
+      const r = await send(o.channel, text, null);
       if (r?.ok && r.channel === o.channel && r.ts) return true;
     } catch { /* Never log provider errors, URLs, identities or result text. */ }
     warn('unverified destination or receipt');

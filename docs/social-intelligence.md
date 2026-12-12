@@ -4,6 +4,12 @@ The existing emotion system owns the 0 to 10 control. `src/runtime/brain/affect/
 
 At 0 the voice stays neutral, optional jokes and emoji are off, and practical help is still available. A higher setting can give a win more energy. It never gives Nora more permissions or more turns. The thread limiter counts up to three recent untagged contributions in 90 seconds. A quiet request in an active thread suppresses optional conversation there for an hour. “No reply needed” closes just that turn. A closing in Zoom can drop an early, queued reply. The next speaker can still ask a question.
 
+## Slack conversations
+
+Nora posts in the main conversation, even when she used a thread for context. Source thread IDs still protect history, destination checks, and retry handling.
+
+For group DMs, subscribe the bot to `message.mpim` and reinstall with `mpim:history`. This only covers group conversations Nora belongs to. A signed, untagged message can continue a recent Nora post, including a file comment. In channels the same check runs after Nora participates. The model sees the latest exchange from that conversation and verified speaker name. The optional response needs a fresh, unchanged conversation and a current audience grant. It cannot authorize work, process files, or access personal DM memory. A bare acknowledgment or someone else’s conversation should pass quietly.
+
 ## How Nora decides
 
 The existing affect layer owns a shared model assessment in `src/runtime/brain/affect/judgment.js`. It interprets the current request in context, including the difference between sharing a win, asking for help and mentioning a hypothetical outcome. GPT-5.4-mini in Slack and GPT-5.4-nano in Zoom return validated labels for need, event, context and initiative. The model has no tools. Its output cannot supply an identity, edit preferences, grant access, execute work or inject free text into the next prompt.

@@ -46,7 +46,7 @@ function setup(event=base, overrides={}) {
 test('an untagged teammate can continue a live joke after restart without access to tools',async()=>{
   const f=setup();
   assert.equal(await f.run(),false);
-  assert.deepEqual(f.sent,[['G1',reply,thread]]);
+  assert.deepEqual(f.sent,[['G1',reply]]);
   assert.deepEqual(f.joined,[['G1',thread]]);
   assert.equal(f.prompts[0].allowBanter,true);
   assert.equal(f.prompts[0].recent.length,2);
@@ -181,4 +181,62 @@ test('semantic skippers can rest a thread without suppressing work or letting ed
   const changed=setup(edit(),{participation,decide:async()=>'PAUSE'});
   await changed.run();
   assert.equal(pauses,1);
+});
+
+function sharedSetup(type='mpim',overrides={}) {
+  const e={...base,channel_type:type,text:'That was very nice of you Nora. It matters that you learn from this team.'};
+  delete e.thread_ts;
+  const f=setup(e,{
+    identity:async id=>({id,fullMember:true,name:'Current Speaker'}),
+    readChannel:async()=>f.rows, decide:async packet=>{f.prompts.push(packet);return 'CARE I’ve had good teachers.';},
+    ...overrides,
+  });
+  f.rows[1]={user:'NORA',bot_id:'B',text:'I made this welcome video for our new teammates.',
+    subtype:'file_share',files:[{url_private:'private-link'}],ts:String(Number(ts)-1130)};
+  return f;
+}
+test('group DM after an uploaded video gets one main reply without a tag or a remembered session',async()=>{
+  const f=sharedSetup();
+  await Promise.all([f.run(),f.run()]);
+  assert.deepEqual(f.sent,[['G1','I’ve had good teachers.']]);
+  assert.deepEqual(f.prompts[0].recent,[{speaker:'Nora',text:f.rows[1].text}]);
+  assert.equal(f.prompts[0].speakerName,'Current Speaker');
+  assert.deepEqual(f.joined,[['G1','main']]);
+  assert.equal(f.marks[0].response_kind,'channel_reply');
+});
+test('top-level social replies require recent channel participation and never route to work',async()=>{
+  for (const type of ['group','channel']) {
+    const cold=sharedSetup(type);await cold.run();assert.equal(cold.prompts.length,0);
+    const warm=sharedSetup(type,{active:(channel,key)=>key==='main'});await warm.run();assert.equal(warm.sent.length,1);
+  }
+  for(const decision of ['WORK','SKIP']) {
+    const f=sharedSetup('mpim',{decide:async()=>decision});
+    assert.equal(await f.run(),false);assert.equal(f.sent.length,0);
+  }
+});
+test('shared follow-ups require current signed human context and a fresh audience check',async()=>{
+  for (const change of [
+    f=>f.rows[1].ts=String(Number(ts)-1900),
+    f=>f.rows[1].user='someoneElse',
+    f=>f.rows[1].text='The fee is $100',
+    f=>f.rows.push({...base,user:'U5',ts:String(Number(ts)+4)}),
+    f=>f.services.identity=async id=>({id,fullMember:false}),
+    f=>f.services.decide=async()=>{f.rows[1]={...f.rows[1],text:'replacement'};return 'CARE Thanks.';},
+    f=>{let allowed=true;f.services.revision=()=>allowed && 'v1';f.services.decide=async()=>{allowed=false;return 'CARE Thanks.';};},
+    f=>f.services.expression=()=>profiles[0],
+    f=>f.services.readChannel=async()=>null,
+  ]){
+    const f=sharedSetup();change(f);await f.run();assert.deepEqual(f.sent,[]);
+  }
+  const f=sharedSetup();await f.run(null);assert.deepEqual(f.sent,[]);
+});
+
+test('the social limit counts all recent turns even when only the latest exchange goes to the model',async()=>{
+  const f=sharedSetup('mpim',{participation:require('../../src/runtime/brain/social/participation').participation({
+    store:{read:async()=>null},avoidHumor:async()=>false,
+  })});
+  f.rows.splice(2,0,...[31,21,10].map(age=>({user:'NORA',text:'Earlier.',ts:String(Number(ts)-age)})));
+  await f.run();
+  assert.equal(f.prompts.length,0);
+  assert.equal(f.sent.length,0);
 });
