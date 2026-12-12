@@ -7,19 +7,22 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 // The browser process owns its local profile. A job may ask for a visible
 // control by name. It cannot address another site or extract session data.
-async function launch(key,state) {
+async function launch(key,state,scenario) {
   const workspace=key==='workspace';
   if(!workspace&&!Object.hasOwn(samples,key))throw Error('Unknown training space');
   if(hosted&&!state)throw Error('Sign in to Teamwork');
   // A workspace remembers the last tab in browser storage. Replay in a
   // fresh context from the same grant so practice cannot change the route.
-  let active=await openContext(key,state,workspace),opened=false;
+  const data=require('./demo-data');
+  const demo=workspace?data.demoData(scenario):null;
+  const exercise=key==='launch'&&scenario?data.practice(samples.launch,scenario):null;
+  let active=await openContext(key,state,demo,exercise),opened=false;
   return {
     async perform(cmd){
       if(cmd.op==='open'){
-        if(opened&&workspace){
+        if(opened&&(workspace||exercise)){
           await active.close();
-          active=await openContext(key,state,workspace);
+          active=await openContext(key,state,demo,exercise);
         }
         opened=true;
       }
@@ -28,22 +31,46 @@ async function launch(key,state) {
     close:()=>active.close(),signedOut:()=>active.signedOut()
   };
 }
-async function openContext(key,state,workspace) {
-  const sample=workspace?null:samples[key];
-  const ctx=await browser(state);
+async function openContext(key,state,demo,exercise) {
+  const workspace=Boolean(demo);
+  const sample=workspace?null:exercise?.sample||samples[key];
+  const ctx=await browser(state,false,workspace);
   try{
     const page=ctx.pages()[0]||await ctx.newPage();
     ctx.on('page',tab=>{if(tab!==page)tab.close().catch(()=>{});});
     page.setDefaultTimeout(2200);
     await ctx.routeWebSocket('**/*',ws=>ws.close());
-    const priority=workspace?null:require('./priority-action').priorityAction(page,sample);
-    await ctx.route('**/*',route=>{
+    const priority=workspace||exercise?null:require('./priority-action').priorityAction(page,sample);
+    await ctx.route('**/*',async route=>{
       const req=route.request(),which=network(req.method(),req.url(),req.isNavigationRequest(),sample);
-      if(!workspace&&priority.allow(req))return route.continue();
+      if(demo&&which==='read'&&req.method()==='GET'&&!req.isNavigationRequest()){
+        const url=new URL(req.url());
+        if(url.origin===site&&url.pathname==='/me.json'){
+          // The introductory video otherwise reopens after every click
+          // because preference writes are deliberately never forwarded.
+          const response=await route.fetch({maxRedirects:0});
+          if(!response.ok())return route.fulfill({response});
+          const json=await response.json();
+          if(json.person?.preferences)json.person.preferences.firstTimeVisitingUserTimesheetApprovals='false';
+          return route.fulfill({response,json});
+        }
+        const json=demo.answer(url);
+        if(json)return route.fulfill({json});
+        if(/1900000\d{3}/.test(decodeURIComponent(url.href)))return route.abort('blockedbyclient');
+      }
+      if(exercise&&which==='read'&&req.method()==='GET'){
+        const u=new URL(req.url());
+        if(u.origin===site&&/^\/projects\/api\/v3\/(?:projects|tasks|tasklists)(?:\/\d+(?:\/(?:project|tasks|tasklists))?)?\.json$/.test(u.pathname)){
+          const response=await route.fetch({maxRedirects:0});
+          if(!response.ok()||!response.headers()['content-type']?.includes('json'))return route.fulfill({response});
+          return route.fulfill({response,json:exercise.transform(await response.text())});
+        }
+      }
+      if(priority?.allow(req))return route.continue();
       if(which==='local')return route.fulfill({json:{STATUS:'OK'}});
       return which==='read'?route.continue():route.abort('blockedbyclient');
     });
-    const app=workspace?require('./workspace').workspace(page):adapter(page,sample);
+    const app=workspace?require('./workspace').workspace(page,demo):adapter(page,sample);
     let steps=0;
     async function snap(){
       if(workspace)return app.snap();
@@ -55,14 +82,14 @@ async function openContext(key,state,workspace) {
       return data.toString('base64');
     }
     async function perform({op,label,capture,...args}){
-      if(op==='trainingPriority'&&!workspace&&hosted&&steps===1){
+      if(op==='trainingPriority'&&priority&&hosted&&steps===1){
         await app.check(await app.clip());
         return priority.apply(args);
       }
       if(op==='open'){
         steps=0;
         await app.start();
-      }else if(op!=='act'||++steps>7)throw Error('Unsupported browser operation');
+      }else if(op!=='act'||++steps>(workspace?9:7))throw Error('Unsupported browser operation');
       const frames=[];
       let pointer;
       if(op==='act'){
@@ -73,7 +100,8 @@ async function openContext(key,state,workspace) {
         const {x,y,el,pointOnly}=action;
         pointer={x,y,pointOnly,terminal:action.terminal};
         await page.mouse.move(box.x+x,box.y+y,{steps:6});
-        if(workspace)await app.click(action,label);
+        if(workspace&&!pointOnly)await app.click(action,label);
+        else if(workspace)await page.mouse.move(1,1);
         else if(!pointOnly)await el.click({timeout:2300});
         // Record the actual transition, not just an illustration of it.
         if(capture){
@@ -90,7 +118,13 @@ async function openContext(key,state,workspace) {
       const still=await snap();
       // Coordinates only. Keep locator objects inside this process.
       const positions=Object.fromEntries([...targets].map(([key,{x,y}])=>[key,{x,y}]));
-      return {view,options:[...targets.keys()],positions,still,pointer,frames};
+      if(workspace){
+        for(const pos of [...Object.values(positions),pointer].filter(Boolean)){
+          pos.x=Math.round(pos.x*.8);pos.y=Math.round(pos.y*.8);
+        }
+      }
+      return {view,options:[...targets.keys()],positions,still,pointer,frames,
+        ...(workspace&&app.example()?{example:app.example()}:{})};
     }
     return {perform,close:()=>ctx.close(),signedOut:()=>page.url().startsWith(site+'/launchpad/login')||page.url().startsWith('chrome-error:')};
   }catch(e){await ctx.close();throw e;}

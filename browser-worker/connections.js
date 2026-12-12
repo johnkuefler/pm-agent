@@ -42,11 +42,11 @@ function connections(store,login=signIn,start=launch){
     update({state:'unverified',session:result.session});
     return result.session;
   }
-  async function open(space){
+  async function open(space,scenario){
     const item=store.read().teamwork;
     if(!item?.enabled||!item.session)throw Error('Training login required');
     const attempt=async session=>{
-      const w=await start(space,session);
+      const w=await start(space,session,scenario);
       try{
         const first=await w.perform({op:'open'});
         update({state:'connected'});
