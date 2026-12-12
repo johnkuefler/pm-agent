@@ -151,7 +151,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
     return {text,...(summary.warning && {warning:summary.warning}),sources:refs.slice(0,3)
       .map(s=>({title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key}))};
   }
-  async function inbound(body,attestation) {
+  async function inbound(body,attestation,prepare=false) {
     if(!enabled())return false;
     const e=body.event||{};
     if(body.team_id!==workspace() || e.bot_id || e.app_id || e.subtype || !['message','app_mention'].includes(e.type))return false;
@@ -168,7 +168,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
       const citing=active && sourceFollow(q);
       const linked=active && prev.tasks?.length && taskFollow(q);
       const correction=clientCorrection(q,active && prev);
-      if(!code && !asksBrief(q) && !citing && !linked && !correction){
+      if(!code && !prepare && !asksBrief(q) && !citing && !linked && !correction){
         if(active)await store.update(topic,()=>({expires:0}));
         return false;
       }
@@ -196,7 +196,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
           const users=direct ? await access.slackAudience(origin,botId()).catch(()=>[]) : [];
           return {staff:direct && users.length>0,users,channel:!direct,scope:slackScopeNow(origin)};
         };
-        const question=correction || q;
+        const question=prepare ? 'Meeting prep. '+q : correction || q;
         const result=await respond(question,client,audience,AbortSignal.timeout(30000),citing || linked ? prev : undefined,
           {profile:direct && personal?.profile?.(attestation),previous:active && prev.clientName===client.name && prev});
         const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');

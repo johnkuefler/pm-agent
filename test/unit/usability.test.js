@@ -66,7 +66,7 @@ test('task corrections retain ordered IDs only for the same DM, thread and staff
   for (const [user,thread,expected] of [['U1',undefined,true],['U1','123',false],['U2',undefined,false]]) {
     const {event,attestation}=signed('Actually, make the second one Monday',user,thread);
     await agent.prepare(event,attestation);
-    const prompt=agent.prompt(attestation);
+    const prompt=agent.prompt(attestation,{event:'repair'});
     assert.equal(prompt.includes('31, 32'),expected);
     assert.match(prompt,/Correct only/);
     assert.doesNotMatch(prompt,/invalid/);

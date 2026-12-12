@@ -182,30 +182,16 @@ test('run-bound cycle detection covers durable and pre-durability holder forms',
   assert.equal(helpers.isRunBoundCycle({ kind: 'nightly', holder: 'nora-cowork' }), false);
 });
 
-test('lightweight Slack greetings stay bounded without suppressing substantive questions', () => {
-  assert.equal(helpers.isLightweightSocialSlackMessage('Thanks for your work today'), true);
-  assert.equal(helpers.isLightweightSocialSlackMessage('good night!'), true);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Whew, long day'), true);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Good morning'), true);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Morning, Nora!'), true);
-  assert.equal(helpers.isLightweightSocialSlackMessage('hey there'), true);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Thanks. What is due tomorrow?'), false);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Good morning, can you check Teamwork?'), false);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Hey, move the launch task to Friday'), false);
-  assert.equal(helpers.isLightweightSocialSlackMessage('Can you summarize the project evidence?'), false);
-});
-
-test('Slack greetings use bounded conversation and a social empty-response fallback', () => {
-  const policy = helpers.slackConversationPolicy('Good morning');
-  assert.deepEqual(policy, {
-    lightweightSocial: true,
-    boundedConversation: true,
-    attachLiveTools: false,
-  });
-  assert.equal(helpers.slackEmptyReplyFallback('Good morning', policy), 'good morning');
-  assert.equal(helpers.slackEmptyReplyFallback('Hey there', helpers.slackConversationPolicy('Hey there')), 'hey');
-  assert.equal(helpers.slackEmptyReplyFallback('Good morning', policy, { sentSlack: true }), 'Sent.');
-  assert.doesNotMatch(helpers.slackEmptyReplyFallback('Good morning', policy), /action|retry|rephrase/i);
+test('Slack uses the assessed intent for tool bounds, never the spelling of a greeting',()=>{
+  for(const conversational of [true,false]) {
+    const policy=helpers.slackConversationPolicy({conversational});
+    assert.equal(policy.lightweightSocial,conversational);
+    assert.equal(policy.boundedConversation,conversational);
+    assert.equal(policy.attachLiveTools,!conversational);
+    assert.equal(helpers.slackEmptyReplyFallback('Hi',policy,{sentSlack:true}),'Sent.');
+    assert.equal(helpers.slackEmptyReplyFallback('Hi',policy),helpers.slackEmptyReplyFallback('Thanks',policy));
+  }
+  assert.equal(helpers.slackConversationPolicy().attachLiveTools,true);
 });
 
 test('runtime situational affordances stay within the committed sixty-capability bound', () => {

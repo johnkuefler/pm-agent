@@ -20,14 +20,14 @@ function pauseFor(words, fallback) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, endTurn, lateClose, interrupt, now = Date.now, pauseMs = 1080 }) {
+function createVoiceFloor({ send, current, endTurn, resume, pause, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
-  let words, holding, extended, silent, released, releasedAt;
+  let words, holding, extended, silent, paused, releasedAt;
   const stats = {turns:0, yields:0, extendedPauses:0};
   function reset() {
     words = '';
-    released = '';
+    paused = false;
     releasedAt = -Infinity;
     holding = false;
     silent = false;
@@ -74,7 +74,13 @@ function createVoiceFloor({ send, current, endTurn, lateClose, interrupt, now = 
       if (aboveNoise && (now() - lastDelivery >= 500 || speechMs >= 100)) { quietMs = 0; voiced = true; }
       else quietMs += ms;
     }
-    if (voiced) { holding = true; silent = false; releasedAt = -Infinity; released = ''; }
+    if (voiced) {
+      if (!holding || paused) resume?.(!holding);
+      holding=true; paused=false; silent=false; releasedAt=-Infinity;
+    }
+    // Spend the existing listening pause on interpretation. Never hold
+    // queued output waiting for the classifier or for late ASR.
+    if (holding && !paused && quietMs>=150) {paused=true;pause?.();}
     if (voiced && now() - lastDelivery < 500) {
       stats.yields++;
       send({ type: 'nora.yield' });
@@ -96,7 +102,7 @@ function createVoiceFloor({ send, current, endTurn, lateClose, interrupt, now = 
       extended = false;
       silent = endTurn?.(warned && !pending.length,words,pending.some(([,audible])=>audible)) === 'quiet';
       releasedAt = now();
-      released = words;
+      if (silent)stats.quietTurns=(stats.quietTurns||0)+1;
       words = '';
       if (!silent) for (const [event, audible] of pending) deliver(event, audible);
       pending = [];
@@ -127,15 +133,14 @@ function createVoiceFloor({ send, current, endTurn, lateClose, interrupt, now = 
   function hear(delta) {
     if (typeof delta !== 'string') return;
     if (holding) words = (words + delta).slice(-180);
-    else if (lateClose && !silent && current() && now()-releasedAt<1200) {
-      released = (released + delta).slice(-180);
-      if (lateClose(released)) {
-        silent = true;
-        stats.quietTurns=(stats.quietTurns||0)+1;
-        if (lastDelivery>=releasedAt) send({type:'nora.yield'});
-      }
-    }
   }
-  return { input, output, reset, hear, stats };
+  function suppress() {
+    if (holding || silent || !current() || now()-releasedAt>=1200)return false;
+    silent = true;
+    stats.quietTurns=(stats.quietTurns||0)+1;
+    if (lastDelivery>=releasedAt) send({type:'nora.yield'});
+    return true;
+  }
+  return { input, output, reset, hear, suppress, stats };
 }
 module.exports = { createVoiceFloor };

@@ -1,7 +1,7 @@
 'use strict';
 
 const {keyFor}=require('../../collaboration-store');
-const {enabled,classify,offer}=require('./policy');
+const {enabled}=require('./policy');
 
 // Quiet requests survive provider retries and restarts. Keep only timestamps,
 // never the reason for the request or the conversation itself.
@@ -27,16 +27,13 @@ function participation({store,avoidHumor,clock=Date.now}) {
   return {quiet,pause,limited,mayRespond};
 }
 
-function socialReply(decision,text) {
-  const kind=classify(text);
-  if (enabled() && ['close','pause'].includes(kind))return null;
-  if (enabled() && decision==='REACT tada' && kind==='win')return {emoji:'tada'};
-  if (enabled() && decision==='REACT heart' && /\b(?:you|your|nora)\b/i.test(text)
-    && /\b(?:awesome|best|amazing|love|rock|lifesaver|nailed)\b/i.test(text) && !/[?]/.test(text))return {emoji:'heart'};
-  if (enabled() && /^CARE\s/.test(decision) && kind==='support' && !/[?]/.test(decision) && !offer.test(decision))
-    return {line:decision.slice(5),care:true};
-  if (!/^REPLY[\s:]/.test(decision) || enabled() && (kind!=='work' || offer.test(decision)
-    || /\b(?:death|died|sick|laid off|let go|overwhelmed|fired me|bereavement|family emergency|i'm struggling|serious|frustrated)\b/i.test(text)))return null;
+// Decode the existing thread model's decision. Only these response formats
+// may reach the existing audience checks, safety filters and delivery claim.
+function socialReply(decision) {
+  if (enabled() && decision==='REACT tada')return {emoji:'tada'};
+  if (enabled() && decision==='REACT heart')return {emoji:'heart'};
+  if (enabled() && /^CARE\s/.test(decision))return {line:decision.slice(5),care:true};
+  if (!/^REPLY[\s:]/.test(decision))return null;
   return {line:decision.replace(/^REPLY[:\s]+/,'')};
 }
 module.exports={participation,socialReply};

@@ -97,24 +97,24 @@ test('silence separators leave in-flight classifications alone', async t => {
   assert.equal(calls, 1);
 });
 
-test('clear streaming evidence can cue the opening while a classifier is unavailable', t => {
-  const hints = [];
-  const f = fixture(() => new Promise(() => {}), { preview: hint => hints.push(hint) });
+test('voice decisions come from the current acoustic turn only, including late and revised captions',async t=>{
+  const requests=[],observed=[];
+  const f=fixture(input=>new Promise(resolve=>requests.push({input,resolve})),{acoustic:true,onDecision:d=>observed.push(d.move)});
   t.after(f.reset);
-  f.fragment('The client pulled'); f.fragment(' approval', 0);
-  assert.equal(hints.length, 1);
-  assert.match(hints[0], /setback/);
-  f.fragment(' for the launch.', 0);
-  f.fragment('If the launch is cancelled,');
-  f.fragment(' she might have good news.', 0);
-  assert.equal(hints.length, 1);
-  f.spoke({ delta: 'I see.', end_ms: 8000 });
-  f.fragment('Good news, they signed off.');
-  assert.equal(hints.length, 1);
-  f.fragment('What day is it?', 9000);
-  assert.match(hints.at(-1), /lead with the answer in your usual conversational tone/);
-  f.revoke(); f.fragment('We lost the contract.');
-  assert.equal(hints.length, 2);
+  const value={event:'routine',move:'close',initiative:false,focus:'current',issueIndex:-1};
+  f.resume(true);f.fragment('That covers it.');await delay(9);
+  assert.equal(requests.length,0);
+  f.pause();await delay(9);
+  f.resume(false);f.fragment(' One more question.',0);
+  requests[0].resolve(value);await delay(9);
+  assert.equal(f.decision(),null);
+  f.pause();await delay(9);
+  requests[1].resolve({...value,move:'work'});await delay(9);
+  assert.deepEqual(observed,['work']);
+  assert.equal(f.decision().move,'work');
+  f.resume(true);assert.equal(f.decision(),null);
+  f.fragment('Thanks.');f.pause();await delay(9);f.reset();requests[2].resolve(value);
+  await delay(8);assert.deepEqual(observed,['work']);
 });
 
 test('returning to an older issue uses its own risk and never crosses a reset', async t => {
@@ -135,12 +135,11 @@ test('returning to an older issue uses its own risk and never crosses a reset', 
   assert.equal(f.cues.at(-1),'steady');
 });
 
-test('approval prefixes and vague praise supply no premature positive cue', () => {
-  const hints = [];
-  const f = fixture(async () => ({event:'progress',issueIndex:-1}), { preview: hint => hints.push(hint) });
+test('partial statements produce no cue before a validated result', async t=>{
+  const f=fixture(async()=>({event:'progress',issueIndex:-1,move:'untrusted'}));
+  t.after(f.reset);
   f.fragment('Good news. One reviewer signed off,');
   f.fragment(" but Legal hasn't.",0);
-  f.fragment('Great, I guess.');
-  assert.deepEqual(hints,[]);
-  f.reset();
+  assert.equal(f.decision(),null);
+  await delay(10);assert.equal(f.decision(),null);
 });
