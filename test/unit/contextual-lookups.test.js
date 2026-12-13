@@ -72,6 +72,24 @@ test('rolling ASR after the acoustic pause leaves capacity for the next direct q
   app.reset();
 });
 
+test('a referenced detail from a Confluence answer survives a recall assessment and unrelated history',async()=>{
+  const prior={organization:true,question:'How do we open the science fair?',answer:'Prepare a deck.',sources:[['guide','record']]};
+  const history=['old unrelated summary',{question:'Unrelated',sources:[['old','private']]},prior];
+  for(const kind of ['recall','work'])for(const route of ['followup','knowledge']){
+    const f=fixture();
+    const reply=await answerKnowledge({...f.base,history,appraisal:{kind,route,focus:'last'},question:'Who makes that deck?',
+      lookup:async(_,args)=>({...args,source:'confluence',title:'Science fair guide',content:'The curator prepares the deck.'}),
+      post:async(_,body)=>{
+        const input=JSON.parse(body.messages[0].content);
+        assert.deepEqual(input.priorConversation,[prior]);
+        assert.equal(input.recentPages[0].resource,'guide');
+        assert.doesNotMatch(JSON.stringify(input),/Unrelated|private/);
+        return {data:{content:[{type:'text',text:JSON.stringify({kind:'fact',answer:'The curator.',citations:[1]})}]}};
+      }});
+    assert.equal(reply.sources[0].resource,'guide');
+  }
+});
+
 function fixture(){
   const catalog={
     work:{type:'fleet',title:'Latest run',clientName:'Oak'},
