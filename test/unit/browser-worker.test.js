@@ -81,9 +81,9 @@ test('worker proof, exclusive lease, release, and lost connection', {timeout:500
     ws.send(JSON.stringify({id,ok:true,result:17}));
   });
   assert.deepEqual(bridge.watch(),{phase:'idle'});
-  let late;
+  let late,previousRpc;
   assert.equal(await bridge.run(async (rpc,show)=>{
-    late=show;
+    late=show;previousRpc=rpc;
     show('rehearsal',0,'Training project',view);
     assert.equal(bridge.watch().still,view.still);
     await assert.rejects(bridge.run(()=>assert.fail()),/available/);
@@ -93,6 +93,18 @@ test('worker proof, exclusive lease, release, and lost connection', {timeout:500
   assert.deepEqual(bridge.watch(),{phase:'idle'});
   assert.deepEqual(commands,['open','close']);
   assert.equal(bridge.ready(),true);
+  await bridge.run(async rpc=>{
+    await assert.rejects(previousRpc({op:'open'}),/lease/);
+    assert.equal(await rpc({op:'open'}),17);
+  });
+  assert.deepEqual(commands,['open','close','open','close']);
+  await assert.rejects(bridge.run(async(rpc,show)=>{
+    show('recording',1,'List view',view);
+    throw Error('Planner offline');
+  }),/offline/);
+  assert.equal(bridge.ready(),true);
+  assert.deepEqual(bridge.watch(),{phase:'idle'});
+  assert.equal(commands.length,5);assert.equal(commands.at(-1),'close');
   await assert.rejects(bridge.run(rpc=>rpc({op:'lost'})),/disconnected/);
   assert.equal(bridge.ready(),false);
   assert.equal(bridge.watch().phase,'offline');
@@ -114,6 +126,30 @@ test('a different view or control during capture invalidates the rehearsal',asyn
     const run=await rehearse(rpc,'learn',(_,actions)=>actions.length?'finish':'List view',AbortSignal.timeout(3000));
     await assert.rejects(run.record(),/changed/);
   }
+});
+test('a changed opening screen cannot be replayed just because a control has the same name',async()=>{
+  for(const change of [{view:'Board'},{options:['List view','Other']},{example:{view:'Other'}}]){
+    let opens=0,captures=0;
+    const rpc=async cmd=>{
+      if(cmd.op==='open')return ++opens===1?view:{...view,...change};
+      if(cmd.capture)captures++;
+      return {...view,frames:[view.still],pointer:{x:20,y:20}};
+    };
+    const run=await rehearse(rpc,'learn',(_,actions)=>actions.length?'finish':'List view',AbortSignal.timeout(3000));
+    await assert.rejects(run.record(),/changed/);
+    assert.equal(captures,0);
+  }
+});
+test('cancellation while waiting for the last capture drops the clip and its preview',async()=>{
+  const controller=new AbortController(),still='/9j/late',seen=[];
+  const rpc=async cmd=>{
+    if(cmd.capture)controller.abort();
+    return {...view,still:cmd.capture?still:view.still,frames:[view.still],pointer:{x:20,y:20}};
+  };
+  const run=await rehearse(rpc,'learn',(_,a)=>a.length?'finish':'List view',controller.signal,
+    (_phase,_step,_label,screen)=>seen.push(screen?.still));
+  await assert.rejects(run.record(),{name:'AbortError'});
+  assert.equal(seen.includes(still),false);
 });
 test('an empty training Table recovers through the same project List only',async()=>{
   const sample=samples.launch;

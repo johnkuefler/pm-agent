@@ -112,3 +112,42 @@ test('operator route rejects ambient auth, plaintext and arbitrary instructions'
   assert.equal(data.secret,undefined);
   assert.deepEqual(calls,[{op:'connections',action:'status'}]);
 });
+
+test('an in-flight sign-in cannot attach a session or challenge to a paused or replaced account',async t=>{
+  const {store,save}=setup(t),id='teamwork';
+  for(const change of ['pause','save'])for(const result of ['session','challenge']){
+    const started=Promise.withResolvers(),late=Promise.withResolvers();
+    let closed=0,opened=0;
+    const api=connections(store,()=>{started.resolve();return late.promise;},async()=>{
+      opened++;
+      return {perform:async()=>({view:'List'}),close:async()=>{}};
+    });
+    await api.manage(save());
+    const attempt=api.manage({action:'test',id});
+    await started.promise;
+    await api.manage(change==='save'?save():{action:change,id});
+    const expected=store.read();
+    late.resolve(result==='session'?{session:{old:true}}:{verify:()=>assert.fail(),close:async()=>{closed++;}});
+    await assert.rejects(attempt,/changed/);
+    assert.deepEqual(store.read(),expected);
+    assert.equal(opened,0);
+    assert.equal(closed,result==='challenge'?1:0);
+    await api.manage({action:'remove',id});
+  }
+});
+test('a paused connection drops a late opening frame and closes its training session',async t=>{
+  const {store,save}=setup(t),started=Promise.withResolvers(),late=Promise.withResolvers();
+  let closed=0;
+  const api=connections(store,()=>assert.fail(),async()=>({
+    perform:()=>{started.resolve();return late.promise;},signedOut:()=>false,close:async()=>{closed++}
+  }));
+  await api.manage(save());
+  const entries=store.read();entries.teamwork.session={old:true};store.write(entries);
+  const opening=api.open('learn');
+  await started.promise;
+  await api.manage({action:'pause',id:'teamwork'});
+  late.resolve({view:'List'});
+  await assert.rejects(opening,/changed/);
+  assert.equal(store.read().teamwork.state,'paused');
+  assert.equal(closed,1);
+});

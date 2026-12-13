@@ -67,20 +67,23 @@ test('fresh exercise per replay, discard data on teardown and reject stale contr
   assert.equal(closed,2);assert.equal(assets.size,0);
 });
 test('practice replays setup invisibly, verifies real effects, stops on revocation or divergence',async()=>{
-  for(const mode of ['ok','stale','no effect','revoked','only pointing','partial']){
+  for(const mode of ['ok','stale','late','no effect','revoked','only pointing','partial']){
+    const controller=new AbortController();
     let round=0,value='';
     const actions=[{...action,setup:true,control:1}, {...action,control:1,value:'Review draft'},point];
     if(mode==='only pointing')actions.splice(0,2);
     if(mode==='partial')actions.splice(2,1,{verb:'unsupported'});
-    const execute=()=>practice({source:{url},signal:AbortSignal.timeout(2000),current:()=>mode!=='revoked',
+    const execute=()=>practice({source:{url},signal:controller.signal,current:()=>mode!=='revoked',
       safe:s=>typeof s==='string',ask:async()=>actions.shift(),rpc:async cmd=>{
         if(cmd.op==='studioOpen'){round++;value='';}
         else if(cmd.action.verb==='type'){
           assert.equal(cmd.action.x,52);
           if(mode!=='no effect')value=mode==='stale'&&round===2?'wrong':cmd.action.value;
         }
+        if(mode==='late'&&round===2&&cmd.action?.verb==='point')controller.abort();
         return {revision:'view'+value,still:'/9j/'+value,controls:[{type:'text',x:52,y:93,value}]};
       }});
+    if(mode==='late'){await assert.rejects(execute(),{name:'AbortError'});continue;}
     if(mode==='stale'){await assert.rejects(execute(),/replay/);continue;}
     const clips=await execute();
     if(mode!=='ok'){assert.equal(clips,undefined);continue;}

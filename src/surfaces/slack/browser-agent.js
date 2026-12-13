@@ -57,12 +57,11 @@ function browserAgent({get,financial,ask=inspect}){
       selected,{intent:choice(['read','priority','form','unsupported']),to:choice(priority)});
     if(intent==='priority'){
       if(space!=='launch'||!/\b(?:check the contact form|41936171|training (?:sample )?task)\b/i.test(request)||
-        !/\bpriority\b/i.test(request)||!priority.includes(to)||!(to==='none'?/\b(clear|remove|none|no)\b/i:new RegExp('\\b'+to+'\\b','i')).test(request)||
-        !await allowed(member,space,true))return {text:denied};
+        !/\bpriority\b/i.test(request)||!priority.includes(to)||!(to==='none'?/\b(clear|remove|none|no)\b/i:new RegExp('\\b'+to+'\\b','i')).test(request))return {text:denied};
     }else if(intent==='form'){
       if(urls?.length!==1||!/\b(submit|send|post)\b/i.test(request))return {text:denied};
     }else if(intent!=='read')return {text:denied};
-    await check();
+    await check(space,intent==='priority');
     let screen=await rpc(space?{op:'open',space}:{op:'webStart',urls});
     if(space)show('working',0,'Teamwork training',screen);
     if(intent==='priority'){
@@ -127,7 +126,7 @@ function browserAgent({get,financial,ask=inspect}){
       const chosen=choices.find(o=>o.index===next);
       if(!chosen)throw Error('Unobserved action');
       previous.push(space?chosen.label:observation);
-      await check();
+      await check(space);
       screen=await rpc(space?{op:'act',label:chosen.label,capture:false}:{op:'webNext',index:next});
       if(space)show('working',step+1,chosen.label,screen);
     }

@@ -145,7 +145,11 @@ function browserTasks({store,access,bridge,bind,authorized,queue,financial,get,a
       if(!bridge?.ready())return {text:'My browser is busy or offline. Nothing was sent. Please try a fresh request shortly.'};
       return await bridge.run(async(rpc,show=()=>{})=>{
         if(args.code)return commit(job,rpc,show);
-        const check=()=>current(origin,args.digest);
+        const check=async(space,write=false)=>{
+          const [,staff]=await Promise.all([current(origin,args.digest),member(origin)]);
+          if(!staff||staff.person?.id!==actor.person?.id||
+            (space&&!await agent.allowed(staff,space,write)))throw Error('Grant changed');
+        };
         const result=await agent.prepare({request,member:actor,rpc,show,check});
         if(result.plan)return propose(result.plan,origin,args.digest);
         return result;
@@ -157,6 +161,12 @@ function browserTasks({store,access,bridge,bind,authorized,queue,financial,get,a
       await current(job.origin,job.args.digest);
       const actor=await member(job.origin),result=job.result;
       if(!actor||financial(result?.text||''))return false;
+      if(job.args.code){
+        const p=await store.read(key(job.args.code));
+        if(!p?.approval||p.id!==fingerprint(p)||!same(p.origin,job.origin)||!same(p.approval,job.origin)||
+          p.digest!==job.args.digest||p.origin.request_ts!==job.origin.request_ts)return false;
+        await current(p.approval,p.proof);
+      }
       if(result?.proposal){
         const proposal=await store.read(key(result.proposal));
         if(!active(proposal,now())||proposal.state!=='pending'||!same(proposal.origin,job.origin))return false;
