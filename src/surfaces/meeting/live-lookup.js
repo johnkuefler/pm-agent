@@ -13,7 +13,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   let transcriptRevision;
   let history = [], historyRevision;
   const seen = new Set();
-  let spoken='', spokenRevision, preface, freshReply=true;
+  let spoken='', spokenRevision, preface, freshReply=true, previous;
   function delivered(event){
     if(!available() || typeof event.delta!=='string')return;
     const revision=scopeNow()?.revision;
@@ -25,10 +25,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   function context(){
     const revision=scopeNow()?.revision;
     if(!revision)return;
-    const prior=historyRevision===revision && history.at(-1);
-    const reply=spokenRevision===revision && spoken;
+    const exchange=previous?.revision===revision && previous;
+    const prior=!exchange?.native && historyRevision===revision && history.at(-1);
+    const question=exchange?.question || prior?.question;
+    const reply=exchange?.reply || (spokenRevision===revision && spoken);
     return {topic:prior?.roundup?'updates':prior?.discussion?'discussion':prior?.briefTurn?'client':undefined,
-      previousQuestion:prior?.question && !financial(prior.question)?prior.question.slice(-300):undefined,
+      previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};
   }
   function cancel() {
@@ -36,7 +38,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     words = '';
     lastEnd = -1;
     transcriptRevision = undefined;
-    spoken='';preface=null;
+    spoken='';preface=null;previous=undefined;
   }
   function stopPending() {
     clearTimeout(timer);
@@ -53,8 +55,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       else if (words && !words.endsWith(' ')) words+=' ';
       return;
     }
-    stopPending();
     const revision = scopeNow()?.revision;
+    // The voice model can answer without a lookup. Pair its reply with the
+    // actual question before another caption or acknowledgment replaces it.
+    if(!freshReply && spoken.trim() && spokenRevision===revision && transcriptRevision===revision){
+      previous={revision,question:words.trim(),reply:spoken,native:!turnDelivery?.submitted};
+    }
+    stopPending();
     const gap = event.start_ms - lastEnd;
     freshReply=true;
     // Speech recognition may close a segment after "Look it up in Confluence."
@@ -67,6 +74,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     received=now();
     lastEnd = event.end_ms;
   }
+  function lookupHistory(decision,revision){
+    if(historyRevision!==revision)return [];
+    // Immediate references to a conversational reply have no source to reopen.
+    // The model can still refer back to an earlier topic in the conversation.
+    if(previous?.revision===revision && previous?.native && decision?.focus==='last')return [];
+    return history;
+  }
   // A provider acknowledgment need not include a delegation. Reuse the acoustic turn
   // assessment without holding the floor or starting a second lookup for the same speech.
   function classified(decision) {
@@ -77,7 +91,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       clearTimeout(timer);
       return;
     }
-    const prior=historyRevision===transcriptRevision && history.at(-1);
+    const prior=lookupHistory(decision,transcriptRevision).at(-1);
     const local=decision.route==='this_meeting'||decision.route==='local_date'||(decision.route==='followup'&&prior?.discussion);
     if(local || isDirect() && (['brief','history','knowledge','roundup'].includes(decision.route) ||
       (decision.route==='followup' && (prior?.roundup||prior?.sources?.length||prior?.briefTurn||prior?.confirmClient))))
@@ -135,7 +149,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       return;
     }
     const route=decision?.route;
-    const prior=historyRevision===revision && history.at(-1);
+    const relevant=lookupHistory(decision,revision);
+    const prior=relevant.at(-1);
     const isDiscussion = discussion && recap && (route==='this_meeting'||(route==='followup' && prior?.discussion));
     const dateAnswer = route==='local_date' && require('../../lib/scheduling').agencyDateLabel();
     const continuing=prior?.roundup && (route==='followup' || ['verify','citation','another'].includes(decision?.detail));
@@ -166,7 +181,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (historyRevision !== revision) history = [];
       historyRevision = revision;
       const organization=['agency','onboard'].includes(decision?.move) && !roundup && route!=='followup' && !decision?.sources?.includes('wiki');
-      const resolved = isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, history.at(-1),decision);
+      const resolved = isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, prior,decision);
       // One-pass reads often finish just after 1.5s. An acknowledgment
       // queued ahead of a ready answer adds an entire extra spoken turn.
       progressTimer = setTimeout(() => {
@@ -174,12 +189,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         say('Let me check that for you.');
       }, progressMs);
       progressTimer.unref?.();
-      const result = isDiscussion ? await recap(question, discussion(), history, signal)
+      const result = isDiscussion ? await recap(question, discussion(), relevant, signal)
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
-        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true, roundup,route,decision,
+        : await answer({ question: resolved.question, history:relevant, scopeNow, signal, spoken: true, roundup,route,decision,
           ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
@@ -202,6 +217,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       const spoken=spokenText(result.text);
       say(spoken);
       submitted = true;
+      delivery.submitted = true;
       status = 'submitted';
       submittedAt = now();
       onSubmitted?.(spoken,result.sourceMismatch);
