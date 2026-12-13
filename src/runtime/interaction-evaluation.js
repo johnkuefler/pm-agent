@@ -12,7 +12,7 @@ const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 
 // Event times belong to the originating request or closed voice transport.
 // Only counters cross the rolling report boundary.
-function measure(rows, jobs, lookups, voice, at) {
+function measure(rows, jobs, lookups, voice, at, spoken=[]) {
   const daily = {}, hours = {};
   const end = bucket(at);
   const capped = rows.length >= 250 || (jobs.length >= 100 && time(jobs.at(-1).created_at) >= at-24*hour);
@@ -91,6 +91,10 @@ function measure(rows, jobs, lookups, voice, at) {
     if (a.respectedPermissions === 'no') add('permissionConcerns');
     if (a.appropriateTone === 'no' || a.respectedEnding === 'no' || a.unwantedOffer === 'yes') add('socialConcerns');
   }
+  for (const sample of spoken) {
+    const add=record(sample.at);
+    for (const key of sample.counts) add(key);
+  }
   for (const v of voice) {
     const add = record(v.at ?? v.expires-24*hour);
     if (Number.isSafeInteger(v.onsetSamples)) add('trackedTurns',count(v.turns));
@@ -114,8 +118,8 @@ function measure(rows, jobs, lookups, voice, at) {
 
 // Replace closed hours while their underlying receipts can still change.
 // Never sum overlapping 24-hour snapshots or backfill a truncated hour.
-async function evaluate(store, rows, jobs, lookups, voice, at) {
-  const {daily,hours,end,capped} = measure(rows,jobs,lookups,voice,at);
+async function evaluate(store, rows, jobs, lookups, voice, at, spoken=[]) {
+  const {daily,hours,end,capped} = measure(rows,jobs,lookups,voice,at,spoken);
   const {value} = await store.update(historyKey, prev => {
     if (prev?.at > at) return null;
     const bins = {...prev?.bins,...hours};

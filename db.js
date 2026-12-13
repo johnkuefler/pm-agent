@@ -523,6 +523,15 @@ async function upsertTranscript(botId, ended, transcript) {
     [botId, ended || null, JSON.stringify(arr), arr.length]
   );
 }
+// Read only recent two-sided call metadata until the reviewer has capacity.
+async function recentVoiceCalls(at) {
+  const {rows} = await q(
+    `SELECT bot_id, ended, updated_at::text AS revision FROM ${DB_SCHEMA}.transcripts
+     WHERE ended BETWEEN $1 AND $2 AND transcript @> '[{"is_assistant":true}]'::jsonb
+     ORDER BY ended DESC, bot_id LIMIT 51`, [new Date(at-86400000),new Date(at)]);
+  return rows;
+}
+
 async function listTranscripts() {
   const { rows } = await q(
     `SELECT bot_id, ended, utterance_count, updated_at,
@@ -756,7 +765,7 @@ module.exports = {
   loadAllMarkers, replaceAllMarkers, applyMarkerChanges,
   loadAllSlackThreads, replaceAllSlackThreads, applySlackThreadChanges,
   upsertSlackConversationAudit, updateSlackConversationAudit, listSlackConversationAudit,
-  upsertTranscript, appendTranscript, listTranscripts, getTranscript, deleteTranscript,
+  upsertTranscript, appendTranscript, recentVoiceCalls, listTranscripts, getTranscript, deleteTranscript,
   getState, setState, setStateSerialized, getCompressedState, setCompressedState, deleteState,
   enqueueJob, claimNextQueuedJob, finishJob, interruptRunningJobs, recentJobs,
 };

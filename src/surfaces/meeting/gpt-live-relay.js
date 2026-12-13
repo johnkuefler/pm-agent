@@ -214,6 +214,7 @@ function createGptLiveMeetingRelay({
     transport.direct = session?.direct === true;
     transports.add(transport);
     if (session) {
+      delete session.voiceStartedAt;
       session.voiceClientWs = client;
       session.voiceProviderWs = provider;
     }
@@ -319,6 +320,7 @@ function createGptLiveMeetingRelay({
       if (event.type === 'session.output_audio.delta' && !current()) return;
       if (event.type === 'session.started') {
         transport.ready = true;
+        if (current()) session.voiceStartedAt = Date.now();
         for (const row of session.transcript?.slice(seedLength) || []) lateTranscript(row);
         if (access && [...(session.voiceRoster?.values() || [])].some(p => p.present && p.human)) session.greetHuman();
         publishContext(botId, getContext(botId));

@@ -40,12 +40,21 @@
         if (!r.ok) { content.innerHTML = '<p class="empty">Transcript not found.</p>'; return; }
         const data = await r.json();
         document.getElementById('transcript-detail-title').textContent = data.meeting?.title || 'Transcript: ' + botId;
-        renderUtterances(data.transcript);
+        renderUtterances(data.transcript, data.replyReviews);
         content.insertAdjacentHTML('afterbegin', renderMeetingAssistance(data));
       } catch (e) { content.innerHTML = '<p class="empty">Failed to load transcript.</p>'; }
     }
 
-    function renderUtterances(transcript) {
+    function renderUtterances(transcript, reviews = []) {
+      const labels = {
+        zoomMissed:'Check whether the question was answered',
+        zoomStoppedShort:'Could Nora have checked further?',
+        zoomPromiseOnly:'Check whether Nora delivered the promised result later',
+        zoomNoProgress:'Did the follow-up add detail?',
+        zoomContradiction:'Compare with the speaker’s earlier facts',
+        zoomTone:'Check tone or unsolicited advice'
+      };
+      const flags = new Map(reviews.map(r => [r.index, r.flags.map(k => labels[k]).filter(Boolean)]));
       const content = document.getElementById('transcript-content');
       content.innerHTML = transcript.map((u, i) => `
         <div id="utt-${i}" style="padding: 4px 0; border-bottom: 1px solid var(--surface); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
@@ -53,6 +62,7 @@
             <strong style="color: var(--accent-ink);">${escHtml(u.speaker)}</strong>
             <span style="color: var(--dim); font-size: 11px; margin-left: 8px;">${new Date(u.timestamp).toLocaleTimeString()}</span>
             <div style="color: var(--text-2);">${escHtml(u.text)}</div>
+            ${flags.get(i)?.length ? '<div style="color: var(--warn); font-size: 12px;">Suggested review · '+escHtml(flags.get(i).join(' · '))+'</div>' : ''}
           </div>
           <div style="display: flex; gap: 4px; flex-shrink: 0; padding-top: 2px;">
             <button class="btn btn-success btn-sm" onclick="editUtterance(${i}, '${escHtml(u.speaker).replace(/'/g, "\\'")}', '${escHtml(u.text).replace(/'/g, "\\'")}')">Edit</button>

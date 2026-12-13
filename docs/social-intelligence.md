@@ -71,6 +71,6 @@ Explicit settings belong to the verified Slack user. They are defaults only. A n
 
 ## Operations
 
-Check the existing authenticated `/slack/conversations?quality=1` report. The rolling window is 24 hours, up to 250 Slack rows. Counters are diagnostic signals. Repeated corrections and potential over-replies deserve human review. Only eligible samples have model judgments for tone, initiative, recovery and endings. Unknown ratings are not successes. Voice counts cover observed turns, pauses, yields and quiet decisions, without transcripts. They cannot establish human satisfaction.
+Check the existing authenticated `/slack/conversations?quality=1` report. The rolling window is 24 hours, up to 250 Slack rows. Counters are diagnostic signals. Repeated corrections and potential over-replies deserve human review. Only eligible samples have model judgments for tone, initiative, recovery and endings. Unknown ratings are not successes. Live voice counters cover turns, pauses, yields and quiet decisions. A separate [conversation review](follow-through.md#zoom-conversation-review) checks eligible spoken exchanges after the call. They cannot establish human satisfaction.
 
 Use `NORA_SOCIAL_ENABLED=0` to disable the new optional decisions while investigating a regression. The independent private delivery guard remains active. Review the unit suites for social-brain, private-delivery, slack-thread-turns and meeting-voice-floor, then run the full suite before release.
