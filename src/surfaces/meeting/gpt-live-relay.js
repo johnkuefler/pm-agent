@@ -169,7 +169,7 @@ function createGptLiveMeetingRelay({
     const updateDelivery = content => provider.send(JSON.stringify({ type: 'session.instructions.append',
       delegation_id: null, event_id: crypto.randomUUID(), content }));
     const appraisal = access?.mode === 'conversation' && appraise ? createMeetingAppraisal({
-      classify: input => appraise({ ...input, apiKey }),
+      classify: input => appraise({ ...input, apiKey,context:bridge?.context?.() }),
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
       acoustic:true, settleMs:65,
       onDecision: result => {
@@ -179,7 +179,7 @@ function createGptLiveMeetingRelay({
       publish: (state, openRisk) => transport.expression?.level && updateDelivery('For future replies only: previous delivery state = ' + state
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),
     }) : null;
-    const floor = createVoiceFloor({ current, send: event => client.send(JSON.stringify(event)),
+    const floor = createVoiceFloor({ current, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event), send: event => client.send(JSON.stringify(event)),
       resume:fresh=>appraisal?.resume(fresh), pause:final=>appraisal?.pause(final),
       checkingClose:()=>appraisal?.checkingClose(),
       interrupt: () => updateDelivery('Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
@@ -198,7 +198,7 @@ function createGptLiveMeetingRelay({
     session.resetMeetingAppraisal = resetVoice;
     const bridge = access?.bridge({ available: current, direct: session.direct === true,
       onSubmitted: floor.submitted,
-      appraisal: () => appraisal?.decision(),
+      appraisal: () => appraisal?.decision(), resolve:()=>appraisal?.resolve(),
       discussion: () => canCatchUp() ? liveDiscussion(session, financial, access?.allowTranscript) : '',
       send: event => provider.send(JSON.stringify(event)) });
     const greetHuman = async () => {

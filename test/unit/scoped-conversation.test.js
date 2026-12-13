@@ -30,7 +30,7 @@ test('DMs and mentioned threads resume after restart, with no cross-thread or re
     answer:async ({history,question})=>{answers.push({history,question});return {text:'Documented answer',sources:[]};} });
   const base={user:'A',channel:'C',channel_type:'channel',type:'message'};
   let handler=make();
-  const send=e=>handler.inbound(...signed({...base,...e}));
+  const send=(e,appraisal)=>handler.inbound(...signed({...base,...e}),false,appraisal);
   await send({text:'unrelated',ts:'1'});
   await send({type:'app_mention',text:'<@BOT> How does approval work?',ts:'2'});
   handler=make();
@@ -46,7 +46,7 @@ test('DMs and mentioned threads resume after restart, with no cross-thread or re
   await send({channel:'D',channel_type:'im',text:'Hi',ts:'6'});
   await send({channel:'D',channel_type:'im',text:'Who approves?',ts:'7'});
   assert.equal(answers.at(-1).history.at(-1).question,'Hi');
-  await send({channel:'D',channel_type:'im',text:"let's talk",ts:'8'});
+  await send({channel:'D',channel_type:'im',text:"let's talk",ts:'8'},{route:'meet_now'});
   assert.equal(commands.length,1);
   assert.equal(commands[0][0].direct,true);
   await send({user:'B',channel:'D2',channel_type:'im',text:'secret?',ts:'9'});

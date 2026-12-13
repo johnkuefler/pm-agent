@@ -9,18 +9,15 @@ function pcmLevel(pcm) {
 
 // ASR is a hint about syntax, never a substitute for measured silence. A late
 // transcript must not reopen a turn that was already released.
-function pauseFor(words, fallback) {
-  const tail = words.trim().toLowerCase().replace(/[.,!…]+$/, '');
-  if (/\b(?:let me (?:think|see|finish)|give me (?:a (?:second|moment)|a sec)|hang on|hold on|one second|i'm thinking)$/.test(tail)) return 3500;
-  if (/\b(?:um+|uh+|erm+|and|or|but|because|if|so|then|the|a|to|with|for|about|like|actually|first|second|third|next up|number (?:one|two|three))$/.test(tail)
-    || /(?:\b(?:first|second|firstly|secondly|number (?:one|two))[, :]|\b(?:two|three|four|[234]) (?:things|questions|items)\b)/.test(tail) && !/[?]$/.test(tail)) return 2200;
-  if (tail.endsWith('?')) return 820;
-  return fallback;
+function pauseFor(words, fallback, detail) {
+  if(detail==='thinking')return 3500;
+  if(detail==='unfinished')return 2200;
+  return words.trim().endsWith('?') ? 820 : fallback;
 }
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose, interrupt, now = Date.now, pauseMs = 1080 }) {
+function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume, pause, checkingClose, interrupt, now = Date.now, pauseMs = 1080 }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
@@ -61,6 +58,7 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
     if (!current()) return;
     send(event);
     review.delivered(event,audible);
+    if(event.type==='session.output_transcript.delta')delivered?.(event);
     if (!audible) return;
     lastDelivery = now();
     // Count first audible relay output, including the caller's measured pause.
@@ -114,7 +112,7 @@ function createVoiceFloor({ send, current, endTurn, resume, pause, checkingClose
     // The two streams aren't frame-aligned. A candidate beginning on the
     // caller's final syllable is intact. Continuing human speech supersedes it.
     if (voiced && onset !== null && inputMs - quietMs - onset > 220) discard();
-    const normal = holding ? pauseFor(words, pauseMs) : pauseMs;
+    const normal = holding ? pauseFor(words, pauseMs, appraisal?.()?.detail) : pauseMs;
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
       // Count the pause even if the caller continues and finishes with a question.

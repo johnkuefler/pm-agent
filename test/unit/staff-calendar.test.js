@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { calendarAuth, digest, scopes } = require('../../src/integrations/requester-calendar-auth');
 const { staffCalendar } = require('../../src/integrations/staff-calendar');
-const { createStaffScheduling, calendarIntent } = require('../../src/surfaces/slack/staff-calendar');
+const { createStaffScheduling } = require('../../src/surfaces/slack/staff-calendar');
 
 function memory() {
   const rows = new Map();
@@ -120,30 +120,10 @@ test('second requester moves their event only into newly free time and cannot ed
   }
 });
 
-test('duration-first requests route to calendar availability without calendar keywords', () => {
-  for (const request of [
-    'Find me 15 minutes free tomorrow morning',
-    'Got 15 minutes for me tomorrow morning?',
-    'Can you hold that slot for a quick QA sync, just me?',
-    'Do we have half an hour on Friday?',
-    'Can you find me 15 minutes free tomorrow morning for kickoff prep?',
-    'Find us 30 mins next week',
-    'Find me an hour with Gracie on Friday',
-    'Could you find me half an hour available this afternoon?',
-  ]) assert.equal(calendarIntent(request), true, request);
-  for (const request of [
-    'Find me 15 minutes of kickoff footage',
-    'Got 15 minutes of kickoff footage?',
-    'We spent 15 minutes free writing yesterday',
-    'Find me 15 minutes free parking downtown',
-    'Find me 15 minutes free tomorrow for a Teamwork task',
-  ]) assert.equal(calendarIntent(request), false, request);
-});
-
+// Natural-language routing cases run in the provider evaluation.
+const appraised=require('../helpers/appraised');
 test('Slack examples route, a private proposal needs the same requester, and repeats cannot write twice', async () => {
-  for (const text of ["what's on my calendar tomorrow?",'when are we both free?', 'find me a time with Joan',
-    'can you book a meeting?', 'move our kickoff to Friday', 'please cancel our sync']) assert.ok(calendarIntent(text),text);
-  assert.equal(calendarIntent('Move the Teamwork task to Friday'),false);
+
   let commits = 0;
   const api = { listTool: { definition:{name:'calendar_list_events'},execute:async()=>({events:[{id:'event'}]}) },
     busyTool:{definition:{name:'calendar_get_free_busy',input_schema:{properties:{}}}}, proposal:async()=>({action:'cancel',description:'Cancel “Fixture”',interactionRef:'one'}),
@@ -156,22 +136,23 @@ test('Slack examples route, a private proposal needs the same requester, and rep
       return {response:{data:{content:[]}}};
     }});
   let tick = 0;
-  const msg = (text,user='A',type='im') => feature.handle({text,user,channel:'D',channel_type:type,type:'message',ts:String(++tick)},{});
+  const msg = async (text,user='A',type='im',route='calendar_edit',detail) =>
+    feature.handle(await appraised({text,user,channel:'D',channel_type:type,type:'message',ts:String(++tick)},route,detail),{});
   assert.equal(await msg('what’s on my calendar?','A','mpim'),null);
   assert.match(await msg('what’s on my calendar?','guest'),/verify/);
   assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
-  assert.match(await msg('Same time every other week'),/one occurrence/);
-  assert.equal(await msg('yes'),null);
+  assert.match(await msg('Same time every other week','A','im','followup','series'),/one occurrence/);
+  assert.equal(await msg('yes','A','im','followup'),null);
   assert.equal(commits,0);
-  assert.match(await msg('Book a QA sync every other Friday at noon'),/whole series/);
+  assert.match(await msg('Book a QA sync every other Friday at noon','A','im','calendar_book','series'),/whole series/);
   assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
-  assert.equal(await msg('actually move the Teamwork task to Monday'),null);
-  assert.equal(await msg('yes'),null);
+  assert.equal(await msg('actually move the Teamwork task to Monday','A','im','task_work'),null);
+  assert.equal(await msg('yes','A','im','followup'),null);
   assert.equal(commits,0);
   assert.match(await msg('cancel our meeting'),/Reply.*confirm/);
-  assert.equal(await msg('yes','B'),null);
+  assert.equal(await msg('yes','B','im','followup'),null);
   assert.equal(commits,0);
-  assert.match(await msg('yes'),/Canceled/);
+  assert.match(await msg('yes','A','im','followup'),/Canceled/);
   assert.equal(commits,1);
 });
 
@@ -196,9 +177,9 @@ test('holding the offered slot can prepare a booking even when part of the searc
       return {response:{data:{content:[]}}};
     }});
   let ts=0;
-  const send=text=>service.handle({text,type:'message',channel_type:'im',user:'B',channel:'D',ts:String(++ts)},{});
-  assert.match(await send('Got 15 minutes for me tomorrow morning?'),/15 minutes free/);
-  assert.match(await send('Can you hold that slot for a QA sync, just me?'),/Book.*Reply.*confirm/);
+  const send=async(text,route='followup')=>service.handle(await appraised({text,type:'message',channel_type:'im',user:'B',channel:'D',ts:String(++ts)},route),{});
+  assert.match(await send('Got 15 minutes for me tomorrow morning?','calendar_read'),/15 minutes free/);
+  assert.match(await send('Can you hold that slot for a QA sync, just me?','calendar_book'),/Book.*Reply.*confirm/);
   assert.match(await send('Never mind.'),/left the meeting/);
   assert.equal(proposed,1);
 });
@@ -254,8 +235,8 @@ test('a corrected calendar window preserves duration and guests across a busy fi
       await tools.busy(search);
       return {response:{data:{content:[]}}};
     }});
-  const msg=(text,ts,user='A')=>service.handle({text,ts,user,type:'message',channel:'D',channel_type:'im'},{});
-  assert.match(await msg('Find me 15 minutes free Monday morning','1'),/15-minute/);
+  const msg=async(text,ts,user='A',route='followup')=>service.handle(await appraised({text,ts,user,type:'message',channel:'D',channel_type:'im'},route),{});
+  assert.match(await msg('Find me 15 minutes free Monday morning','1','A','calendar_read'),/15-minute/);
   assert.equal(await msg('Actually I meant Tuesday afternoon','2','B'),null);
   assert.match(await msg('Actually I meant Tuesday afternoon','3'),/15-minute/);
   assert.equal(reads.length,2);

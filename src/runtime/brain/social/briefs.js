@@ -1,10 +1,8 @@
 'use strict';
 const {enabled,guidance}=require('./policy');
-// Preserve explicit meeting-prep commands for the existing briefing service.
-const isPrep=q=>enabled() && /\b(?:get (?:me|us) ready for|help (?:me|us) (?:get ready|prep(?:are)?) for|prep(?:are)? (?:me |us )?for|before (?:my|our|the|a) (?:next )?(?:call|meeting|check-in)|talking points for|meeting prep)\b/i.test(q);
-function briefGuidance(q) {
+function briefGuidance(q,prep) {
   if(!enabled())return '';
-  if(isPrep(q))return guidance.prep+' Use dated notes only as historical evidence. If no meeting is supplied, say you only have project records and identify one documented discussion point. Give two short sentences. Cite only the one or two records used, in refs.';
+  if(prep)return guidance.prep+' Use dated notes only as historical evidence. If no meeting is supplied, say you only have project records and identify one documented discussion point. Give two short sentences. Cite only the one or two records used, in refs.';
   return q ? '' : 'Prefer an explicitly documented blocker or pending decision over routine activity if present. Never infer urgency or a blocker from a deadline alone.';
 }
 function prepEvidence(pages) {
@@ -32,4 +30,4 @@ function riskNote(evidence, summary, last, profile, prep=false, now=Date.now()) 
   return {text:summary.text+' One thing to watch: '+note,
     refs:[...new Set([...summary.refs,i])],warning:marker};
 }
-module.exports={isPrep,briefGuidance,riskNote,prepEvidence};
+module.exports={briefGuidance,riskNote,prepEvidence};

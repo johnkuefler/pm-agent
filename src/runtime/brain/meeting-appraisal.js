@@ -23,8 +23,8 @@ const openingDelivery = [
 
 // One model call supplies event continuity and social judgment. The live
 // voice model already has the delivery policy before any speech arrives.
-async function appraiseMeetingEvent({apiKey,prior,issues=prior?[{anchor:prior}]:[],turn,signal}) {
-  const result=await judge({apiKey,voice:true,signal,dialogue:{recentIssues:issues,latestUtterance:turn}});
+async function appraiseMeetingEvent({apiKey,prior,context,issues=prior?[{anchor:prior}]:[],turn,signal}) {
+  const result=await judge({apiKey,voice:true,signal,dialogue:{context,recentIssues:issues,latestUtterance:turn}});
   return {...result,sameIssue:result.issueIndex>=0};
 }
 
@@ -32,6 +32,14 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   let issues = [], turnContext = [], state = 'steady', words = '', lastEnd = -1;
   let settle, expiry, generation = 0, count = 0, turnCalls = 0;
   const pending=new Set();
+  let latest;
+  function resolve() {
+    if(decision || !words.trim())return Promise.resolve(decision);
+    const revision=generation;
+    clearTimeout(settle);
+    if(lastRequest!==revision)latest=assess(words.trim(),revision);
+    return Promise.resolve(latest).then(()=>revision===generation ? decision : null);
+  }
   function cancel() {
     for(const request of pending)request.abort();
     pending.clear();
@@ -145,7 +153,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if(!settled && (turnCalls || (!clause && words.trim().length<12)))return;
     const revision=generation;
     clearTimeout(settle);
-    settle=setTimeout(()=>void assess(words.trim(),revision),settleMs).unref();
+    settle=setTimeout(()=>{latest=assess(words.trim(),revision);},settleMs).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
   function resume(newTurn) {
@@ -160,7 +168,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   }
   // Reserve the second attempt for sustained silence, never a mid-word gap.
   function pause(final=true) {paused=true;settled=final;schedule();}
-  return {hear,reset,resume,pause,decision:()=>decision,checkingClose:()=>possibleClose && !decision};
+  return {hear,reset,resume,pause,resolve,decision:()=>decision,checkingClose:()=>possibleClose && !decision};
 }
 
 module.exports = { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery };

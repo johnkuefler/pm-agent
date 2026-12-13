@@ -49,15 +49,8 @@ function browserTasks({store,access,bridge,bind,authorized,queue,financial,get,a
   async function handle(e,source,force=false){
     if(e?.channel_type!=='im')return;
     const decisionForTurn=require('./turn').turn(e);
-    if(!force && decisionForTurn && !/^(?:approve|cancel) browser\b/i.test(e.text.trim())){
-      if(decisionForTurn.route!=='browser')return;
-      force=true;
-    }
     const text=e.text||'',input=text.trim(),match=input.match(command);
-    if(!force&&!/^(?:approve|cancel) browser\b/i.test(input)&&!/\b(?:use|using|via|in|with|through|open|from) (?:(?:your|the|a|hosted|web|cloud) ){0,3}browser\b/i.test(input)&&
-      !(/\b(?:look|check|read|compare|review|browse|inspect|open|summarize|find|explain|visit|submit|what|how|which)\b/i.test(input)&&
-      /https:\/\/(?![^/ ]*(?:teamwork\.com|google\.com|zoom\.us|slack\.com|atlassian\.net)(?:\/|\b))/i.test(input))&&
-      !(/\b(?:training task|check the contact form|41936171)\b/i.test(input)&&/\bpriority\b/i.test(input)))return;
+    if(!force && decisionForTurn?.route!=='browser' && !/^(?:approve|cancel) browser\b/i.test(input))return;
     if(e.type!=='message'||!eligible(e)||!signedActor(e,source)||!e.channel.startsWith('D'))return unavailable;
     try{
       const o=await bind({kind:'slack',channel:e.channel,requester:e.user,thread_ts:null},source);

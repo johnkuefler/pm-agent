@@ -10,7 +10,6 @@ const briefKey = id => keyFor('agencybrief',id);
 const {locked,sharedTask}=require('../../integrations/teamwork-visibility');
 const clean = text => String(text || '').replace(/\s+/g,' ').trim();
 const wordMatch = (text, name) => (' '+norm(text)+' ').includes(' '+norm(name)+' ');
-const asksNextDue = q => /\bnext\b.{0,30}\b(?:due|deadline|upcoming)|\b(?:due|coming up) next\b/i.test(q);
 function targetTaskName(question,client) {
   if (!/\b(?:who (?:owns|handles|is assigned)|task|assignee|teamwork)\b/i.test(question))return '';
   if (/\b(?:wiki|confluence|fleet|meeting notes|transcript)\b/i.test(question))return '';
@@ -67,8 +66,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   }
   const safe = x => x && !financial(x);
   const invoke=async (s,n,args,signal)=>decode(await call(s,n,args,signal));
-  async function project(p,signal,question="",target='',prep=false,after=0) {
-    const deadlines = asksNextDue(question);
+  async function project(p,signal,deadlines=false,target='',prep=false,after=0) {
     const today = require('../../lib/scheduling').agencyCalendar(new Date(now())).today;
     const yesterday = new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
     const window = deadlines ? '&includeCompletedTasks=false&orderBy=taskduedate&orderMode=asc&dueAfter=' + yesterday : '';
@@ -265,8 +263,8 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       }
       return {sections,missing:[...missing]};
     },
-    async currentSections(sections,client,signal,question,pointer) {
-      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,question,pointer ? norm(pointer.title) : targetTaskName(question,client)) : s));
+    async currentSections(sections,client,signal,question,pointer,detail) {
+      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,detail==='deadline',pointer ? norm(pointer.title) : targetTaskName(question,client)) : s));
     },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
@@ -279,4 +277,4 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       return {...b,status:briefState(b,now()),sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};
     }};
 }
-module.exports={agencyBriefs,briefState,meetingClient,briefKey,registryKey,matchClient,locked,asksNextDue,targetTaskName};
+module.exports={agencyBriefs,briefState,meetingClient,briefKey,registryKey,matchClient,locked,targetTaskName};

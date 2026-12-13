@@ -9,7 +9,7 @@ const {plan,socialPreference}=require('../../src/runtime/brain/social/policy');
 const {socialReply,participation}=require('../../src/runtime/brain/social/participation');
 const {voiceTurn,opening}=require('../../src/runtime/brain/social/voice');
 const {riskNote}=require('../../src/runtime/brain/social/briefs');
-const {agencyDelivery,asksBrief}=require('../../src/runtime/brain/agency-delivery');
+const {agencyDelivery}=require('../../src/runtime/brain/agency-delivery');
 const {workingMemory}=require('../../src/surfaces/slack/working-memory');
 const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
 const {report}=require('../../src/runtime/interaction-quality');
@@ -161,13 +161,12 @@ test('current brief highlights a blocked record once and never infers one from d
 });
 test('meeting preparation uses only authorized evidence and checks attendance before release',async()=>{
   const q='prep me for the Maple Grove call';
-  assert.ok(asksBrief(q));
-  assert.equal(asksBrief('book a meeting before my call'),false);
+  assert.equal(require('../../src/runtime/brain/agency-delivery').briefIntent({route:'calendar_book'}).asking,false);
   let attend=true;
   const service=agencyDelivery({briefs:{read:async()=>({sections:[{type:'teamwork',key:'1'}],meetings:[{}]})},
     history:{linked:async()=>true,pages:async()=>[{type:'meeting',key:'xyz',title:'Review',url:'https://example.test'}],allowed:async()=>attend},
     synthesize:async(_,s)=>{assert.equal(s[0].type,'meeting');return {text:'Unresolved decision',refs:[0]};}});
-  const ask=()=>service.respond(q,{id:'1'},async()=>({staff:true,users:['U1']}));
+  const ask=()=>service.respond(q,{id:'1'},async()=>({staff:true,users:['U1']}),null,null,{detail:'prepare'});
   assert.equal((await ask()).sources.length,1);
   attend=false;
   assert.doesNotMatch((await ask()).text,/Unresolved/);
@@ -199,7 +198,7 @@ test('citation failure gives a verified task only if the audience still qualifie
     {type:'teamwork',key:'1',title:'Campaign',text:'Check draft | active',url:'https://example.test'}
   ]})},synthesize:async()=>{throw new Error('invalid_citations')}});
   let reads=0;
-  const ask=()=>service.respond('prep me for the launch call',{id:'1'},async()=>({staff:++reads<=2}));
+  const ask=()=>service.respond('prep me for the launch call',{id:'1'},async()=>({staff:++reads<=2}),null,null,{detail:'prepare'});
   const result=await ask();
   assert.match(result.text,/Check draft/);
   assert.equal(result.sources.length,1);

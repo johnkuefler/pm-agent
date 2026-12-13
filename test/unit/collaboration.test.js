@@ -179,9 +179,9 @@ test('only the original requester can confirm a delivered task preview while it 
     due_date: '2026-12-11', assignee_ids: ['3'], estimate_minutes: 20 };
   const handle = scopedTasks({ store, financial: () => false, post: async () => ({ data: { content: [{ type: 'text', text: JSON.stringify(fields) }] } }),
     identity: async user => { verified++; return { id: user, deleted: true }; } });
-  const turn = (user, text) => handle({ origin: { ...origin, user }, scopeNow, text,
+  const turn = (user, text,route) => handle({ decision:{route}, origin: { ...origin, user }, scopeNow, text,
     publish: async msg => { messages.push(msg); return { ok: true }; } });
-  await turn('U', 'Create a task');
+  await turn('U', 'Create a task','new_task');
   assert.match(messages.at(-1), /Create this task/);
   assert.equal(await turn('someone-else', 'yes'), false); assert.equal(verified, 0);
   await turn('U', 'yes'); assert.equal(verified, 1); assert.match(messages.at(-1), /verify the requester/);
@@ -189,8 +189,8 @@ test('only the original requester can confirm a delivered task preview while it 
   assert.equal(await turn('U', 'yes'), false); assert.equal(verified, 1);
 });
 test('natural meeting commands and controls expose only guest URLs', () => {
-  assert.equal(meetingIntent('let’s talk through it.').mode, 'conversation');
-  assert.equal(meetingIntent('take notes on this call: https://zoom.us/j/123456789').mode, 'listen');
+  assert.equal(meetingIntent('let’s talk through it.',false,{route:'meet_now'}).mode, 'conversation');
+  assert.equal(meetingIntent('take notes on this call: https://zoom.us/j/123456789',false,{route:'take_notes'}).mode, 'listen');
   assert.equal(meetingIntent('join https://zoom.us/j/123456789 --listen', true).mode, 'listen');
   assert.equal(meetingIntent('https://zoom.us/j/123456789'), null);
   assert.equal(meetingIntent('join https://zoom.us/s/123456789?zak=host', true), null);
@@ -281,7 +281,7 @@ test('a restricted wiki hit cannot hide a permitted page or be cited in an answe
 });
 
 test('client wiki access questions describe only the grants for the current destination', async () => {
-  const result = await answerKnowledge({ question: 'Can you read another client’s private wiki from this DM?',
+  const result = await answerKnowledge({ decision:{detail:'access'},  question: 'Can you read another client’s private wiki from this DM?',
     scopeNow: () => slackScope(cfg, origin), financial: () => false,
     post: () => assert.fail('permissions do not require a model or provider call') });
   assert.match(result.text, /Policy/);
@@ -292,7 +292,7 @@ test('Slack Confluence questions read fixed grants alongside site search and cor
   const catalog = { guide: { type: 'confluence', pageId: '12', title: 'Kickoff guide' },
     site: { type: 'confluence', entireSite: true }, tasks: { type: 'teamwork' } };
   let attempts = 0;
-  const result = await answerKnowledge({ question: 'What should we prepare for kickoff according to Confluence?',
+  const result = await answerKnowledge({ decision:{sources:['confluence']},  question: 'What should we prepare for kickoff according to Confluence?',
     scopeNow: () => ({ revision: 'current', resources: Object.keys(catalog), catalog }), financial: () => false,
     lookup: async (_scope, args) => {
       assert.deepEqual(args, { resource: 'guide', documentId: 'record' });
@@ -315,21 +315,22 @@ test('rapid follow-ups use the current workflow even before an answer has been d
   let record;
   const c = scopedConversations({ scope: () => slackScope(cfg, origin), now: () => 1000,
     store: { read: async () => record, update: async (_, fn) => { record = fn(record) || record; } } });
-  const route = (ts,text) => c.knowledgeTurn(origin, { ts: String(ts), type: 'message', text });
-  assert.equal(await route(10, 'How do we kick off a client?'), true);
+  const route = async(ts,text,intent='followup') => c.knowledgeTurn(origin,
+    await require('../helpers/appraised')({ts:String(ts),type:'message',text},intent));
+  assert.equal(await route(10, 'How do we kick off a client?','knowledge'), true);
   assert.equal(await route(10.5, 'And who sends the calendar invite? Does that same page say?'), true);
   assert.equal(await route(11, 'And who owns that?'), true);
-  assert.equal(await route(12, 'Can you make the notes a subtask of my handoff review?'), false);
+  assert.equal(await route(12, 'Can you make the notes a subtask of my handoff review?','task_work'), false);
   assert.equal(await route(13, 'What does it show now?'), false);
-  await route(9, 'Which handbook page?');
+  await route(9, 'Which handbook page?','knowledge');
   assert.equal(await route(14, 'And now?'), false);
-  assert.equal(await route(15, 'What is our process for onboarding?'), true);
+  assert.equal(await route(15, 'What is our process for onboarding?','knowledge'), true);
   assert.equal(await route(16, 'Yes'), true);
 });
 
 test('a short follow-up re-reads only previous citations still granted to this audience', async () => {
   const lookupCalls = [];
-  const result = await answerKnowledge({ question: 'And which part matters most?', scopeNow: () => slackScope(cfg, origin),
+  const result = await answerKnowledge({ decision:{route:'followup'},  question: 'And which part matters most?', scopeNow: () => slackScope(cfg, origin),
     financial: () => false, history: [{ sources: [['wiki','page.md'],['private','secret.md']] }],
     lookup: async (_s, args) => { lookupCalls.push(args); return { ...args, title: 'Guide', content: 'Confirm the brief.', url: 'https://agency.example/guide' }; },
     post: async (_u, body) => {
@@ -342,17 +343,9 @@ test('a short follow-up re-reads only previous citations still granted to this a
   assert.equal(result.sources[0].title, 'Guide');
 });
 
-test('live Teamwork task titles cannot turn read or write requests into handbook questions', () => {
-  const { isTeamworkRecordQuestion, deniesTeamworkCapability } = require('../../src/surfaces/slack/scoped-conversation');
-  for (const text of [
-    'Can you check the Teamwork task Review the kickoff notes and tell me what its parent is?',
-    'Is Review the kickoff notes actually under Final handoff review in the dashboard test project now?',
-    'Are my kickoff subtasks done?', 'Show me the open tasks in that project.',
-  ]) assert.equal(isTeamworkRecordQuestion(text), true, text);
-  assert.equal(isTeamworkRecordQuestion('What does our guide say about tasks in Teamwork?'), false);
-  assert.equal(deniesTeamworkCapability("I don't have direct read access to live Teamwork task data."), true);
-  assert.equal(deniesTeamworkCapability("I cannot create or edit tasks in Teamwork."), true);
-  assert.equal(deniesTeamworkCapability('The scheduling guide covers tentative tasks.'), false);
+test('without a model decision, natural language cannot start a call',()=>{
+  assert.equal(meetingIntent("let's talk"),null);
+  assert.equal(meetingIntent('join https://zoom.us/j/123456789'),null);
 });
 
 test('only an explicitly enabled operations handoff can send a knowledge turn back to Slack tools', async () => {
@@ -395,7 +388,7 @@ test('a slow project reader gets a spoken timeout and a slow chat receipt cannot
 
 test('a named Slack wiki question uses the requested vault under the current grants', async () => {
   const catalog = { candles: { type: 'wiki', vault: 'creative-candles' }, other: { type: 'wiki', vault: 'another-client' }, work: { type: 'teamwork' } };
-  const result = await answerKnowledge({ question: 'What does the Creative Candles wiki say sells best?', financial: () => false,
+  const result = await answerKnowledge({decision:{sources:['wiki'],detail:'ranking'}, question: 'What does the Creative Candles wiki say sells best?', financial: () => false,
     scopeNow: () => ({ revision: 'one', resources: Object.keys(catalog), catalog }),
     lookup: async (_, args) => {
       assert.equal(args.resource, 'candles');
@@ -431,7 +424,7 @@ test('a spoken client wiki correction reads the wiki and excludes earlier Teamwo
   } };
   const reads = [];
   const result = await answerKnowledge({
-    spoken: true, question: 'Well, I want you to look in the client wiki, not in Teamwork',
+    decision:{sources:['wiki'],detail:'correction'},spoken: true, question: 'Well, I want you to look in the client wiki, not in Teamwork',
     history: [{ question: 'What is the latest on Code of Silence?', sources: [['p','record']] }],
     scopeNow: () => scope, financial: () => false,
     lookup: async (_scope, args) => {
@@ -450,7 +443,7 @@ test('a spoken client wiki correction reads the wiki and excludes earlier Teamwo
   });
   assert.deepEqual(reads, [{resource:'w',documentId:'work.md'}]);
   assert.equal(result.sources[0].resource, 'w');
-  const denied = await answerKnowledge({ spoken:true, question:'What does their client wiki say?', financial:()=>false,
+  const denied = await answerKnowledge({ decision:{sources:['wiki']},spoken:true, question:'What does their client wiki say?', financial:()=>false,
     scopeNow:()=>({...scope,resources:['p']}), lookup:assert.fail, post:assert.fail });
   assert.match(denied.text, /no shared client wiki/);
 });
@@ -465,7 +458,7 @@ test('misheard client names resolve only within the current meeting grants', () 
   assert.equal(resolveSpokenClient(question,{resources:[],catalog}).question,question);
   assert.ok(resolveSpokenClient(question,{resources:['a','b'],catalog}).ambiguous);
   assert.equal(resolveSpokenClient('Codus Islanders',scope).question,'Codus Islanders');
-  const unclear = resolveSpokenClient("What's going on with Kotas Isle?",scope);
+  const unclear = resolveSpokenClient("What's going on with Kotas Isle?",scope,null,{route:'brief'});
   assert.equal(unclear.confirmClient, 'Code of Silence');
   assert.equal(resolveSpokenClient('yes',scope,unclear).question,"What's going on with Code of Silence?");
   assert.equal(resolveSpokenClient('yes',{resources:[],catalog},unclear).question,'yes');
@@ -484,9 +477,11 @@ test('a direct wiki follow-up gets one read with missing, early or late provider
       return row;
     }};
     const answer = new Promise(resolve => { finish = resolve; });
-    const live = voiceLookup({ bot:mode,store,direct:mode !== 'group',settleMs:10,scopeNow:()=>({revision:'v'}),
+    const decision={route:'knowledge',move:'work'};
+    const live = voiceLookup({ appraisal:()=>decision,bot:mode,store,direct:mode !== 'group',settleMs:10,scopeNow:()=>({revision:'v'}),
       available:()=>active, send:e=>sent.push(e),logger:{},answer:async()=>{reads++;begin();return answer;},references:async()=>{} });
     live.hear({type:'session.input_transcript.delta',delta:'Look at their wiki.',start_ms:0,end_ms:1100});
+    live.classified(decision);
     const native = {delegation:{target:'client',id:'native'}};
     if (mode === 'early') void live.delegate(native);
     if (mode === 'muted') active = false;
@@ -513,13 +508,16 @@ test('a direct wiki follow-up gets one read with missing, early or late provider
 test('a direct open-ended update and its follow-up ask for a topic without asserting any activity', async t => {
   const store = (await fixture(t))();
   const spoken = [];
-  const live = voiceLookup({ bot:'check-in', direct:true, settleMs:5, store, scopeNow:()=>({revision:'v'}),
+  let decision;
+  const live = voiceLookup({ appraisal:()=>decision,bot:'check-in', direct:true, settleMs:5, store, scopeNow:()=>({revision:'v'}),
     available:()=>true, canLookup:()=>false, answer:assert.fail, logger:{},
     send:event=>{ if (event.type === 'session.commentary.append') spoken.push(event.content); } });
   t.after(() => live.cancel());
   for (const [i,text] of ["Hey, what's up?", "Just wondering what's going on recently.", 'Well, what else?',
     'What is going on with the new website?'].entries()) {
     live.hear({type:'session.input_transcript.delta',delta:text,start_ms:i*5000,end_ms:i*5000+800});
+    decision={route:['general','roundup','roundup','brief'][i],move:'work'};
+    live.classified(decision);
     await new Promise(resolve=>setTimeout(resolve,40));
   }
   assert.deepEqual(spoken, Array(2).fill('Is there a client, project, or topic you want an update on?'));
@@ -537,7 +535,8 @@ test('a spoken roundup rereads shared records for both follow-ups and forgets th
     if(result.changed && result.value.status!=='started')finishTurn?.();
     return result;
   }};
-  const live = voiceLookup({bot:'roundup',store:receipts,direct:true,scopeNow:()=>scope,settleMs:5,available:()=>true,
+  let decision;
+  const live = voiceLookup({appraisal:()=>decision,bot:'roundup',store:receipts,direct:true,scopeNow:()=>scope,settleMs:5,available:()=>true,
     send:e=>{if(e.type==='session.commentary.append') spoken.push(e.content);}, references:async()=>{},logger:{},
     answer: opts => answerKnowledge({...opts,financial:()=>false,
       lookup:async (_s,args)=>{reads.push(args.resource);return {...args,title:'Shared work',url:'https://example.com/shared',content:'Review due Friday. Casey owns it.'};},
@@ -549,16 +548,17 @@ test('a spoken roundup rereads shared records for both follow-ups and forgets th
       }})});
   t.after(()=>live.cancel());
   let at=0;
-  async function ask(text) {
+  async function ask(text,route='roundup',detail) {
     const completed = new Promise(resolve => { finishTurn = resolve; });
     const timeout = setTimeout(() => finishTurn(new Error('Lookup did not finish')), 1500);
     live.hear({type:'session.input_transcript.delta',delta:text,start_ms:at,end_ms:at+800});
+    decision={route,detail,move:'work'};live.classified(decision);
     at+=5000;
     const error = await completed;
     clearTimeout(timeout);
     if (error) throw error;
   }
-  await ask("What's going on lately?"); await ask('Who owns that?'); await ask('Where did you see that?');
+  await ask("What's going on lately?"); await ask('Who owns that?','followup','owner'); await ask('Where did you see that?','followup','citation');
   assert.deepEqual(reads,['shared','shared','shared']);
   assert.deepEqual(turns,[undefined,'Review due Friday.']);
   assert.match(spoken.at(-1),/Shared work in Teamwork/);
@@ -581,7 +581,7 @@ test('Zoom roundup uses one current project and never substitutes a different pa
     }};
   const update = await answerKnowledge({...base,question:"What's going on lately?"});
   assert.deepEqual(update.sources.map(s=>s.resource),['fresh']);
-  const follow = await answerKnowledge({...base,question:'Where did you see that?',history:[{roundup:true,sources:[['fresh','record']]}],
+  const follow = await answerKnowledge({...base,decision:{route:'followup',detail:'citation'},question:'Where did you see that?',history:[{roundup:true,sources:[['fresh','record']]}],
     lookup:async (_,args)=>{if(args.resource==='fresh') throw new Error('Unavailable');return base.lookup(_,args);}});
   assert.deepEqual(follow.sources,[]);
   assert.match(follow.text,/couldn’t verify/);
@@ -593,7 +593,7 @@ test('Confluence process questions about client meetings only read the granted C
   for (const question of ['Look it up in our Confluence. Tell me how we kick off a client meeting.',
     'Well, I was talking about asking you to look in our Confluence at how we kick off client meetings.']) {
     const reads = [];
-    const result = await answerKnowledge({spoken:true,question,scopeNow:()=>scope,financial:()=>false,
+    const result = await answerKnowledge({decision:{sources:['confluence']},spoken:true,question,scopeNow:()=>scope,financial:()=>false,
       lookup:async (_scope,args)=>{reads.push(args);return {...args,title:'Kickoff',url:'https://agency.example/wiki/123',content:'The PM and AM prepare the deck.'};},
       post:async(_url,body)=>{
         assert.deepEqual(JSON.parse(body.messages[0].content).catalog.map(item=>item.resource),['doc']);
@@ -601,7 +601,7 @@ test('Confluence process questions about client meetings only read the granted C
         return {data:{content:[{type:'text',text:'{"answer":"The PM and AM prepare the deck.","kind":"fact","citations":[1]}'}]}};
       }});
     assert.deepEqual(reads,[{resource:'doc',documentId:'record'}]);assert.equal(result.sources[0].resource,'doc');
-    const denied=await answerKnowledge({spoken:true,question,scopeNow:()=>({...scope,resources:['wiki','task']}),financial:()=>false,lookup:assert.fail,post:assert.fail});
+    const denied=await answerKnowledge({decision:{sources:['confluence']},spoken:true,question,scopeNow:()=>({...scope,resources:['wiki','task']}),financial:()=>false,lookup:assert.fail,post:assert.fail});
     assert.match(denied.text,/no Confluence pages/);
   }
 });
@@ -621,7 +621,7 @@ test('a slow read gets one spoken progress update, and interruption suppresses p
     if(mode==='interrupted')live.cancel();
     if(mode!=='quick')await new Promise(r=>setTimeout(r,65));
     finish();await turn;
-    assert.deepEqual(sent,mode==='slow'?["I'm checking Confluence.",'The verified answer.']:mode==='quick'?['The verified answer.']:[]);
+    assert.deepEqual(sent,mode==='slow'?["Let me check that for you.",'The verified answer.']:mode==='quick'?['The verified answer.']:[]);
   }
 });
 
@@ -629,11 +629,14 @@ test('a spoken source preface survives a short pause only in the same active sco
   const fresh=await fixture(t);
   for (const mode of ['pause','old','cancel','revoked']) {
     const questions=[];let revision='one';
-    const live=voiceLookup({bot:mode,store:fresh(),scopeNow:()=>({revision}),available:()=>true,
+    let preface={route:'knowledge',detail:'preface'};
+    const live=voiceLookup({appraisal:()=>preface,bot:mode,store:fresh(),scopeNow:()=>({revision}),available:()=>true,
       send(){},logger:{},answer:async ({question})=>{questions.push(question);return {text:'ok',sources:[]};}});
     live.hear({type:'session.input_transcript.delta',delta:'Look it up in our Confluence.',start_ms:0,end_ms:1100});
+    live.classified(preface);
     if(mode==='cancel')live.cancel();
     if(mode==='revoked')revision='two';
+    preface={route:'knowledge',sources:['confluence']};
     const start=mode==='old'?18000:3400;
     live.hear({type:'session.input_transcript.delta',delta:'Tell me how we kick off a client meeting.',start_ms:start,end_ms:start+1000});
     await live.delegate({delegation:{id:'q',target:'client'}});
@@ -645,12 +648,12 @@ test('a spoken source preface survives a short pause only in the same active sco
 
 test('a direct call handles the recognized deadline and source follow-ups without a provider delegation',async t=>{
   const store=(await fixture(t))();
-  const {deadlineFollow,sourceFollow}=require('../../src/runtime/brain/agency-delivery');
+  let decision;
   let revision='initial', done;
   const seen=[];
   const bridge=voiceLookup({bot:'brief',direct:true,available:()=>true,store,settleMs:5,
     scopeNow:()=>({revision}),send:()=>{},references:async()=>{},logger:{info:()=>done()},
-    knownBrief:(q,last)=>q.includes('Client A') || (last?.client==='Client A' && (deadlineFollow(q)||sourceFollow(q))),
+    appraisal:()=>decision,
     answer:async({question,history})=>{
       seen.push([question,history.at(-1)?.briefTurn?.client]);
       return {text:'Answer',sources:[],briefTurn:{client:'Client A'}};
@@ -659,6 +662,7 @@ test('a direct call handles the recognized deadline and source follow-ups withou
   let start=0;
   function hear(delta){
     bridge.hear({type:'session.input_transcript.delta',delta,start_ms:start,end_ms:start+500});
+    decision={route:start?'followup':'brief',move:'work'};bridge.classified(decision);
     start+=3000;
   }
   for(const q of ['Catch me up on Client A.',"What’s do next?",'Where did you see that?']){

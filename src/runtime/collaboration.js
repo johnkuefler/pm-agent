@@ -92,10 +92,16 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const history = require('./brain/agency-history').agencyHistory({db,store,financial,directory:historyDirectory});
   const briefs = require('./brain/agency-delivery').agencyDelivery({personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
-  const conversations = scopedConversations({ personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
+  const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
+    const e=body.event;
+    if(e?.type==='app_mention' && e.channel_type!=='im' && !e.subtype && !e.bot_id && !e.app_id && e.user &&
+      e.text && require('./source-attestation').audit(attestation).complete_chain_verified){
+      const text=e.text.replace('<@'+botId()+'>','').trim();
+      await require('../surfaces/slack/turn').classify(e,attestation,affect.social,text);
+    }
     if (await feedback(body,attestation) || await briefs.inbound(body,attestation)) return true;
     const event = body.event || {};
     const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
@@ -131,19 +137,16 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     if(agencyRoom())await agency.warm();
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
-    const {deadlineFollow,sourceFollow,taskFollow,taskPointers,clientCorrection}=require('./brain/agency-delivery');
-    const agencyClient = (q,prior) => agencyRoom() && (briefs.asksBrief(q) || clientCorrection(q,prior)) && agency.client(q);
-    const continuesBrief=(q,prior)=>Boolean(prior && (deadlineFollow(q) || sourceFollow(q) || (prior.tasks?.length && taskFollow(q))));
-    const agencyRequest = (q,prior) => agencyRoom() && (agencyClient(q,prior) || continuesBrief(q,prior) || /\bclient brief\b/i.test(q) || require('./brain/agency-delivery').historyQuestion(q));
+    const {briefIntent,taskPointers}=require('./brain/agency-delivery');
     async function voiceAnswer(options) {
-      if (options.roundup || options.appraisal?.organization) return answer(options);
-      const prior=options.history?.at(-1)?.briefTurn;
-      const client=agencyClient(options.question,prior) ||
-        (agencyRoom() && ['brief','history'].includes(options.route) && agency.client(options.question)) ||
-        (agencyRoom() && prior && (options.route==='followup'||continuesBrief(options.question,prior)) && agency.client(prior.client));
-      const correction=clientCorrection(options.question,prior);
-      const question=correction || (deadlineFollow(options.question) ? "What's due next?" : options.question);
-      if(!client)return agencyRequest(options.question) ? {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]} : answer(options);
+      if (!agencyRoom() || options.roundup || options.appraisal?.organization) return answer(options);
+      const last=options.history?.at(-1)?.briefTurn;
+      const intent=briefIntent(options.decision,last);
+      if(!intent.asking || options.decision?.sources?.includes('wiki'))return answer(options);
+      const question=options.question;
+      const client=agency.client(question) || (intent.continuing && options.decision?.detail!=='correction' && agency.client(last.client));
+      if(!client)return {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]};
+      const prior=last?.client===client.name ? last : undefined;
       const result=await briefs.respond(question,client,async()=>{
         const current=roster();
         const participants=[...(current?.values() || [])].filter(p=>p.present);
@@ -151,8 +154,9 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const users=shared?.resources.some(id=>shared.catalog?.[id]?.type==='meeting') && current?.fromAdmission && !current.uncertain && participants.length
           ? await historyDirectory.audience(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
         return {staff:false,users,scope:scopeNow()};
-      },options.signal,correction ? undefined : prior,{route:options.route});
-      return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),question:sourceFollow(question)?prior?.question:question,urls:result.sources.map(s=>s.url)}};
+      },options.signal,prior,intent);
+      return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
+        route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
@@ -175,7 +179,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const timer = setTimeout(() => resumeQuiet(key, until).catch(() => {}), 60000);
         timer.unref?.();
       },
-      bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, knownBrief:agencyRequest, scopeNow, canLookup,
+      bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, financial, scopeNow, canLookup,
         recap: (q, excerpts, turns, signal) => require('../surfaces/meeting/discussion-answer').answerDiscussion(q, excerpts, turns, signal, financial),
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';

@@ -3,10 +3,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {knowledgeService} = require('../../src/runtime/knowledge-service');
 const {agencyBriefs} = require('../../src/runtime/brain/agency-brief');
-const {agencyCalendar, localDateAnswer} = require('../../src/lib/scheduling');
-const {asksDiscussion} = require('../../src/surfaces/meeting/discussion-answer');
+const {agencyCalendar, agencyDateLabel} = require('../../src/lib/scheduling');
+
 const {validateNotes} = require('../../src/surfaces/meeting/assistance-model');
-const {isCalendarEdit} = require('../../src/surfaces/slack/conversation-policy');
+
 const {targetTaskName} = require('../../src/runtime/brain/agency-brief');
 
 test('Last Call in a named deliverable resolves to the task title',()=>{
@@ -15,11 +15,7 @@ test('Last Call in a named deliverable resolves to the task title',()=>{
   assert.equal(targetTaskName('What is the status of our last meeting?',client),'');
 });
 
-test('a status meeting move selects the calendar even after a task turn',()=>{
-  assert.equal(isCalendarEdit('Can you move our Sample Client status meeting to Thursday?'),true);
-  assert.equal(isCalendarEdit('Move the task for the status meeting to Thursday.'),false);
-  assert.equal(isCalendarEdit('What changed in the status meeting?'),false);
-});
+// Calendar, date and meeting phrasing is exercised in the live route evaluation.
 
 test('shared Slack and Zoom source reads and an old client brief exclude restricted rows before synthesis',async()=>{
   const common={projectId:41,isPrivate:false};
@@ -49,14 +45,11 @@ test('agency date and Monday to Sunday window use the local calendar through mid
     ['2026-11-01T07:01Z','2026-11-01','2026-10-26','2026-11-01']]){
     assert.deepEqual(agencyCalendar(new Date(instant)),{today,monday,sunday});
   }
-  assert.match(localDateAnswer('What date is today for us in Kansas City?',new Date('2026-12-09T05:31Z')),/Tuesday, December 8/);
-  assert.equal(localDateAnswer('What is the date in Tokyo?'),null);
+  assert.match(agencyDateLabel(new Date('2026-12-09T05:31Z')),/Tuesday, December 8/);
 });
 
 test('current-call followups stay with the call and promises retain speaker attribution',()=>{
-  assert.equal(asksDiscussion('What did we agree on while you were muted?'),true);
-  assert.equal(asksDiscussion('And did we actually approve Friday?',true),true);
-  assert.equal(asksDiscussion('What did we agree in the previous meeting?',true),false);
+
   const transcript=[{speaker:'Taylor',text:'I will send the mockup on Thursday.'},{speaker:'Morgan',text:'Friday might work. Nobody has approved it yet.'}];
   const todo={text:'Send the mockup',source_index:0,quote:transcript[0].text};
   const result=validateNotes({summary:'Review',todos:[todo,todo],decisions:[{text:'Friday approved',quote:transcript[1].text,source_index:1}]},transcript);

@@ -1,12 +1,5 @@
 'use strict';
 
-// Appraisal supplies conversational intent. Operational routing stays independent.
-function isCalendarEdit(text) {
-  const q=String(text || '').trim();
-  return /^(?:(?:hey\s+)?nora[, ]+)?(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:move|reschedule|shift|push|schedule|book)\b[^.!?\n]{0,130}\b(?:meetings?|calls?|calendar events?|appointments?)\b/i.test(q)
-    && !/\b(?:tasks?|teamwork|todos?)\b/i.test(q);
-}
-
 function slackEmptyReplyFallback(text, conversationPolicy, {
   sentSlack = false, queuedSelf = false, wroteLive = false,
 } = {}) {
@@ -140,7 +133,6 @@ function slackThreadHasNoraReply(parent, replies, botUserId) {
 }
 
 module.exports = {
-  isCalendarEdit,
   slackEmptyReplyFallback,
   slackConversationPolicy,
   isObviouslyNotForNora,

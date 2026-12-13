@@ -10,10 +10,10 @@ function packet(value, ms = 20) {
 }
 
 test('speech cues adjust the pause on the audio clock and late cues cannot reopen a turn', () => {
-  for (const [text, pause] of [['What time?', 820], ['Let me think.', 3500], ['and then', 2200],
-    ['Two things. First, the copy.', 2200], ['um', 2200], ['the launch is approved', 1080]]) {
+  for (const [text, pause, detail] of [['What time?', 820], ['Let me think.', 3500,'thinking'], ['and then', 2200,'unfinished'],
+    ['Two things. First, the copy.', 2200,'unfinished'], ['um', 2200,'unfinished'], ['the launch is approved', 1080]]) {
     const sent = [];
-    const floor = createVoiceFloor({ current: () => true, send: e => sent.push(e.delta) });
+    const floor = createVoiceFloor({ current: () => true, appraisal:()=>({detail}), send: e => sent.push(e.delta) });
     const caption = { type:'session.output_transcript.delta', delta:'answer' };
     floor.input(packet(800));
     floor.hear(text.slice(0,3));
@@ -43,13 +43,15 @@ test('only a tentative closing extends the normal pause, never a question, and t
 
 test('a caller resuming after a thinking pause invalidates the tentative opening', () => {
   const sent = [];
-  const floor = createVoiceFloor({current:()=>true, send:e=>sent.push(e)});
+  let detail='thinking';
+  const floor = createVoiceFloor({current:()=>true, appraisal:()=>({detail}),send:e=>sent.push(e)});
   floor.input(packet(800));
   floor.hear('Let me think');
   floor.input(packet(0,1200));
   floor.output({type:'session.output_audio.delta',delta:packet(700)});
   floor.input(packet(0,300));
   floor.input(packet(800,400));
+  detail='ordinary';
   floor.hear(' actually, Friday?');
   floor.input(packet(0,1200));
   assert.deepEqual(sent, []);

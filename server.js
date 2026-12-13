@@ -77,7 +77,7 @@ const { registerMeetingChatControls, parseNoraMuteCommand } = require('./src/sur
 // src/surfaces/slack/ rather than here.
 const { boundedTerminalAt: boundedSlackTerminalAt } = require('./src/surfaces/slack/budget');
 const { slackEmptyReplyFallback,
-  slackConversationPolicy, slackMessageAllText, slackResponseModel, slackSessionKey, isObviouslyNotForNora, isCalendarEdit,
+  slackConversationPolicy, slackMessageAllText, slackResponseModel, slackSessionKey, isObviouslyNotForNora,
   stripSlackLookupNarration, slackReplyRequestsSilence, slackCommunicationRule,
   slackDeliverySegments, slackThreadHasNoraReply } = require('./src/surfaces/slack/conversation-policy');
 const { fitSlackSystemPrompt } = require('./src/surfaces/slack/prompt-fit');
@@ -3951,7 +3951,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       Math.max(0, slackTerminalAt - Date.now() - reserveMs);
     const affordanceStartedAt = Date.now();
     const fleetAuthority = createFleetRequestAuthority({ identity: requesterIdentity, requesterId: user, ownerId: resolveJohnSlackId(), interactionRef: turnRef, requestText: text, conversationText: convText, direct: isDirect, sourceAttestation, expiresAt: slackTerminalAt });
-    const calendarEdit = isDirect && (decision.route?.startsWith('calendar_') || isCalendarEdit(text));
+    const calendarEdit = isDirect && (!decision.route || decision.route.startsWith('calendar_'));
     const mcpBindings = attachLiveTools && !calendarEdit
       ? mcpManager.bindings({ financialApproved: isDirect ? financialApproved : false, allowWrites: isDirect, fleetAuthority })
       : { claudeTools: [], executors: {}, inventory: [], meta: {} };
@@ -3967,7 +3967,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
     let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation,decision);
-    if (/\b(?:drive|upload)\b/i.test(text) && /\b(?:pdf|attachment|file)\b/i.test(text)) {
+    if (decision.route==='filing') {
       tail += '\nFor PDF filing, ask the sender to DM the PDF with the client and folder name or the Drive folder link. Slack file intake handles the binary upload. Only report completion after a verified Drive link is available.';
     }
     // Financial-info access control. The recipient (`user`) is checked against the approved
@@ -4103,7 +4103,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if(attachLiveTools)tail += SLACK_TABLE_FORMATTING_INSTRUCTION;
     if (calendarEdit) tail += '\nThe current request targets a calendar event. Use the connected calendar to find that event before reporting its status or changing it. Match any title constraint the requester gave. If calendar access is unavailable, say so. A prior task search cannot establish anything about the calendar.';
     if (attendeeHash) tail += '\nCalendar access is read-only. Use calendar_list_events now to search the events shared with this requester. Report the search result. If a matching event needs changing, ask the requester to DM “connect calendar” to schedule using their own account.';
-    tail += '\n' + decision.hint + (dmProfile ? privateVideo.capability(text) : '');
+    tail += '\n' + decision.hint + (dmProfile ? privateVideo.capability(decision) : '');
     const fittedSlackPrompt = fitSlackSystemPrompt(slackStable, tail, urlBlock);
     tail = fittedSlackPrompt.tail;
     if (fittedSlackPrompt.context_compacted || fittedSlackPrompt.linked_content_truncated

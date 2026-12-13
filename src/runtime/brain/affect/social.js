@@ -33,7 +33,7 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
       if(assessment.focus!=='current')signals.priorReference=true;
     }
     if (['chat','listen','celebrate'].includes(result.kind)) signals.socialOnly=true;
-    return {...result,...state,quiet,signals,hint:hints.join(' '),route:assessment?.route,complex:assessment?.complex===true};
+    return {...result,...state,quiet,signals,hint:hints.join(' '),route:assessment?.route,detail:assessment?.detail,sources:assessment?.sources,complex:assessment?.complex===true};
   }
 
   function safe(text) {

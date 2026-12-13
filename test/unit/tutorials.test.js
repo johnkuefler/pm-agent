@@ -46,7 +46,7 @@ function fixture(t,request=text){
     post:async(o,m)=>posts.push(m),produce:{narrate:async l=>l.lines,render:async()=>Buffer.from('clip')},
     share:async(ch,data,allowed,_,meta)=>{if(!await allowed())throw Error('withheld');sent.push({ch,meta});return 'F1';}};
   const run=()=>prepare({plan,text,safe,sources,origin,ask});
-  const enqueue=()=>videoNotes(deps).inbound(event,source);
+  const enqueue=async()=>videoNotes(deps).inbound(await require('../helpers/appraised')(event,'recording'),source);
   const execute=()=>videoNotes(deps).execute(jobs[0]);
   return {deps,calls,sent,posts,jobs,scope,page,answer,plan,run,event,enqueue,execute};
 }
@@ -138,8 +138,8 @@ test('capability questions have recording facts even when the response has no to
   f.deps.social.plan=async()=>({kind:'chat'});
   await f.enqueue();
   const api=videoNotes(f.deps);
-  assert.match(api.capability(f.event.text),/playable video/);
-  assert.equal(api.capability('How are you today?'),'');
+  assert.match(api.capability({route:'video_help'}),/playable video/);
+  assert.equal(api.capability({route:'general'}),'');
   assert.equal(f.jobs.length,0);
 });
 test('the media appraisal is a separate yes or no decision, never inferred from a workflow topic',async()=>{
@@ -207,7 +207,7 @@ test('a supplied Teamwork process or an internal guide never gets forced into a 
 
 test('the timesheet DM uses the workspace, rehearses and records navigation, then verifies again',async t=>{
   const f=fixture(t,'Can you make a tutorial video for me on how to view my timesheet in teamwork?');
-  f.plan.intent='public';
+  f.plan.intent='public';f.plan.screen='workspace';
   const labels=['Sidebar: Time','Tab: My timesheet'],commands=[];
   let step;
   f.deps.browser={ready:()=>true,run:fn=>fn(async cmd=>{
