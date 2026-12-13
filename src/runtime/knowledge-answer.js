@@ -40,9 +40,10 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   // Recalling Nora's sourced answer is different from repeating a human's
   // statement. Re-read the approved evidence instead of dropping its context.
   const priorSources=history.at(-1)?.sources;
+  const dependent=intent.route==='followup' || (intent.route==='knowledge' && intent.focus==='last');
   const sourcedRecall=assessment?.kind==='recall' && !assessment.currentOnly &&
-    intent.route==='followup' && priorSources?.length &&
-    priorSources.every(([id])=>scope.resources.includes(id) && scope.catalog[id].type==='wiki');
+    dependent && priorSources?.length &&
+    priorSources.every(([id])=>scope.resources.includes(id) && ['wiki','confluence'].includes(scope.catalog[id].type));
   const social=sourcedRecall ? null : assessment;
   if(intent.route==='local_date')return {text:agencyDateLabel(),sources:[]};
   if(social?.quiet)return {quiet:true,text:'',sources:[]};
@@ -66,7 +67,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     !roundup && !organization && !['citation','verify','correction','another'].includes(intent.detail);
   if (standalone || social?.currentOnly) history = [];
   else if (social?.kind==='recall') history=history.slice(-1).filter(t=>t?.question && !t.sources?.length);
-  if (social?.lastOnly) history=history.slice(-1);
+  if (social?.lastOnly || (dependent && intent.focus==='last' && !roundup)) history=history.slice(-1);
   const matches=new Map();
   function readCurrent(access,args,abortSignal){
     const passage=matches.get(JSON.stringify([args.resource,args.documentId]));
@@ -101,7 +102,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   const previous=history.at(-1);
   // The model can identify both the source and its dependence on the
   // previous turn. Refresh that evidence within the current grant.
-  const followup=intent.route==='followup' || (intent.route==='knowledge' && intent.focus==='last');
+  const followup=dependent;
   const askedTypes=[...new Set(intent.sources || [])];
   const crossSource=askedTypes.length>1;
   const previousConfluence=followup && !askedTypes.length && previous?.sources?.length &&
