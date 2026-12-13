@@ -3,9 +3,9 @@ const care=require('./care');
 const {enabled,voicePolicy,guidance,cues}=require('./policy');
 const {valid}=require('../affect/judgment');
 const hold=' Approval of a part never authorizes a release. For suggested next steps favor reversible preparation. Keep holds intact. Never advise publishing, sending or launching without explicit approval of that specific step. Silence means zero audio, even a polite acknowledgment is an interruption when someone is done. A turn boundary is never itself a request to speak.';
-function opening(level) {
+function opening(level,standard=care.standard) {
   if(!enabled())return '';
-  return ' '+care.standard+' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
+  return ' '+standard+' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
     +hold+' For acknowledgments including good news, express energy through tone, use one sentence and stop. When asked for help communicating, give a line they could actually say. Do not promise to record, deliver or follow up. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
 }
 

@@ -6617,6 +6617,7 @@ async function completePostListenStartup(background) {
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
       args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
+    scheduleRecurringRuntimeJob('learning', 60000, args => collaboration.learning.tick(args), {initialDelayMs:60000,timeoutMs:360000});
     scheduleRecurringRuntimeJob('interaction-quality', 300000, args => Promise.all([collaboration.quality.tick(args),
       jobDelivery.recover(args.signal)]), {initialDelayMs:25000,timeoutMs:30000});
     scheduleRecurringRuntimeJob('post-call-tasks', 30000, args => collaboration.spokenTasks.tick(args), { initialDelayMs: 10000, timeoutMs: 90000 });
@@ -6659,7 +6660,7 @@ async function start(options = {}) {
     // Bring Postgres up (migrate + hydrate) BEFORE accepting requests, so no handler ever
     // reads a half-hydrated cache. DB failure preserves the existing JSON fallback.
     await initPersistence();
-    await Promise.all([emotionControl.start(),modelControl.start()]);
+    await Promise.all([emotionControl.start(),modelControl.start(),collaboration.learning.refresh().catch(()=>console.warn('Learning unavailable'))]);
     if (background) await publicAiNews.hydrate().catch(() => console.warn('Public news cache unavailable at startup'));
     await new Promise((resolve, reject) => {
       const onError = (err) => { server.off('listening', onListening); reject(err); };

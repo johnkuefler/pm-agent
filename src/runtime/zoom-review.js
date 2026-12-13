@@ -114,7 +114,24 @@ function zoomReview({db,store,safe,review,now}) {
     } catch { report.status='unavailable'; }
     return report;
   }
-  return {run,annotate};
+  async function examples(at) {
+    const calls=await db.recentVoiceCalls(at);
+    const saved=new Map((await store.scan('zoomreview')).map(r=>[r.key,r.value]));
+    const out=[];
+    for(const call of calls.slice(0,50)){
+      const state=saved.get(key(call.bot_id));
+      if(state?.revision!==call.revision || state.expires<=at || !state.results.some(r=>r.flags.length)) continue;
+      const doc=await db.getTranscript(call.bot_id);
+      if(!doc?.ended || state.hash!==digest(doc.transcript)) continue;
+      for(const p of exchanges(doc.transcript,safe)){
+        const flags=state.results.find(r=>r.index===p.index)?.flags;
+        if(flags?.length)out.push({ref:keyFor('lesson',[call.bot_id,p.index]),surface:'Zoom',flags,question:p.question,answer:p.answer,previous:p.previous});
+        if(out.length===3)return out;
+      }
+    }
+    return out;
+  }
+  return {run,annotate,examples};
 }
 
 module.exports={zoomReview,exchanges};
