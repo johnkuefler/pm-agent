@@ -145,10 +145,15 @@ function agencyDelivery({semantic,personal,briefs,access,history,documents,store
     if(!last.staff && !evidence.filter(p=>p.type!=='meeting').every(p=>readableSection(p,last.scope,client)))return {text:denied,sources:[]};
     if(summary?.extractive)summary={...summary,text:'I could only verify a partial update. '+summary.text};
     let refs=taskRefs?.length ? taskRefs : summary.refs.map(i=>evidence[i]).filter(Boolean);
-    if(citing)refs=refs.filter(s=>prior.urls.includes(s.url));
-    const text=citing ? (refs.length?'I used '+refs.slice(0,3).map(s=>s.title).join(' and ')+'.':'I can’t verify the same source for this audience now.') : summary.text;
+    let text=summary.text;
+    if(citing) {
+      refs=refs.filter(s=>prior.urls.includes(s.url));
+      if(!refs.length)return {text:'I can’t verify the same source for this audience now.',sources:[]};
+      text=options.spoken ? require('../knowledge-answer').spokenCitation(refs.slice(0,3)) :
+        'I used '+refs.slice(0,3).map(s=>s.title).join(' and ')+'.';
+    }
     return {text,...(summary.warning && {warning:summary.warning}),
-      ...require('../reply-checks').sourceCheck(text,refs.map(r=>r.title+' '+r.text)),sources:refs.slice(0,3)
+      ...require('../reply-checks').sourceCheck(text,refs.map(r=>citing ? r.type+' '+r.title : r.title+' '+r.text)),sources:refs.slice(0,3)
       .map(s=>({title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key}))};
   }
   async function inbound(body,attestation,prepare=false) {

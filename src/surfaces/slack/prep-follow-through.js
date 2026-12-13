@@ -2,6 +2,7 @@
 
 const {norm}=require('../../runtime/brain/agency-directory');
 const {object}=require('./tutorial/browser');
+const {taskReference}=require('./task-intake');
 
 // Similar wording can find related work. Only an explicit reference, a
 // verified receipt or a unique quoted title can identify a specific task.
@@ -25,7 +26,7 @@ function followThrough(meeting,rows,safe){
   }
   for(const {topic,quote} of meeting.followUps||[]){
     if(!safe(topic)||!safe(quote)||quote.length<8)continue;
-    const ids=[...quote.matchAll(/\b(?:task\s*#\s*|teamwork\s*#\s*|teamwork task\s+)(\d+)\b/gi)].map(m=>m[1]);
+    const ids=[...quote.matchAll(taskReference)].map(m=>m[1]);
     const exact=unique.filter(p=>ids.length?ids.includes(p.task.id):
       terms(p.task.name).size>=2&&includes(quote,p.task.name));
     if(exact.length===1){

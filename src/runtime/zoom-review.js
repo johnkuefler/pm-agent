@@ -2,6 +2,8 @@
 
 const { keyFor } = require('./collaboration-store');
 const { digest } = require('../surfaces/meeting/assistance-context');
+const { playbackRow } = require('../surfaces/meeting/recall-events');
+const reviewSource = row => row?.source === 'recall' || playbackRow(row);
 const day = 86400000;
 // Cursor positions from arrival-ordered reviews cannot be reused for spoken order.
 const key = id => keyFor('zoomreview',[2,id]);
@@ -11,7 +13,7 @@ function* spokenOrder(rows) {
   const byTime = (a,b) => a[1].start_seconds - b[1].start_seconds;
   for (const [index,row] of rows.entries()) {
     // Only sort on the same recording clock. Untimed or edited rows remain barriers.
-    const timed = row?.source==='recall' && row.recording_id && Number.isFinite(row.start_seconds);
+    const timed = reviewSource(row) && row.recording_id && Number.isFinite(row.start_seconds);
     if (batch.length && (!timed || row.recording_id!==batch[0][1].recording_id)) {
       yield* batch.sort(byTime);
       batch = [];
@@ -30,7 +32,7 @@ function exchanges(rows, safe) {
     const {participant_id:id, recording_id:recording, start_seconds:at, voice_window:window} = row;
     const bot = row.is_assistant === true;
     const last = turns.at(-1);
-    if (row.source !== 'recall' || !recording || !Number.isFinite(at) || id == null ||
+    if (!reviewSource(row) || !recording || !Number.isFinite(at) || id == null ||
         window === null || !row.text || (!bot && row.is_bot) || bot !== (String(id) === '2147483647')) {
       turns.push({blocked:true,at,recording});
       continue;
@@ -80,6 +82,9 @@ function score(r, prior) {
 function zoomReview({db,store,safe,review,now}) {
   async function annotate(doc) {
     if (!doc?.ended || !doc.transcript?.some(t=>t.is_assistant)) return doc;
+    if (doc.transcript.some(playbackRow)) {
+      doc = { ...doc, spokenOrder: Array.from(spokenOrder(doc.transcript), ([index])=>index) };
+    }
     if (!store.read) return doc;
     const state=await store.read(key(doc.bot_id)).catch(()=>null);
     if (!state || state.expires<=now() || state.hash!==digest(doc.transcript)) return doc;

@@ -46,6 +46,39 @@ test('late muted speech, reconnects and missing voice evidence do not become req
   assert.deepEqual(exchanges(transcript,safe).map(p=>p.answer),['good']);
 });
 
+test('missing short replies are appended once, reviewed and displayed in spoken order without changing edit indices',async t=>{
+  const {finishPlayback,mergeAuthoritativeRecallTranscript,recallDownloadToUtterances}=require('../../src/surfaces/meeting/recall-events');
+  const ask=(at,text)=>row(at,text,false,{voice_window:now});
+  const spoken=(at,text)=>row(at,text,true,{source:'voice_playback',source_id:'voice_playback:'+at,
+    end_seconds:at+0.5,voice_window:now,timestamp:new Date(now+at*1000).toISOString()});
+  const transcript=[ask(1,'What is two plus five?'),ask(6,'Double that?'),ask(11,'Again?'),
+    row(13.9,'14',true,{voice_window:now})];
+  const rows=[spoken(3,'Seven.'),spoken(9,'Fourteen.'),spoken(13,'Fourteen.')];
+  const session={transcript,flushPlaybackCaptions(){this.playbackCaptions=rows;}};
+  finishPlayback(session);
+  finishPlayback(session);
+  assert.equal(transcript.length,6);
+  const pairs=exchanges(transcript,safe);
+  assert.deepEqual(pairs.map(p=>[p.index,p.answer]),[[4,'Seven.'],[5,'Fourteen.'],[3,'14']]);
+  assert.equal(pairs[1].previous.answer,'Seven.');
+  for(const edit of [{voice_window:null},{source_id:'local'},{participant_id:1},{is_assistant:false},{recording_id:''},{end_seconds:null}])
+    assert.deepEqual(exchanges([transcript[0],{...rows[0],...edit}],safe),[]);
+  const f=fixture(t,transcript,async()=>({completed:'yes'}));
+  await f.run();
+  const view=await f.q.annotate(f.doc);
+  assert.deepEqual(view.spokenOrder,[0,4,1,5,2,3]);
+  const content={},ctx={document:{getElementById:()=>content},escHtml:String};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/dashboard-transcripts.js'),'utf8'),ctx);
+  ctx.renderUtterances(transcript,view.replyReviews,view.spokenOrder);
+  assert.ok(content.innerHTML.indexOf('id="utt-4"')<content.innerHTML.indexOf('id="utt-1"'));
+  const downloaded=recallDownloadToUtterances([{participant:{id:2147483647},words:[
+    {text:'14',start_timestamp:{relative:8.9},end_timestamp:{relative:9.8}}]}],{recordingId:'rec',startedAt:now});
+  const merged=mergeAuthoritativeRecallTranscript(downloaded,rows.slice(0,2));
+  assert.deepEqual(merged.map(r=>r.text),['Seven.','14']);
+  const other=mergeAuthoritativeRecallTranscript(downloaded,[{...rows[1],recording_id:'next'}]);
+  assert.equal(other.length,2);
+});
+
 function fixture(t,transcript,review) {
   const prior=process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY='test';

@@ -88,8 +88,11 @@ async function main() {
   const internalContext=semantic ? await require('../test/helpers/semantic-memory').pilotContext(scopeNow().catalog.docs,lookup,report) : undefined;
   const observe=observeReply(report,reviewer);
   let endOfQuestion, started=false, connection;
+  report.appraisal_enabled=process.env.NORA_MEETING_APPRAISAL==='1';
   const answer = async opts => {
     const start = Date.now();
+    // Separate caption and appraisal latency from the source read and synthesis.
+    if(endOfQuestion!==undefined)report.question_end_to_lookup_start_ms ??= start-endOfQuestion;
     const ask = async (...args) => {
       report.knowledge_calls++;
       const before = Date.now();

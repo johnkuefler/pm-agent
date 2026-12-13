@@ -103,6 +103,39 @@ function appendUniqueUtterance(transcript, utterance, session) {
   return true;
 }
 
+// A fallback is only eligible for Nora's side of an exchange. These rows are
+// created by the server from the live voice stream, never from client text.
+function playbackRow(row) {
+  return row?.source === 'voice_playback' && row.is_assistant === true &&
+    String(row.participant_id) === '2147483647' && row.source_id?.startsWith('voice_playback:') &&
+    row.recording_id && Number.isFinite(row.voice_window) && Number.isFinite(row.start_seconds) &&
+    Number.isFinite(row.end_seconds) && row.end_seconds > row.start_seconds && Boolean(row.text?.trim());
+}
+
+function uncoveredPlayback(rows, candidate) {
+  if (!playbackRow(candidate)) return false;
+  return !rows.some(row => {
+    if (row?.source_id === candidate.source_id) return true;
+    if (row?.source !== 'recall' || !row.is_assistant || row.recording_id !== candidate.recording_id ||
+        !Number.isFinite(row.start_seconds)) return false;
+    // Browser playback and meeting transcription have slightly different
+    // clocks. Prefer Recall even when it spells numbers differently.
+    return row.start_seconds <= candidate.end_seconds + 0.6 &&
+      (row.end_seconds ?? row.start_seconds) >= candidate.start_seconds - 0.6;
+  });
+}
+
+function finishPlayback(session) {
+  session?.flushPlaybackCaptions?.();
+  if (!session?.playbackCaptions?.length) return;
+  // Checkpoints are append-only. Presentation and review use spoken order.
+  session.transcript ||= [];
+  for (const candidate of session.playbackCaptions) {
+    if (uncoveredPlayback(session.transcript, candidate)) session.transcript.push(candidate);
+  }
+  session.playbackCaptions = [];
+}
+
 function mergeKeyedTranscriptHistories(durable, current) {
   const retained = Array.isArray(durable) ? durable : [];
   const live = Array.isArray(current) ? current : [];
@@ -134,7 +167,7 @@ function transcriptArtifact(bot = {}) {
   return null;
 }
 
-function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = null } = {}) {
+function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = null, recordingId } = {}) {
   const baseMs = startedAt ? new Date(startedAt).getTime() : NaN;
   return (Array.isArray(entries) ? entries : []).map((entry, index) => {
     const words = Array.isArray(entry?.words) ? entry.words : [];
@@ -148,6 +181,8 @@ function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = nu
       ...speakerFields(participant),
       text,
       timestamp: at.toISOString(),
+      ...(recordingId && relative != null && { recording_id: recordingId, start_seconds: relative,
+        end_seconds: relativeTimestamp(words.at(-1), 'end') ?? relative }),
       source: 'recall',
       source_id: recallUtteranceSourceId({ transcriptId, participant, words, text }),
     };
@@ -169,6 +204,7 @@ function mergeAuthoritativeRecallTranscript(authoritative, local) {
   const seen = new Set(combined.map(item => item.source_id).filter(Boolean));
   for (const item of Array.isArray(local) ? local : []) {
     if (item?.source === 'recall') continue;
+    if (item?.source === 'voice_playback' && !uncoveredPlayback(combined, item)) continue;
     if (item?.source_id && seen.has(item.source_id)) continue;
     if (item?.source_id) seen.add(item.source_id);
     combined.push({ ...item });
@@ -186,6 +222,7 @@ module.exports = {
   parseRecallTranscriptEvent,
   parseRecallStatusEvent,
   closeVoiceWindow,
+  finishPlayback, playbackRow,
   appendUniqueUtterance,
   mergeKeyedTranscriptHistories,
   recordingStartedAt,

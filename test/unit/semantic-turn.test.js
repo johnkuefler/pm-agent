@@ -31,6 +31,53 @@ test('one decision for the signed message only and complexity independent of wor
   assert.equal(slackResponseModel(turn(event)),'claude-sonnet-5-5');
   assert.equal(slackResponseModel({complex:true}),'claude-opus-5-5');
 });
+test('an explicit task ID can route an effort lookup without relaxing the financial gate',async()=>{
+  const {financial}=require('../helpers/guide-replay');
+  const {sourceRegion}=require('../helpers/server-source');
+  const patterns=require('node:vm').runInNewContext(sourceRegion('const FINANCIAL_PATTERNS =','function containsFinancialContent(')+'\nFINANCIAL_PATTERNS');
+  const {socialControl}=require('../../src/runtime/brain/affect/social');
+  const {slackConversationPolicy}=require('../../src/surfaces/slack/conversation-policy');
+  const prompts=[];
+  let route='task_work';
+  const social=socialControl({policy:()=>({on:()=>true}),financial,assess:async({dialogue})=>{
+    prompts.push(dialogue.latestUtterance);
+    return {subject:'speaker_alone',workload:'lookup_requested',move:'work',focus:'current',initiative:false,event:'routine',route};
+  }});
+  const history=[{role:'assistant',content:'I could not find that field last time.'}];
+  const run=async(text,patch={})=>{
+    const {event,source}=signed(text);
+    await interpret({...event,...patch},source,social,{},history,patterns);
+    return turn(source);
+  };
+  const question='What is the estimate on Teamwork task 89123456?';
+  for(const text of [question,'Could you check the estimate for task #321?','Any estimate yet for Teamwork #234?']){
+    assert.equal(financial(text),true);
+    const decision=await run(text);
+    assert.equal(decision?.route,'task_work');
+    assert.equal(slackConversationPolicy(decision).attachLiveTools,true);
+    assert.doesNotMatch(prompts.at(-1),/\d/);
+    assert.equal(financial(text),true);
+  }
+  const restore='Can you set the estimate on Teamwork task 89123456 back to 15 minutes? Keep it completed and leave repeats off.';
+  assert.equal((await run(restore))?.route,'task_work');
+  assert.equal(prompts.at(-1),restore.replace('89123456','[id]'));
+  assert.equal(await run(restore+' Also 2000.'),undefined);
+  const count=prompts.length;
+  for(const text of ['Estimate: 5000','Estimate: 5000, task #321','Estimate on task #321 at $75',
+    'Estimate on task #321 USD','Budget estimate on task #321','Salary estimate for Teamwork task 123',
+    'Check the estimate on task #123.45','Estimate for task #321, plus 5000','Estimate for task #321, passcode is secret']){
+    assert.equal(await run(text),undefined,text);
+  }
+  assert.equal(await run(question,{user:'other'}),undefined);
+  assert.equal(await run(question,{channel_type:'channel'}),undefined);
+  assert.equal(prompts.length,count);
+  route='meet_now';
+  assert.equal(await run(question),undefined);
+  route='task_work';
+  const change='Please change that task to 20 minutes. Keep it completed and leave repeats off.';
+  assert.equal((await run(change)).route,'task_work');
+  assert.equal(prompts.at(-1),change);
+});
 test('a signed capability question cannot inherit delivery claims or turn into a recording',async()=>{
   const {memory,financial}=require('../helpers/guide-replay');
   const {profiles}=require('../../src/runtime/brain/emotion');

@@ -40,12 +40,12 @@
         if (!r.ok) { content.innerHTML = '<p class="empty">Transcript not found.</p>'; return; }
         const data = await r.json();
         document.getElementById('transcript-detail-title').textContent = data.meeting?.title || 'Transcript: ' + botId;
-        renderUtterances(data.transcript, data.replyReviews);
+        renderUtterances(data.transcript, data.replyReviews, data.spokenOrder);
         content.insertAdjacentHTML('afterbegin', renderMeetingAssistance(data));
       } catch (e) { content.innerHTML = '<p class="empty">Failed to load transcript.</p>'; }
     }
 
-    function renderUtterances(transcript, reviews = []) {
+    function renderUtterances(transcript, reviews = [], order = Array.from(transcript.keys())) {
       const labels = {
         zoomMissed:'Check whether the question was answered',
         zoomStoppedShort:'Could Nora have checked further?',
@@ -56,11 +56,13 @@
       };
       const flags = new Map(reviews.map(r => [r.index, r.flags.map(k => labels[k]).filter(Boolean)]));
       const content = document.getElementById('transcript-content');
-      content.innerHTML = transcript.map((u, i) => `
+      content.innerHTML = order.map(i => {
+        const u = transcript[i];
+        return `
         <div id="utt-${i}" style="padding: 4px 0; border-bottom: 1px solid var(--surface); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
           <div style="flex: 1;">
             <strong style="color: var(--accent-ink);">${escHtml(u.speaker)}</strong>
-            <span style="color: var(--dim); font-size: 11px; margin-left: 8px;">${new Date(u.timestamp).toLocaleTimeString()}</span>
+            <span style="color: var(--dim); font-size: 11px; margin-left: 8px;">${new Date(u.spoken_at || u.timestamp).toLocaleTimeString()}</span>
             <div style="color: var(--text-2);">${escHtml(u.text)}</div>
             ${flags.get(i)?.length ? '<div style="color: var(--warn); font-size: 12px;">Suggested review · '+escHtml(flags.get(i).join(' · '))+'</div>' : ''}
           </div>
@@ -69,7 +71,7 @@
             <button class="btn btn-danger btn-sm" onclick="deleteUtterance(${i})">Del</button>
           </div>
         </div>
-      `).join('');
+      `; }).join('');
     }
 
     function editUtterance(idx, speaker, text) {

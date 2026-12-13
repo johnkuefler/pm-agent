@@ -1,7 +1,18 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { createVerifiedTaskTool, resolveTaskRequester } = require('../../integrations/teamwork-task-request');
+const { createVerifiedTaskTool, resolveTaskRequester, validId } = require('../../integrations/teamwork-task-request');
+const { containsFinancialEstimate, maskDurationDigits } = require('../../lib/financial-estimates');
+const taskReference = /\b(?:task\s*#\s*|teamwork\s*#\s*|teamwork task\s+)(\d+)\b/gi;
+
+// A task ID beside an effort question can look like a financial amount. Only
+// substitute explicit references in the classifier copy. The signed request
+// and all disclosure checks keep the original text.
+function taskAppraisal(text, financialPatterns) {
+  if (!containsFinancialEstimate(text) || financialPatterns.some(pattern => pattern.test(text))) return text;
+  const masked = text.replace(taskReference, (ref, id) => validId(id) ? ref.slice(0, -id.length) + '[id]' : ref);
+  return /\d/.test(maskDurationDigits(masked)) ? text : masked;
+}
 const TTL = 7 * 24 * 60 * 60 * 1000;
 const scope = (channel, thread, user) => `task-intake:${channel}:${thread || 'dm'}:${user}`;
 
@@ -96,4 +107,4 @@ function buildTaskIntake({ channel, thread, user, identity, get, send, loadMarke
   };
 }
 
-module.exports = { buildTaskIntake, pendingTaskDetails, taskDetailContinuation, taskRequestBindings };
+module.exports = { buildTaskIntake, pendingTaskDetails, taskDetailContinuation, taskRequestBindings, taskReference, taskAppraisal };

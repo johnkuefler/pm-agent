@@ -4,14 +4,15 @@ const {signedActor}=require('./drive-pdfs');
 // Only share work inside this signed event. No durable copy of message text or cross-user cache.
 const turns=new WeakMap();
 function turn(key){return turns.get(key);}
-async function interpret(event,source,social,profile,history=[]) {
+async function interpret(event,source,social,profile,history=[],financialPatterns) {
   if(event.type!=='message'||event.subtype||event.files?.length||event.file_ids?.length||!event.text ||
     !signedActor(event,source)||source.source_snapshot.event.thread_ts!==(event.thread_ts||null))return;
-  await classify(event,source,social,event.text,profile,history);
+  await classify(event,source,social,event.text,profile,history,financialPatterns);
 }
-async function classify(event,source,social,text,profile,history) {
-  const result=await social.plan(text,profile,history);
-  if(!result?.route)return;
+async function classify(event,source,social,text,profile,history,financialPatterns) {
+  const input=financialPatterns ? require('./task-intake').taskAppraisal(text,financialPatterns) : text;
+  const result=await social.plan(input,profile,history);
+  if(!result?.route || (input!==text && result.route!=='task_work'))return;
   if(['meet_now','join_now','take_notes'].includes(result.route)){
     result.route=await invitation({text},result).catch(()=>'general');
   }
