@@ -67,9 +67,27 @@ test('creation writes Teamwork v3 field names and verifies every required value'
     assignees: { userIds: [30] } });
 });
 
+test('directory email conflicts, deactivated people and duplicate matches on short pages block self-assignment', async () => {
+  const f = fixture();
+  const [sam] = f.state.people;
+  for (const change of [{ email: 'another@example.test' }, { deletedAt: '2026-12-01' }, { isActive: false }]) {
+    f.state.people = [{ ...sam, ...change }];
+    assert.ok((await f.tool('teamwork_create_task').execute({ ...args, assignee_ids: undefined })).error);
+    assert.equal(f.state.writes.length, 0);
+  }
+  let pages = 0;
+  const result = await resolveTaskRequester(async () => ({
+    people: [{ ...sam, id: ++pages }], meta: { page: { hasMore: pages === 1 } },
+  }), identity);
+  assert.equal(pages, 2);
+  assert.match(result.error, /ambiguous/);
+});
+
 test('wrong project/list, archived project and completed list refuse creation', async () => {
   for (const change of [f => { f.state.list.projectId = 99; },
-    f => { f.state.project.status = 'archived'; }, f => { f.state.list.complete = true; }]) {
+    f => { f.state.project.status = 'archived'; }, f => { f.state.list.complete = true; },
+    f => { f.state.list.project = { id: 99 }; }, f => { f.state.list.completed = 'true'; }, f => { f.state.list.userPermissions = { canAddTasks: false }; },
+    f => { f.state.list.deletedAt = '2026-12-01'; }]) {
     const f = fixture(); change(f);
     assert.match((await f.tool('teamwork_create_task').execute(args)).error, /destination/);
     assert.equal(f.state.writes.length, 0);
@@ -78,11 +96,13 @@ test('wrong project/list, archived project and completed list refuse creation', 
 
 test('readback drift returns the created ID without a success claim or duplicate on retry', async () => {
   for (const override of [{ startDate: null }, { dueDate: '2026-11-12' },
-    { estimateMinutes: 0 }, { assignees: [] }, { tasklist: { id: 99 } }, { name: 'Different' }]) {
+    { estimateMinutes: 0 }, { projectId: 99 }, { assignees: [{ id: 30 }, { id: 55, type: 'teams' }] },
+    { assignees: [] }, { tasklist: { id: 99 } }, { tasklistId: 99 }, { name: 'Different' }]) {
     const f = fixture(); f.state.readbackOverride = override;
     const result = await f.tool('teamwork_create_task').execute(args);
     assert.match(result.error, /readback differs/);
     assert.equal(result.task_id, '40');
+    assert.equal(result.uncertain_write, true);
     await f.tool('teamwork_create_task').execute(args);
     assert.equal(f.state.writes.length, 1);
   }
@@ -95,6 +115,24 @@ test('creation receipts survive a new intake instance and reject changed retry f
   assert.equal(retry.already_created, true);
   assert.equal(retry.verified, true);
   assert.match((await f.tool('teamwork_create_task').execute({ ...args, estimate_minutes: 60 })).error, /different fields/);
+  assert.equal(f.state.writes.length, 1);
+});
+
+test('simultaneous requests share a creation claim and do not issue duplicate writes', async () => {
+  const f = fixture();
+  const results = await Promise.all(Array.from({ length: 10 }, () => f.tool('teamwork_create_task').execute(args)));
+  assert.equal(results.filter(r => r.verified).length, 1);
+  assert.equal(results.filter(r => r.error?.includes('uncertain')).length, 9);
+  assert.equal(f.state.writes.length, 1);
+});
+
+test('changed descriptions cannot silently reuse a previous creation receipt', async () => {
+  const f = fixture();
+  const submit = description => f.tool('teamwork_create_task').execute({ ...args, description });
+  assert.equal((await submit('First description')).verified, true);
+  assert.equal((await submit('First description')).already_created, true);
+  assert.match((await submit('Changed description')).error, /different fields/);
+  assert.doesNotMatch(JSON.stringify(f.markers), /First description/);
   assert.equal(f.state.writes.length, 1);
 });
 
@@ -272,6 +310,7 @@ test('every nonempty combination of task fields is checked against an independen
         } })({ task_id: '4', ...args });
       assert.equal(writes, 1);
       assert.equal(result.verified === true, !mismatch, 'field mask ' + mask);
+      assert.equal(result.uncertain_write === true, mismatch);
     }
   }
 });

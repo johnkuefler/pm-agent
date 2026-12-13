@@ -2017,6 +2017,7 @@ function slimTwTask(t, inc = {}) {
     start: t.startDate || undefined,
     priority: t.priority || undefined,
     progress: t.progress != null ? t.progress : undefined,
+    estimate_minutes: Number.isSafeInteger(t.estimateMinutes) && t.estimateMinutes >= 0 ? t.estimateMinutes : undefined,
     tasklist: (tl && tl.name) || undefined,
     project: (projId && projects[projId] && projects[projId].name) || undefined
   };
@@ -2087,7 +2088,7 @@ const TEAMWORK_TOOLS = [
     } },
   { definition: {
       name: 'teamwork_list_tasks',
-      description: 'List tasks across all projects or one named project for an explicit request, with optional filters by assignee and due date. Returns task name, assignees, due date, priority, progress, task list, and project. Resolve a person with teamwork_list_people before filtering by assignee. Always scope cross-project requests by assignee or date.',
+      description: 'List tasks across all projects or one named project for an explicit request, with optional filters by assignee and due date. Returns task name, assignees, due date, effort estimate in minutes, priority, progress, task list, and project. Resolve a person with teamwork_list_people before filtering by assignee. Always scope cross-project requests by assignee or date.',
       input_schema: { type: 'object', properties: {
         project_id: { type: 'string', description: 'optional: scope to one project' },
         assigned_to_user_ids: { type: 'string', description: 'optional: comma-separated Teamwork user ids to scope to specific assignees (resolve via teamwork_list_people first)' },
@@ -2162,7 +2163,7 @@ const TEAMWORK_TOOLS = [
     } },
   { definition: {
       name: 'teamwork_get_task',
-      description: 'Get one task\'s full detail by id: description, assignees, due date, progress, status, tasklist, project and parent_task_id. To verify nesting, read the child and compare its parent_task_id to the proposed parent. The parent record does not list its children.',
+      description: 'Get one task\'s full detail by id: description, assignees, due date, effort estimate in minutes, progress, status, tasklist, project and parent_task_id. To verify nesting, read the child and compare its parent_task_id to the proposed parent. The parent record does not list its children.',
       input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] }
     },
     execute: async ({ task_id }, request = {}) => {
@@ -2285,10 +2286,11 @@ const TEAMWORK_TOOLS = [
   createVerifiedTaskTool({ get: twApiGet, send: twApiSend }),
   { definition: {
       name: 'teamwork_update_task',
-      description: 'Update an existing Teamwork task: rename, change dates, reassign, set priority or progress, or add or remove a repeat schedule. Use repeat_schedule for an explicit cadence. Ask how often if unspecified. Use the current due date unless the requester specifies a new first date. Ask for clarification if the requested cadence cannot be represented exactly. For "not repeat", "stop recurring" or "make it a one-off", set repeating to false. Use only when asked to change an identified task. Report verified changes.',
+      description: 'Update an existing Teamwork task: rename, change dates, reassign, set estimated effort, priority or progress, or add or remove a repeat schedule. Include all requested edits together in one call. Use repeat_schedule for an explicit cadence. Ask how often if unspecified. Use the current due date unless the requester specifies a new first date. Ask for clarification if the requested cadence cannot be represented exactly. For "not repeat", "stop recurring" or "make it a one-off", set repeating to false. Use only when asked to change an identified task. Report verified changes.',
       input_schema: { type: 'object', properties: {
         task_id: { type: 'string' },
         name: { type: 'string', description: 'optional new title' },
+        estimate_minutes: { type: 'integer', minimum: 1, maximum: 100000, description: 'New total effort in minutes. Omit to keep the current estimate.' },
         repeat_schedule: repeatSchedules.schema,
         repeating: { type: 'boolean', enum: [false], description: 'Set to false to stop repeats. Omit to preserve the current setting.' },
         start_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
@@ -2304,19 +2306,13 @@ const TEAMWORK_TOOLS = [
       description: 'Mark a task complete (done). Use when asked to close/finish/complete a task.',
       input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] }
     },
-    execute: async ({ task_id }) => {
-      await twApiSend('put', `/tasks/${encodeURIComponent(task_id)}/complete.json`, {});
-      return { ok: true, status: 'completed' };
-    } },
+    execute: require('./src/integrations/teamwork-task-update').setTaskCompletion({ get: twApiGet, send: twApiSend }, true) },
   { definition: {
       name: 'teamwork_reopen_task',
       description: 'Reopen a completed task (mark it not done again).',
       input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] }
     },
-    execute: async ({ task_id }) => {
-      await twApiSend('put', `/tasks/${encodeURIComponent(task_id)}/uncomplete.json`, {});
-      return { ok: true, status: 'reopened' };
-    } },
+    execute: require('./src/integrations/teamwork-task-update').setTaskCompletion({ get: twApiGet, send: twApiSend }, false) },
   { definition: {
       name: 'teamwork_add_comment',
       description: 'Add a comment to a task. Use when asked to leave a note/update/comment on a task. Does not notify followers by default.',
@@ -2910,8 +2906,8 @@ async function runClaudeToolLoop(reqBody, headers, executors, maxIters = 6, opts
           }), Math.min(toolTimeoutMs, availableForTool), `${tu.name} tool`);
         const succeeded = !(result && typeof result === 'object' && result.error);
         const uncertainWriteFailure = writeCapable && durableWriteReceipts && !succeeded
-          && /abort|timeout|timed out|network|socket|connection reset|hang up/i
-            .test(String(result?.error || ''));
+          && (result.uncertain_write === true || /abort|timeout|timed out|network|socket|connection reset|hang up/i
+            .test(String(result?.error || '')));
         if (!uncertainWriteFailure) {
           safelyCompleteToolExecution(execution?.id, succeeded ? 'succeeded' : 'failed',
             succeeded ? result : result.error);
@@ -2922,15 +2918,15 @@ async function runClaudeToolLoop(reqBody, headers, executors, maxIters = 6, opts
         }
         if (succeeded) firedTools.push(tu.name);
         if (execution && result?.task_id && typeof result.verified === 'boolean'
-          && ['teamwork_create_task','teamwork_update_task'].includes(tu.name)) opts.onTaskResult?.(execution.id, tu.name, result);
+          && require('./src/surfaces/slack/verified-task-reply').taskWrites.has(tu.name)) opts.onTaskResult?.(execution.id, tu.name, result);
         // A memory-only handoff already contains the finished result. Do not spend another
         // provider round trip (or a final-answer reserve) before the scheduler can deliver it.
         if (succeeded && terminal) return { response, firedTools, actionExecutionIds };
         content = JSON.stringify(result);
       } catch (e) {
         const uncertainWriteFailure = writeCapable && durableWriteReceipts
-          && /abort|timeout|timed out|network|socket|connection reset|hang up|ECONNRESET|ECONNABORTED|ETIMEDOUT/i
-            .test(`${e?.code || ''} ${e?.message || e || ''}`);
+          && (e?.uncertain_write === true || /abort|timeout|timed out|network|socket|connection reset|hang up|ECONNRESET|ECONNABORTED|ETIMEDOUT/i
+            .test(`${e?.code || ''} ${e?.message || e || ''}`));
         if (!uncertainWriteFailure) safelyCompleteToolExecution(execution?.id, 'failed', e);
         if (writeCapable && durableWriteReceipts) {
           // Once a remote write starts, a timeout cannot prove that it did not commit. Persist the

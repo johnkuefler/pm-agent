@@ -1,10 +1,12 @@
 'use strict';
 
+const taskWrites = new Set(['teamwork_create_task', 'teamwork_update_task', 'teamwork_complete_task', 'teamwork_reopen_task']);
+
 // Render provider fields only after the signed execution and the independent task readback agree.
 function verifiedTaskReply(executions, verified) {
   const writes = executions.filter(e => e.access_mode === 'write');
   if (!writes.length || new Set(writes.map(e => e.id)).size !== writes.length) return null;
-  if (writes.some(e => !['teamwork_create_task','teamwork_update_task'].includes(e.tool_name))) return null;
+  if (writes.some(e => !taskWrites.has(e.tool_name))) return null;
   const replies = writes.map(e => receipt(e, verified.get(e.id))).filter(Boolean);
   if (!replies.length) return null;
   const missing = writes.length - replies.length;
@@ -23,6 +25,12 @@ function receipt(e, item) {
     return 'Teamwork returned this task, but I couldn’t verify ' + fields + '. Check it here before retrying.\n' + r.url;
   }
   if (r.verified !== true || e.status !== 'succeeded') return null;
+  if (e.tool_name === 'teamwork_complete_task' || e.tool_name === 'teamwork_reopen_task') {
+    const complete = e.tool_name === 'teamwork_complete_task';
+    if (r.status !== (complete ? 'completed' : 'reopened')) return null;
+    const status = r.unchanged ? (complete ? 'Already complete' : 'Already open') : (complete ? 'Completed' : 'Reopened');
+    return status + '\n' + r.url;
+  }
   const fields = [
     r.start_date ? 'Start: ' + r.start_date.slice(0,10) : '', r.due_date ? 'Due: ' + r.due_date.slice(0,10) : '',
     r.priority ? 'Priority: ' + r.priority : '',
@@ -36,4 +44,4 @@ function receipt(e, item) {
   return [r.name, destination, fields.filter(Boolean).join(' · '), r.url].filter(Boolean).join('\n');
 }
 
-module.exports = { verifiedTaskReply };
+module.exports = { taskWrites, verifiedTaskReply };

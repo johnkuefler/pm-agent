@@ -97,11 +97,23 @@ test('paginates based on hasMore and never moves a partial lookup', async () => 
 });
 
 test('revalidates a stale destination or task before writing', async () => {
-  for (const mutate of [h => { h.tasks.get(90).tasklist.id = 30; }, h => { h.tasks.get(1).dueDate = '2026-12-01'; }]) {
+  for (const mutate of [h => { h.tasks.get(90).tasklist.id = 30; }, h => { h.tasks.get(1).dueDate = '2026-12-01'; },
+    h => { h.tasks.get(90).userPermissions.canAddSubtasks = false; }, h => { h.tasks.get(1).isPrivate = true; }]) {
     const h = harness(); const p = await h.plan(); mutate(h);
     const r = await h.move.execute({ plan_id: p.plan_id });
     assert.equal(r.verified, false); assert.equal(h.calls.length, 0); assert.equal(r.uncertain_task_id, null);
   }
+});
+
+test('wrong project on relocation stops before reparenting', async () => {
+  const h = harness(); const plan = await h.plan();
+  const [, move] = h.build({ send: async (...args) => {
+    await h.deps.send(...args);
+    h.tasks.get(1).tasklist.meta.projectId = 999;
+  } });
+  const result = await move.execute({ plan_id: plan.plan_id });
+  assert.equal(result.verified, false);
+  assert.deepEqual(h.calls.map(c => c.method), ['PUT']);
 });
 
 test('stops on ambiguous write or readback, reports partial result, and blocks retry after restart', async () => {

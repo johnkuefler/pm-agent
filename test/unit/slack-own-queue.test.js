@@ -165,6 +165,79 @@ test('a timed-out durable write remains uncertain so a restart cannot repeat it'
   assert.equal(history.uncertain_writes[0].status, 'selected');
 });
 
+test('native Teamwork task reads expose time estimates without inventing values or exposing cost', async t => {
+  const env = { TEAMWORK_BASE_URL: process.env.TEAMWORK_BASE_URL, TEAMWORK_API_KEY: process.env.TEAMWORK_API_KEY };
+  t.after(() => { for (const [key, value] of Object.entries(env)) {
+    if (value == null) delete process.env[key]; else process.env[key] = value;
+  } });
+  process.env.TEAMWORK_BASE_URL = 'https://teamwork.example.test';
+  process.env.TEAMWORK_API_KEY = 'fixture';
+  const records = [{ id: 4, estimateMinutes: 15, cost: 1000 }, { id: 5, estimateMinutes: 0 }, { id: 6 }];
+  t.mock.method(require('axios'), 'get', async path => ({ data: path.includes('/tasks/4.json')
+    ? { task: records[0] } : { tasks: records } }));
+  const { tools, executors } = __test.nativeHourlyTaskToolset({ id: 'fixture' }, new Set());
+  const field = tools.find(t => t.name === 'teamwork_update_task').input_schema.properties.estimate_minutes;
+  assert.equal(field?.type, 'integer');
+  const detail = await executors.teamwork_get_task({ task_id: '4' });
+  assert.equal(detail.estimate_minutes, 15);
+  assert.equal(detail.cost, undefined);
+  const tasks = await executors.teamwork_list_tasks({ project_id: '1' });
+  assert.deepEqual(tasks.map(task => task.estimate_minutes), [15, 0, undefined]);
+  assert.equal(__test.containsFinancialContent('Repeats: Off · Estimate: 20 min'), false);
+  assert.equal(__test.containsFinancialContent('Estimate: 20 min at a rate of $120'), true);
+});
+
+test('unconfirmed Teamwork completion keeps the scheduled write barrier after a timeout or failed readback', async () => {
+  const { setTaskCompletion } = require('../../src/integrations/teamwork-task-update');
+  for (const mode of ['timeout','denied-readback']) {
+    let writes = 0, calls = 0;
+    const name = 'teamwork_complete_task', ref = 'completion-' + mode;
+    const execute = setTaskCompletion({
+      get: async () => {
+        if (writes && mode === 'denied-readback') throw Object.assign(new Error('denied'), { response: { status: 403 } });
+        return { task: { id: 4, status: 'new' } };
+      },
+      send: async () => {
+        writes++;
+        if (mode === 'timeout') throw Object.assign(new Error('timed out'), { isAxiosError: true, code: 'ETIMEDOUT' });
+      },
+    }, true);
+    await __test.runClaudeToolLoop({ messages: [], tools: [{ name }] }, {}, { [name]: execute }, 2, {
+      writeToolNames: [name], durableWriteReceipts: true, persistActionReceipt: async () => {},
+      origin: { kind: 'railway_hourly', interaction_ref: ref },
+      post: async () => ({ data: calls++ ? { stop_reason: 'end_turn', content: [] } :
+        { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: ref, name, input: { task_id: '4' } }] } }),
+    });
+    assert.equal(writes, 1);
+    assert.equal(__test.nativeTaskExecutionHistory(ref).uncertain_writes[0]?.status, 'selected');
+  }
+});
+
+test('Slack retains a verified Teamwork status receipt when final answer synthesis fails', async () => {
+  const { setTaskCompletion } = require('../../src/integrations/teamwork-task-update');
+  const { verifiedTaskReply } = require('../../src/surfaces/slack/verified-task-reply');
+  for (const complete of [true, false]) {
+    let calls = 0, changed = false;
+    const ids = [], results = new Map();
+    const name = complete ? 'teamwork_complete_task' : 'teamwork_reopen_task';
+    const execute = setTaskCompletion({
+      get: async () => ({ task: { id: 4, status: changed === complete ? 'completed' : 'active' } }),
+      send: async () => { changed = true; },
+    }, complete);
+    await assert.rejects(__test.runClaudeToolLoop({ messages: [], tools: [{ name }] }, {}, { [name]: execute }, 2, {
+      writeToolNames: [name], executionIds: ids, onTaskResult: (id, name, result) => results.set(id, { name, result }),
+      origin: { kind: 'slack', channel: 'D1', requester: 'U1' },
+      post: async () => {
+        if (calls++) throw new Error('final answer unavailable');
+        return { data: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: name, name, input: { task_id: '4' } }] } };
+      },
+    }), /final answer unavailable/);
+    const reply = verifiedTaskReply(__test.operationStore.actionExecutionsById(ids), results);
+    assert.match(reply, complete ? /completed/i : /reopened/i);
+    assert.match(reply, /\/app\/tasks\/4$/);
+  }
+});
+
 test('tool loop preserves completed tool evidence when a follow-up provider call times out', async () => {
   let calls = 0;
   const result = await __test.runClaudeToolLoop({ messages: [], tools: [{ name: 'lookup' }] }, {}, {

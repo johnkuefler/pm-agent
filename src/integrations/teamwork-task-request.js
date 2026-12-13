@@ -1,5 +1,10 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
+
+const validId = id => ['number', 'string'].includes(typeof id) && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id));
+const isUser = a => !a.type || a.type === 'users' || a.type === 'user';
+
 function requiredDate(value, field) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)
     || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
@@ -26,13 +31,14 @@ async function resolveTaskRequester(get, identity, request = {}) {
   for (let page = 1; page <= 10; page++) {
     const d = await get(`/projects/api/v3/people.json?pageSize=200&page=${page}`, request);
     const batch = d.people || [];
-    people.push(...batch.filter(p => !p.deleted && p.type !== 'contact'));
-    if (d.meta?.page?.hasMore === false || batch.length < 200) break;
+    people.push(...batch.filter(p => validId(p.id) && !p.deleted && !p.deletedAt && p.isActive !== false && p.type !== 'contact'));
+    const more = d.meta?.page?.hasMore ?? batch.length >= 200;
+    if (!more) break;
     if (page === 10) return { error: 'People lookup incomplete; ask for the exact Teamwork person.' };
   }
   const normalize = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
   let matches = identity.email ? people.filter(p => normalize(p.email) === normalize(identity.email)) : [];
-  if (!matches.length && identity.name) matches = people.filter(p =>
+  if (!identity.email && identity.name) matches = people.filter(p =>
     normalize(`${p.firstName} ${p.lastName}`) === normalize(identity.name));
   return matches.length === 1
     ? { person_id: String(matches[0].id), name: `${matches[0].firstName} ${matches[0].lastName}` }
@@ -57,7 +63,7 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
     execute: async (args, request = {}) => {
       const schedule = validateTaskSchedule(args);
       const { project_id, tasklist_id } = args;
-      if (![project_id, tasklist_id].every(id => /^\d+$/.test(String(id))) || !args.name?.trim()) {
+      if (![project_id, tasklist_id].every(validId) || typeof args.name !== 'string' || !args.name.trim()) {
         return { error: 'Resolve a project, task list and task title before creating.' };
       }
       let assigneeIds = args.assignee_ids;
@@ -66,7 +72,7 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
         if (person.error) return person;
         assigneeIds = [person.person_id];
       }
-      if (!Array.isArray(assigneeIds) || !assigneeIds.every(id => /^\d+$/.test(String(id)))) {
+      if (!Array.isArray(assigneeIds) || !assigneeIds.every(validId)) {
         return { error: 'Valid Teamwork assignee IDs are required.' };
       }
       assigneeIds = [...new Set(assigneeIds.map(String))].sort();
@@ -78,14 +84,18 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
       ]);
       const project = projectData.project;
       const list = listData['todo-list'] || listData.tasklist;
-      const listProject = list?.['project-id'] || list?.projectId || list?.project?.id;
+      const listProjects = [list?.['project-id'], list?.projectId, list?.project?.id].filter(id => id != null);
       if (!project || String(project.id) !== String(project_id) || project.status !== 'active'
-        || !list || String(list.id) !== String(tasklist_id) || String(listProject) !== String(project_id)
-        || list.completed === true || list.complete === true || list.complete === 'true'
+        || !list || String(list.id) !== String(tasklist_id)
+        || !listProjects.length || listProjects.some(id => String(id) !== String(project_id))
+        || [list.completed, list.complete].some(flag => flag === true || flag === 'true')
+        || list.deletedAt || list.isArchived || list.userPermissions?.canAddTasks === false
         || ['completed', 'archived', 'deleted'].includes(list.status)) {
         return { error: 'The destination is not a verified active project and open task list. Ask for another destination.' };
       }
-      const prior = receipt ? await receipt.claim(desired) : null;
+      // Bind retries to the original description without persisting its text in the receipt.
+      const claim = args.description ? { ...desired, descriptionHash: createHash('sha256').update(args.description).digest('hex') } : desired;
+      const prior = receipt ? await receipt.claim(claim) : null;
       if (prior?.error) return prior;
       let id = prior?.task_id;
       if (!id) {
@@ -96,8 +106,8 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
             assignees: { userIds: assigneeIds.map(Number) }, ...(args.priority ? { priority: args.priority } : {}) },
         }, request);
         id = d.task?.id || d.id || d.taskId;
-        if (!id) return { error: 'Task creation outcome is uncertain: no task ID returned. Do not create another task.' };
-        if (receipt) await receipt.created(String(id), desired);
+        if (!validId(id)) return { uncertain_write: true, error: 'Task creation outcome is uncertain: no task ID returned. Do not create another task.' };
+        if (receipt) await receipt.created(String(id), claim);
       }
       const url = (baseUrl() || '').replace(/\/$/, '') + '/app/tasks/' + id;
       // A just-created task can be briefly unavailable or return a stale schedule.
@@ -109,26 +119,29 @@ function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWOR
           readback = await get('/projects/api/v3/tasks/' + id + '.json?include=users', request);
         } catch (err) {
           const status = err.response?.status;
-          if (request.signal?.aborted || (status && status < 500 && status !== 404)) throw err;
-          if (attempt) return { error: 'Teamwork returned a task ID but verification is unavailable. Do not create another task.', task_id: String(id), url, verified:false };
+          if (request.signal?.aborted || (status && status < 500 && status !== 404)) throw Object.assign(err, { uncertain_write: true });
+          if (attempt) return { uncertain_write: true, error: 'Teamwork returned a task ID but verification is unavailable. Do not create another task.', task_id: String(id), url, verified:false };
           continue;
         }
         const task = readback?.task;
-        actualIds = (task?.assignees || []).filter(a => a.type === 'users' || !a.type).map(a => String(a.id)).sort();
+        const lists = [task?.tasklist?.id, task?.tasklistId].filter(id => id != null);
+        actualIds = (task?.assignees || []).filter(isUser).map(a => String(a.id)).sort();
         mismatch = [
           [String(task?.id) !== String(id), 'ID'],
           [task?.name !== desired.name, 'title'],
-          [String(task?.tasklist?.id || task?.tasklistId) !== String(tasklist_id), 'list'],
+          [task?.deletedAt || task?.isArchived, 'availability'],
+          [[task?.projectId, task?.project?.id, task?.tasklist?.meta?.projectId].some(p => p != null && String(p) !== String(project_id)), 'project'],
+          [!lists.length || lists.some(id => String(id) !== String(tasklist_id)), 'list'],
           [task?.startDate?.slice(0,10) !== schedule.start_date, 'start date'],
           [task?.dueDate?.slice(0,10) !== schedule.due_date, 'due date'],
           [Number(task?.estimateMinutes) !== schedule.estimate_minutes, 'effort'],
-          [JSON.stringify(actualIds) !== JSON.stringify(assigneeIds), 'assignees'],
+          [task?.assignees?.length !== actualIds.length || JSON.stringify(actualIds) !== JSON.stringify(assigneeIds), 'assignees'],
           [args.priority && task?.priority !== args.priority, 'priority'],
         ].filter(([different])=>different).map(([,field])=>field);
         if (!mismatch.length) break;
       }
       if (mismatch.length) {
-        return { error: 'Task was created but its readback differs from the request. Do not create another task.',
+        return { uncertain_write: true, error: 'Task was created but its readback differs from the request. Do not create another task.',
           task_id: String(id), url, verified:false, mismatch };
       }
       await completed();
@@ -145,4 +158,4 @@ function taskAssigneeNames(ids, readback) {
   });
 }
 
-module.exports = { taskAssigneeNames, validateTaskSchedule, resolveTaskRequester, createVerifiedTaskTool };
+module.exports = { validId, isUser, taskAssigneeNames, validateTaskSchedule, resolveTaskRequester, createVerifiedTaskTool };
