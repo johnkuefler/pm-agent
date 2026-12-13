@@ -2,12 +2,13 @@
 
 const { randomUUID } = require('node:crypto');
 const { keyFor } = require('../../runtime/collaboration-store');
+const { spokenText } = require('../../runtime/knowledge-answer');
 const { resolveSpokenClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, resolve, financial=()=>false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500, onSubmitted, appraisal }) {
   let pending, words = '', lastEnd = -1;
-  let timer, fallback, started=false, received=0;
+  let timer, turnDelivery, received=0;
   let transcriptRevision;
   let history = [], historyRevision;
   const seen = new Set();
@@ -31,7 +32,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   }
   function cancel() {
     stopPending();
-    started=false;
     words = '';
     lastEnd = -1;
     transcriptRevision = undefined;
@@ -39,7 +39,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   }
   function stopPending() {
     clearTimeout(timer);
-    fallback = null;
+    turnDelivery = null;
     pending?.abort();
     pending = null;
   }
@@ -56,7 +56,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     preface=null;
     transcriptRevision = revision;
     words = (words + event.delta).slice(-2000);
-    started=false;
     received=now();
     lastEnd = event.end_ms;
   }
@@ -65,7 +64,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   function classified(decision) {
     if(!words || !available() || decision!==appraisal?.())return;
     preface=decision.detail==='preface';
-    if(started || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
+    if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
     if(['close','pause','listen','celebrate','chat','recall'].includes(decision.move)){
       clearTimeout(timer);
       return;
@@ -74,38 +73,44 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const local=decision.route==='this_meeting'||decision.route==='local_date'||(decision.route==='followup'&&prior?.discussion);
     if(local || direct && (['brief','history','knowledge','roundup'].includes(decision.route) ||
       (decision.route==='followup' && (prior?.roundup||prior?.sources?.length||prior?.briefTurn||prior?.confirmClient))))
-      schedule(local||decision.route==='roundup');
+      schedule(local||decision.route==='roundup',decision);
   }
-  function schedule(local){
+  function schedule(local,decision){
     if(!available())return;
     const revision=transcriptRevision;
+    // The acoustic appraisal already identified a complete, self-contained
+    // request. Start the read now. Voice playback still waits for the floor.
+    const ready=direct && decision.route==='knowledge' && decision.focus==='current' && !preface;
     clearTimeout(timer);
     timer=setTimeout(()=>{
-      if(started||!available()||(!local&&!canLookup())||scopeNow()?.revision!==revision)return;
-      run(randomUUID(), {id:null}, true).catch(()=>logger.warn?.('Meeting document read unavailable'));
-    },Math.max(0,settleMs-(now()-received)));
+      if(turnDelivery||decision!==appraisal?.()||!available()||(!local&&!canLookup())||scopeNow()?.revision!==revision)return;
+      run(randomUUID(), {id:null}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
+    },ready?0:Math.max(0,settleMs-(now()-received)));
     timer.unref?.();
   }
   async function delegate(event) {
     const id = event.delegation?.id;
     if (!id || event.delegation.target !== 'client' || !available() || seen.has(id)) return;
     seen.add(id);
-    if (fallback) {
-      fallback.id = id;
+    // The provider can issue another id for the same speech while a read is
+    // running. Only new input should restart it or repeat a delivered answer.
+    if (turnDelivery) {
+      if (scopeNow()?.revision!==transcriptRevision) return stopPending();
+      turnDelivery.id = id;
       if (pending) send({ type: 'session.thinking.append', delegation_id: id, event_id: randomUUID(), content: '' });
       return;
     }
     return run(id, { id });
   }
-  async function run(id, delivery, automatic = false) {
+  async function run(id, delivery, automatic) {
     stopPending();
-    started=true;
-    if (automatic) fallback = delivery;
+    turnDelivery = delivery;
     const controller = new AbortController();
     pending = controller;
     const scope = scopeNow();
     const revision=scope?.revision;
-    const current = () => available() && pending === controller && scopeNow()?.revision === revision;
+    const current = () => available() && pending === controller && scopeNow()?.revision === revision &&
+      (!automatic || automatic===appraisal?.());
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => { if (current()) append('session.commentary.append', text); };
     const question = words.trim();
@@ -115,7 +120,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       return;
     }
     if(decision?.detail==='preface' && !automatic && !context()?.previousQuestion){
-      pending=null;started=false;
+      stopPending();
       append('session.thinking.append','Wait for the rest of the question before looking anything up.');
       return;
     }
@@ -171,7 +176,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (result.briefTurn) append('session.thinking.append',
         'The following is the complete audience-checked client answer. Speak its facts once. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
-      const spoken=[...result.text].slice(0,850).join('');
+      const spoken=spokenText(result.text);
       say(spoken);
       submitted = true;
       status = 'submitted';
@@ -181,7 +186,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(result.organization && {organization:true}),
         needsTopic: clarifyTopic, briefTurn:result.briefTurn,
-        ...(roundup && {roundup:true,answer:result.text.slice(0,850),
+        ...(roundup && {roundup:true,answer:spoken,
           ...(!sources.length && prior?.roundup && {sources:prior.sources})}),
         ...(resolved.confirmClient && { confirmClient: resolved.confirmClient, confirmedQuestion: resolved.confirmedQuestion }) }];
       if (result.sources.length) await references(result.sources, () => !signal.aborted && current() && canLookup());

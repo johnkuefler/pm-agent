@@ -31,6 +31,31 @@ test('one decision for the signed message only and complexity independent of wor
   assert.equal(slackResponseModel(turn(event)),'claude-sonnet-5-5');
   assert.equal(slackResponseModel({complex:true}),'claude-opus-5-5');
 });
+test('a signed capability question cannot inherit delivery claims or turn into a recording',async()=>{
+  const {memory,financial}=require('../helpers/guide-replay');
+  const {profiles}=require('../../src/runtime/brain/emotion');
+  const {social}=require('../../src/runtime/brain/affect').createAffectLayer({expression:()=>profiles[4],store:memory(),financial});
+  const {videoNotes}=require('../../src/surfaces/slack/video-note');
+  const {slackConversationPolicy}=require('../../src/surfaces/slack/conversation-policy');
+  const video=videoNotes({financial,queue:assert.fail,post:assert.fail});
+  for(const focus of ['current','last','conversation']){
+    const {event,source}=signed('Are you able to record that or just draft a script?');
+    const history=[{role:'user',content:'How to post a comment'},{role:'assistant',content:'I sent the old file.'}];
+    const result=social.render({subject:'speaker_alone',workload:'change_requested',event:'routine',
+      focus,move:focus==='current'?'record':'compose',initiative:true,route:'video_help'});
+    await interpret(event,source,{plan:async()=>result});
+    const decision=turn(source);
+    assert.equal(decision.kind,'work');
+    assert.equal(slackConversationPolicy(decision).attachLiveTools,false);
+    assert.equal(await video.inbound(event,source),null);
+    assert.equal(await video.request(event,source,decision),false);
+    const current={role:'user',content:event.text};
+    assert.deepEqual(social.replyWindow(decision,[...history,current],event.text),
+      focus==='current'?[current]:[history[0],current]);
+    assert.ok(social.dialoguePrompt(decision));
+    assert.match(video.capability(decision),/playable video/);
+  }
+});
 test('immediate meeting interpretation can never supply a destination or turn pasted links into invitations',()=>{
   const url='https://zoom.us/j/12345678901';
   assert.equal(meetingIntent(url,false,{route:'general'}),null);

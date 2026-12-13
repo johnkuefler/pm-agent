@@ -29,7 +29,7 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
     }
     const decision=require('./turn').turn(event);
     const follow=decision?.route==='followup' && row?.revision===current.revision && row.knowledge && row.expires>now();
-    return select(Boolean(follow || ['knowledge','local_date'].includes(decision?.route) || decision?.organization || decision?.sources?.includes('wiki')));
+    return select(Boolean(follow || decision?.detail==='access' || ['knowledge','local_date'].includes(decision?.route) || decision?.organization || decision?.sources?.includes('wiki')));
   }
   async function inbound(body, attestation, allowOperationalHandoff = false, appraisal) {
     const cfg = policy();

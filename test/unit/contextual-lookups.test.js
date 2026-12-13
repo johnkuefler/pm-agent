@@ -125,3 +125,184 @@ test('a superseded voice decision cannot deliver or read a page',async()=>{
   assert.deepEqual(f.sent,[]);
   assert.deepEqual(f.reads,[]);
 });
+
+test('a spoken question with one fixed grant needs a single authorized read and synthesis',async()=>{
+  const {knowledgeService}=require('../../src/runtime/knowledge-service');
+  const page={type:'confluence',title:'Runbook',transport:'mcp',cloudId:'tenant',spaceId:'22',pageId:'13',link:'https://agency.example/13'};
+  const scope={revision:1,catalog:{guide:page,other:{...page,pageId:'14'}},resources:['guide']};
+  const reads=[];
+  const lookup=knowledgeService({financial:()=>false,callKnowledgeTool:async(source,tool,args)=>{
+    reads.push([source,tool,args.pageId]);
+    return {structuredContent:{status:'current',id:args.pageId,spaceId:'22',title:'Runbook',body:'Morgan checks the brief.'}};
+  }});
+  let calls=0;
+  const input={spoken:true,question:'Who handles this step?',scopeNow:()=>scope,financial:()=>false,lookup,
+    post:async(_,body)=>{
+      calls++;
+      assert.equal(body.tools,undefined);
+      const {recentPages}=JSON.parse(body.messages[0].content);
+      assert.deepEqual(recentPages.map(p=>p.content),['Morgan checks the brief.']);
+      return {data:{content:[{type:'text',text:'{"answer":"Morgan.","citations":[1],"kind":"fact"}'}]}};
+    }};
+  const result=await answerKnowledge(input);
+  assert.equal(calls,1);
+  assert.deepEqual(reads,[['confluence','getConfluencePage','13']]);
+  assert.equal(result.sources[0].resource,'guide');
+  await assert.rejects(answerKnowledge({...input,lookup:async(...args)=>{
+    const value=await lookup(...args);
+    scope.revision++;
+    return value;
+  }}),/Access changed/);
+  assert.equal(calls,1);
+});
+
+test('a single searchable site still uses authorized search and reads distinct pages once',async()=>{
+  const catalog={docs:{type:'confluence',title:'Agency',entireSite:true}};
+  const scope={revision:1,catalog,resources:['docs']}, reads=[];
+  await answerKnowledge({spoken:true,question:'Walk me through that process.',scopeNow:()=>scope,financial:()=>false,
+    lookup:async(_,args)=>{
+      reads.push(args.search || args.documentId);
+      if(args.search)return ['101','101','102','103'].map(documentId=>({documentId}));
+      return {...args,content:'Read the brief.',title:'Guide'};
+    },
+    post:async(_,body)=>{
+      if(body.messages.length===1){
+        assert.ok(body.tools);
+        assert.deepEqual(reads,[]);
+        return {data:{content:[{type:'tool_use',id:'a',name:'knowledge_search',input:{resource:'docs',search:'brief'}}]}};
+      }
+      return {data:{content:[{type:'text',text:'{"answer":"Read the brief.","citations":[1],"kind":"fact"}'}]}};
+    }});
+  assert.deepEqual(reads,['brief','101','102','103']);
+});
+
+test('only the delivered portion of a long spoken answer is compared with its citation',async()=>{
+  const scope={revision:1,resources:['doc'],catalog:{doc:{type:'confluence',pageId:'2'}}};
+  const answer='Morgan reviews the brief. '.repeat(34)+'There are 995 requests.';
+  const base={scopeNow:()=>scope,financial:()=>false,decision:{sources:['confluence']},question:'Who reviews it?',
+    lookup:async(_,args)=>({...args,title:'Reviews',content:'Morgan reviews the brief.'}),
+    post:async()=>({data:{content:[{type:'text',text:JSON.stringify({answer,citations:[1],kind:'fact'})}]}})};
+  const voice=await answerKnowledge({...base,spoken:true});
+  assert.equal(voice.sourceMismatch,false);
+  assert.equal(voice.text,[...answer].slice(0,850).join(''));
+  const slack=await answerKnowledge(base);
+  assert.equal(slack.text,answer);
+  assert.equal(slack.sourceMismatch,true);
+});
+
+test('provider timing counts audible progress separately from verified post-read speech',()=>{
+  const {observeReply}=require('../../scripts/check-collaboration-provider');
+  const report={answer_audio_bytes:0,references:0};
+  const receive=observeReply(report,'Avery');
+  const audio=level=>({type:'session.output_audio.delta',delta:Buffer.alloc(960,level).toString('base64')});
+  const text=delta=>({type:'session.output_transcript.delta',delta});
+  receive(audio(0),5);
+  receive(text('Avery'),10);
+  receive(audio(20),55);
+  assert.equal(report.question_end_to_first_audio_ms,55);
+  report.references=1;
+  receive(audio(0),120);
+  receive(audio(20),145);
+  receive(text('The reviewer is Ave'),160);
+  assert.equal(report.verified_spoken_answer,undefined);
+  receive(text('ry.'),170);
+  receive(audio(20),190);
+  assert.equal(report.question_end_to_verified_reply_ms,170);
+  assert.equal(report.verified_spoken_answer,true);
+});
+
+test('multiple provider ids for one utterance share the lookup, then new speech gets a fresh read',async()=>{
+  const sent=[],answers=[];
+  let begin,finish;
+  const entered=new Promise(resolve=>{begin=resolve;});
+  const wait=new Promise(resolve=>{finish=resolve;});
+  const bridge=voiceLookup({bot:'same',available:()=>true,scopeNow:()=>({revision:'r'}),logger:{},
+    store:{update:async()=>({changed:true})},send:event=>sent.push(event),
+    answer:async({question})=>{answers.push(question);begin();await wait;return {text:'Verified.',sources:[]};}});
+  const ask=(delta,start_ms)=>bridge.hear({type:'session.input_transcript.delta',delta,start_ms,end_ms:start_ms+500});
+  const request=id=>bridge.delegate({delegation:{target:'client',id}});
+  ask('Who reviews?',0);
+  const first=request('one');
+  await entered;
+  const repeated=request('two');
+  finish();
+  await Promise.all([first,repeated]);
+  await request('three');
+  ask('How about tomorrow?',3000);
+  await request('four');
+  assert.deepEqual(answers,['Who reviews?','How about tomorrow?']);
+  assert.deepEqual(sent.filter(e=>e.type==='session.commentary.append').map(e=>e.delegation_id),['two','four']);
+});
+
+test('the local provider check requires page identity and keeps the reviewer out of discovery',async()=>{
+  const {pilot}=require('../../scripts/check-collaboration-provider');
+  for(const site of [false,true]){
+    const report={reads:0,searches:0};
+    const {scopeNow,lookup}=pilot(site,report,'Taylor');
+    await assert.rejects(lookup(scopeNow,{resource:'other',documentId:'record'}));
+    let documentId='record';
+    if(site){
+      const hits=await lookup(scopeNow,{resource:'docs',search:'pilot'});
+      assert.doesNotMatch(JSON.stringify(hits),/Taylor/);
+      documentId=hits[0].documentId;
+      await assert.rejects(lookup(scopeNow,{resource:'docs',documentId:'999'}));
+    }
+    const page=await lookup(scopeNow,{resource:'docs',documentId});
+    assert.match(page.content,/Taylor/);
+    assert.equal(report.searches>0,site);
+    assert.equal(report.reads,1);
+  }
+});
+
+test('independent spoken site searches overlap, preserve citation order and stay inside the grant',async()=>{
+  const scope={revision:1,catalog:{docs:{type:'confluence',entireSite:true}},resources:['docs']};
+  const reads=[],searches=[];
+  let pending=0,peak=0;
+  const reply=await answerKnowledge({spoken:true,scopeNow:()=>scope,financial:()=>false,question:'What do the records say?',
+    lookup:async(_,args)=>{
+      assert.equal(args.resource,'docs');
+      if(args.search){
+        searches.push(args.search);
+        peak=Math.max(peak,++pending);
+        await delay(args.search==='brief'?10:1);
+        pending--;
+        return [{documentId:'shared'},{documentId:args.search}];
+      }
+      reads.push(args.documentId);
+      return {...args,title:'Document',content:'Read '+args.documentId+'.'};
+    },
+    post:async(_,body)=>{
+      if(body.messages.length===1)return {data:{content:['brief','plan','plan','outside'].map((search,i)=>({
+        id:'req'+i,type:'tool_use',name:'knowledge_search',input:{resource:i===3?'private':'docs',search}}))}};
+      const records=body.messages.at(-1).content.map(r=>JSON.parse(r.content));
+      assert.deepEqual(records[0].pages.map(p=>p.citation),[1,2]);
+      assert.equal(records[1].pages[0].citation,3);
+      assert.ok(records[3].unavailable);
+      return {data:{content:[{type:'text',text:'{"answer":"Read plan.","citations":[3],"kind":"fact"}'}]}};
+    }});
+  assert.equal(reply.sources[0].documentId,'plan');
+  assert.deepEqual(reads,['shared','brief','plan']);
+  assert.equal(peak,2);
+  assert.deepEqual(searches,['brief','plan']);
+});
+
+test('a complete direct lookup starts on classification, and resumed speech prevents delivery',async()=>{
+  for(const resume of [false,true]){
+    let decision={route:'knowledge',move:'work',focus:'current',detail:'ordinary'};
+    const sent=[];
+    let calls=0;
+    const live=voiceLookup({bot:'direct',direct:true,available:()=>true,scopeNow:()=>({revision:'r'}),
+      logger:{},store:{update:async()=>({changed:true})},appraisal:()=>decision,settleMs:30000,
+      send:e=>sent.push(e),answer:async()=>{
+        calls++;
+        if(resume)decision=null;
+        return {text:'Read the brief.',sources:[]};
+      }});
+    live.hear({type:'session.input_transcript.delta',delta:'Who reviews?',start_ms:0,end_ms:500});
+    live.classified(decision);
+    await delay(20);
+    live.cancel();
+    assert.equal(calls,1);
+    assert.equal(sent.filter(e=>e.type==='session.commentary.append').length,resume?0:1);
+  }
+});
