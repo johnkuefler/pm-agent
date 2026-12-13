@@ -108,6 +108,16 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
     for(const hit of candidates) if(!first.has(hit.type)) first.set(hit.type,hit);
     return [...first.values(),...candidates.filter(h=>first.get(h.type)!==h)].slice(0,6).map(h=>[h.id,h.doc]);
   }
-  return {tick,find};
+  // A literal index miss need not force another literal search. Offer a
+  // bounded choice from this grant's filtered directory, never the bodies.
+  function wikiPages(scope,id) {
+    const r=scope?.resources.includes(id) && scope.catalog[id];
+    if(r?.type!=='wiki')return [];
+    const shard=shards.get(bindingKey(r));
+    if(!shard || now()-shard.updated>=86400000)return [];
+    let remaining=2400;
+    return shard.rows.slice(0,64).map(row=>row.id).filter(path=>(remaining-=path.length+3)>=0);
+  }
+  return {tick,find,wikiPages};
 }
 module.exports={internalContext,bindingKey,questionTerms};

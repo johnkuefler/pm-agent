@@ -52,6 +52,7 @@ const slack=[
   ['What day is it in Osaka?', '!local_date'],
   ['Find me a 30 minute talk about leadership', '!calendar'],
   ['Write the words for a welcome video for my new teammate.', '!recording'],
+  ['What time zone is the Studio leadership meeting?', 'knowledge|orientation|general'],
   ['What time is the leadership intro for new teammates?', 'orientation'],
   ['What time zone is the orientation for incoming employees?', 'orientation'],
   ['What time is my next meeting with the new hires on my calendar?', 'calendar_read'],
