@@ -211,3 +211,29 @@ test('the operator dashboard escapes example content and only shows approval for
   state.candidate.trial.passed=false;
   assert.doesNotMatch(ctx.learningPage(state),/Approve this replacement/);
 });
+
+test('held proposals inform a single new draft, never a second chance at the same comparison',async()=>{
+  const f=fixture();let revisions=0;
+  f.engine.compare=async()=>({...trial,passed:false,rows:[{result:'loss',reason:'Unnecessary hesitation.'}]});
+  await f.service.tick();await f.click('compare');await f.service.tick();
+  f.quality.examples=async()=>[];
+  f.engine.propose=async(active,cases,signal,prior)=>{
+    revisions++;
+    assert.deepEqual(prior.issues,['Unnecessary hesitation.']);
+    assert.equal(cases.length,1);
+    return {phrase:'Be clear about evidence and state only relevant limits.'};
+  };
+  f.advance(86400000);
+  await f.service.tick();
+  const s=await f.service.view();
+  assert.equal(revisions,1);
+  assert.equal(s.active,care.original);
+  assert.equal(s.candidate.trial,undefined);
+  assert.equal(s.candidate.prior.phrase,phrase);
+  assert.equal(await f.click('approve'),null);
+  await f.click('compare');await f.service.tick();
+  f.advance(86400000);
+  await f.service.tick();
+  assert.equal(revisions,1);
+  assert.equal(await f.click('approve'),null);
+});

@@ -15,6 +15,9 @@ function learningPage(s) {
   const c=s.candidate,t=c?.trial;
   let proposal=c?'<p>'+esc(c.reason)+'</p>':'<p>No proposed change. Nora keeps using the current guidance until an operator approves a tested replacement.</p>';
   if(c){
+    if(c.prior)proposal+='<details><summary>What changed after the last comparison</summary><p>Held wording · '+
+      esc(c.prior.phrase)+'</p>'+c.prior.issues.map(reason=>'<p>'+esc(reason)+'</p>').join('')+
+      (c.prior.slower?'<p>The earlier wording was slower in replay.</p>':'')+'</details>';
     if(t){
       const ties=t.rows.length-t.wins-t.losses;
       proposal+='<h3>'+(t.passed?'Ready for review':'Held for revision')+'</h3><p>'+t.wins+' wins · '+ties+' ties · '+t.losses+' losses · '+

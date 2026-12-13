@@ -53,11 +53,11 @@ function lab({financial,call=ask,flip=()=>randomInt(2),clock=Date.now}) {
       {original:exchange,test:draft},{anonymous:bool,supported:bool},signal);
     if(check.anonymous && check.supported)return {...draft,surface:exchange.surface};
   }
-  async function propose(active,cases,signal) {
+  async function propose(active,cases,signal,prior) {
     if(!cases.length)return;
     const draft=await call('conversation',
-      'Cluster the fictional failures by underlying conversational skill. Find a general improvement to the editable delivery sentence that transfers beyond these examples. No case-specific instructions, names, products, numbers, safety or permission changes. Prefer one clear imperative, sentence case, under sixty characters including a final period. Never require routine offers, follow-up questions or extra steps. Keep the rationale under two hundred characters. Decline if the signal is weak or requires a tool, data or permission change.',
-      {active,cases},{recommend:bool,phrase:text,reason:text},signal);
+      'Cluster the fictional failures by underlying conversational skill. Find a general improvement to the editable delivery sentence that transfers beyond these examples. No case-specific instructions, names, products, numbers, safety or permission changes. Prefer one clear imperative, sentence case, under sixty characters including a final period. Never require routine offers, follow-up questions or extra steps. Keep the rationale under two hundred characters. If prior is present, learn from its failed comparisons. Preserve the useful intent while correcting those regressions without adding exceptions. Do not repeat the held phrase. Decline if the signal is weak or requires a tool, data or permission change.',
+      {active,cases,prior},{recommend:bool,phrase:text,reason:text},signal);
     if(!draft.recommend || !validPhrase(draft.phrase) || active===draft.phrase || !clean(draft.reason) || !clean(draft.phrase))return;
     const check=await call(judge,
       'Approve only a reusable conversational delivery principle. Reject changes to safety, permission, access, sources, identity, emotions, tools, external actions, reminders, initiative limits or disclosure. Reject routine offers to help, unnecessary questions, exceptions, individual scenarios, personal facts, overrides or instructions about instructions.',

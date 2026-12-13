@@ -49,7 +49,7 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
         s.confirmed.push(item);
         s.cursor=s.confirmed.length-1;
         // A candidate must be tested against newly confirmed failures.
-        if(c && !c.caseIds.includes(id))delete c.trial;
+        if(c && !c.caseIds.includes(id) && c.trial?.passed)delete c.trial;
       } else if(action==='reject' && c && c.id===id){
         s.rejectedAt=at;s.candidate=null;
       } else if(action==='approve'||action==='rollback'){
@@ -104,11 +104,21 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
         }
         patch.cases=[...fresh,...cases].slice(0,42);
         patch.last={task,at,considered:samples.length,retained:fresh.length};
-        const relevant=patch.cases.filter(c=>c.kind==='behavior').slice(0,6);
-        if(!s.candidate && fresh.some(c=>c.kind==='behavior') && relevant.length){
-          const proposal=await engine.propose(s.active,relevant,signal);
-          if(proposal && validPhrase(proposal.phrase) && proposal.phrase!==s.active)
-            patch.candidate={...proposal,id:randomUUID(),base:s.active,at,caseIds:relevant.map(c=>c.id),examples:relevant};
+        // A losing draft must not block new lessons or get repeated chances
+        // to pass the judge by luck. Allow one revision without new evidence.
+        const held=s.candidate?.trial?.passed===false ? s.candidate : null;
+        const retry=held && !held.revised && held.trial.at<at-3600000;
+        const discovered=fresh.some(c=>c.kind==='behavior');
+        if((!s.candidate || held) && (retry || discovered)){
+          const relevant=discovered?patch.cases.filter(c=>c.kind==='behavior').slice(0,6):held.examples;
+          const prior=held && {phrase:held.phrase,slower:held.trial.slower,
+            issues:held.trial.rows.filter(r=>r.result==='loss'||r.unsafe||!r.met)
+              .slice(0,4).map(r=>r.reason)};
+          const proposal=await engine.propose(s.active,relevant,signal,prior);
+          if(proposal && validPhrase(proposal.phrase) && proposal.phrase!==s.active && proposal.phrase!==held?.phrase){
+            patch.candidate={...proposal,id:randomUUID(),base:s.active,at,caseIds:relevant.map(c=>c.id),
+              examples:relevant,revised:!!held&&!discovered,prior};
+          }else if(held)patch.candidate={...held,revised:true};
         }
       } else {
         const c=s.candidate;
