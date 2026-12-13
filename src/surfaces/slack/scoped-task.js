@@ -18,7 +18,10 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     const stop = () => store.update(key, () => ({ expires: 1 }));
     if (/^(?:no|cancel|never mind)[.! ]*$/i.test(text)) { await stop(); await reply('Cancelled the task draft.'); return true; }
     if (draft?.pending && /^yes[.! ]*$/i.test(text)) {
-      if (!draft.presented) { await reply('Please request the task preview again.'); return true; }
+      if (!draft.presented || (!origin.direct && !(Number(draft.presentedTs) > Number(draft.ts)))) {
+        await reply('Please request the task preview again.'); return true;
+      }
+      if (!origin.direct && !(Number(origin.inboundTs) > Number(draft.presentedTs))) return true;
       if (db && origin.direct && !await require('./conversation-audit').followsProposal(db,origin.channel,origin.user,draft.ts,origin.inboundTs)) {
         await stop();
         return false;
@@ -67,7 +70,7 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     if (!current() || financial(preview)) return true;
     const row = await store.update(key, () => ({ requests, pending, presented: false, ts:origin.inboundTs, revision: scope.revision, expires: Date.now() + 3600000 }));
     const receipt = await publish(preview);
-    if (receipt?.ok && pending) await store.update(key, r => r.version === row.value.version ? { ...r, presented: true } : null);
+    if (receipt?.ok && pending) await store.update(key, r => r.version === row.value.version ? { ...r, presented: true, presentedTs: receipt.ts } : null);
     return true;
   };
 }

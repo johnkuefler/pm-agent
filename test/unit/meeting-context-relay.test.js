@@ -125,7 +125,13 @@ test('calendar voice starts with the muted discussion and accepts delayed finals
   assert.match(messages.at(-1).content, /Earlier delayed final/);
   const count = messages.length;
   session.lateMeetingTranscript(row('Already in live audio', 65));
+  const speakingSince = session.voiceStartedAt;
+  const refreshed = once(session.voiceClientWs, 'close');
   join(59);
   session.lateMeetingTranscript?.(late);
   assert.equal(messages.length, count);
+  await refreshed;
+  assert.equal(session.voiceStartedAt, undefined);
+  assert.equal(session.previousVoiceWindow.start, speakingSince);
+  assert.ok(session.previousVoiceWindow.end >= speakingSince);
 });

@@ -7,7 +7,7 @@ function learningPage(s) {
   const columns=(...items)=>'<div class="quality-columns">'+items.join('')+'</div>';
   const panel=(title,body)=>'<section><h3>'+title+'</h3>'+body+'</section>';
   const button=(label,act,index=0,primary=false)=>'<button class="btn btn-sm '+(primary?'btn-primary':'')+
-    '" data-action="'+act+'" data-index="'+index+'" '+((s.busy||s.request)&&act!=='refresh'?'disabled':'')+'>'+label+'</button>';
+    '" data-action="'+act+'" data-index="'+index+'" '+((s.busy||s.request)&&act!=='refresh'&&act!=='rollback'?'disabled':'')+'>'+label+'</button>';
   const labels=['Incomplete Slack answers','Slack tone or restraint','Slack follow-ups without progress','Incomplete Zoom answers',
     'Zoom follow-ups without progress','Slack permission concerns'];
   const metrics=m=>m?m.counts.map(([v,n],i)=>'<div><span>'+labels[i]+'</span><strong>'+(n?v+' / '+n:'No sample')+'</strong></div>').join('')+

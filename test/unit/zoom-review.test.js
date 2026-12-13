@@ -144,3 +144,113 @@ test('bounded reviews resume after errors without repeating successes or leaking
   assert.equal((await f.run()).zoom.review.waitingCalls,0);
   assert.equal(n,7);
 });
+
+test('all final event delivery orders keep the spoken context and the original answer index',()=>{
+  function* orders(rows) {
+    if (!rows.length) yield [];
+    for (const row of rows) for (const rest of orders(rows.filter(r=>r!==row))) yield [row,...rest];
+  }
+  for(const rows of orders(sample)){
+    const pairs=exchanges(rows,safe);
+    assert.deepEqual(pairs.map(p=>[p.question,p.answer,p.index]),[
+      ['Who owns it?','Checking. Design.',rows.indexOf(sample[2])],
+      ['And why?','Design.',rows.indexOf(sample[5])]
+    ]);
+    assert.deepEqual(pairs[1].previous,{question:'Who owns it?',answer:'Checking. Design.'});
+  }
+  const removed=row(8,'filtered',false,{voice_window:null});
+  assert.deepEqual(exchanges([row(0,'ask'),row(9,'answer',true),removed],safe),[]);
+});
+
+test('interrupted fragments are not scored as complete answers or carried into the next turn',()=>{
+  const rows=[row(1,'first'),row(2,'partial',true,{end_seconds:5}),row(4,'instead'),row(6,'second',true)];
+  const pairs=exchanges(rows,safe);
+  assert.deepEqual(pairs.map(p=>[p.question,p.answer,p.previous]),[['instead','second',undefined]]);
+});
+
+test('Recall bot metadata and reserved ids take precedence over display names',()=>{
+  const {parseRecallTranscriptEvent}=require('../../src/surfaces/meeting/recall-events');
+  const {discussionLine}=require('../../src/surfaces/meeting/live-discussion');
+  const line=(id,is_bot)=>parseRecallTranscriptEvent({event:'transcript.data',data:{
+    recording:{id:'rec'},data:{participant:{id,name:'Nora',is_bot},
+      words:[{text:'question',start_timestamp:{relative:1},end_timestamp:{relative:2.1}}]}}}).utterance;
+  const bot=line(44,true), human=line(55,false);
+  const context=r=>discussionLine(r,{recording:'rec',since:0},()=>false);
+  assert.deepEqual(exchanges([bot,row(3,'reply',true)],safe),[]);
+  assert.equal(context({...bot,speaker:'Scribe'}),'');
+  assert.match(context(human),/question/);
+  assert.equal(context({...human,participant_id:'2147483647',speaker:'Agent'}),'');
+  assert.equal(human.end_seconds,2.1);
+});
+
+test('a delayed final wholly inside the last voice session survives mute or reconnect',()=>{
+  const {closeVoiceWindow}=require('../../src/surfaces/meeting/recall-events');
+  const session={voiceStartedAt:now,voiceClientWs:{},muted:false}, transcript=[];
+  appendUniqueUtterance(transcript,row(1,'ask'),session);
+  closeVoiceWindow(session,now+4000);
+  session.muted=true;
+  appendUniqueUtterance(transcript,row(2,'reply',true,{end_seconds:3}),session);
+  appendUniqueUtterance(transcript,row(3,'cut off',true,{end_seconds:5}),session);
+  session.muted=false;
+  session.voiceStartedAt=now+7000;
+  appendUniqueUtterance(transcript,row(6,'muted'),session);
+  appendUniqueUtterance(transcript,row(8,'hello',true),session);
+  assert.deepEqual(transcript.map(r=>r.voice_window),[now,now,null,null,now+7000]);
+  assert.deepEqual(exchanges(transcript,safe).map(p=>p.answer),['reply']);
+});
+
+test('review and learning use the same spoken follow-up after a late delivery and invalidate edits',async t=>{
+  const transcript=[sample[4],sample[5],sample[1],sample[3],sample[2],sample[0]];
+  const f=fixture(t,transcript,async p=>p.previous ? {advanced:'no'} : {completed:'yes'});
+  await f.run();
+  const examples=await f.q.examples(now);
+  assert.equal(examples.length,1);
+  assert.equal(examples[0].question,'And why?');
+  assert.deepEqual(examples[0].previous,{question:'Who owns it?',answer:'Checking. Design.'});
+  assert.deepEqual((await f.q.annotate(f.doc)).replyReviews[1],{index:1,flags:['zoomNoProgress']});
+  f.doc.transcript[1]={...sample[5],text:'edited'};
+  assert.deepEqual(await f.q.examples(now),[]);
+});
+
+test('authoritative recovery keeps verified voice windows and never guesses them for missing lines',()=>{
+  const {mergeAuthoritativeRecallTranscript}=require('../../src/surfaces/meeting/recall-events');
+  const live=[row(1,'question'),row(2,'reply',true),row(3,'muted'),row(4,'mute',true)].map((r,i)=>
+    ({...r,source_id:'recall:'+i,voice_window:i<2?now:null}));
+  const all=live.concat([row(5,'gap'),row(6,'new',true)]).map((r,i)=>({
+    source:'recall',source_id:'recall:'+i,text:r.text,timestamp:r.spoken_at,speaker:r.speaker,
+    ...(r.is_assistant&&{is_assistant:true,participant_id:r.participant_id})}));
+  const recovered=mergeAuthoritativeRecallTranscript(all,live);
+  assert.deepEqual(exchanges(recovered,safe).map(p=>p.answer),['reply']);
+  assert.equal(recovered[2].voice_window,null);
+  assert.equal(recovered[4].voice_window,undefined);
+});
+
+test('overlapping segments from one person stay together but simultaneous requests are ambiguous',()=>{
+  const first=row(1,'Who',false,{end_seconds:2});
+  const last=row(1.98,'owns it?');
+  const answer=row(3,'Design.',true);
+  assert.equal(exchanges([first,last,answer],safe)[0].question,'Who owns it?');
+  assert.deepEqual(exchanges([first,{...last,participant_id:2},answer],safe),[]);
+  assert.deepEqual(exchanges([row(1,'One'),row(1,'Two',false,{participant_id:2}),answer],safe),[]);
+  assert.deepEqual(exchanges([row(3,'Ask'),answer],safe),[]);
+});
+
+test('mute ends voice eligibility immediately even when the socket closes later',t=>{
+  const {recallAdapter}=require('../../src/integrations/collaboration-recall');
+  const {closeVoiceWindow}=require('../../src/surfaces/meeting/recall-events');
+  const transcript=[],session={voiceStartedAt:now,muted:false,voiceClientWs:{readyState:1,send(){},close(){}}};
+  t.mock.method(Date,'now',()=>now+4000);
+  recallAdapter({sessions:()=>({bot:session})}).onMute('bot',true);
+  closeVoiceWindow(session,now+4900);
+  for(const line of [row(3,'late',true,{end_seconds:3.8}),row(4.3,'muted',false,{end_seconds:4.5})])
+    appendUniqueUtterance(transcript,line,session);
+  assert.deepEqual(transcript.map(r=>r.voice_window),[now,null]);
+  assert.equal(session.previousVoiceWindow.end,now+4000);
+});
+
+test('a long overlapping speaker prevents scoring across multiple intervening turns',()=>{
+  const rows=[row(0,'A',false,{end_seconds:12}),row(1,'B',false,{participant_id:2,end_seconds:2}),
+    row(3,'C',false,{participant_id:3,end_seconds:4}),row(5,'ambiguous',true,{end_seconds:6}),
+    row(13,'clear',false,{participant_id:3}),row(15,'reply',true)];
+  assert.deepEqual(exchanges(rows,safe).map(p=>[p.question,p.answer,p.previous]),[['clear','reply',undefined]]);
+});

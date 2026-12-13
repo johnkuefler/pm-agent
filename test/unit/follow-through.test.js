@@ -36,7 +36,7 @@ function fixture(text='Could you pull together a briefing for Oak and Maple?'){
     return {sections,summary:{text:'Ready for review.',refs:[0]},hash:fingerprint(sections),updated:now};
   });
   const f={e,proof,jobs,calls,states,store,clients,briefs,allowed:true,enabled:true};
-  f.deps={agency:{warm:async()=>{},clients:()=>clients,read:async id=>briefs[id-1]},store,
+  f.deps={requested:async()=>true,agency:{warm:async()=>{},clients:()=>clients,read:async id=>briefs[id-1]},store,
     bind:async origin=>({...origin,team:'T1',request_ts:e.ts}),authorized:async()=>f.allowed,
     queue:async job=>jobs.push({...job,connection_id:job.connectionId,tool_name:job.toolName}),
     history:async()=>[e],financial:t=>t.includes('$'),enabled:()=>f.enabled,clock,
@@ -61,6 +61,24 @@ test('signed DM assignment queues once, works after restart and returns one sour
   assert.match(text,/Oak.*team\.example\/1.*Maple.*team\.example\/2/s);
   f.briefs[0].sections[0].text='source removed';
   assert.equal(await worker.validate(job),false);
+});
+
+test('a mistaken portfolio classification cannot by itself start background work',async()=>{
+  const {briefingRequested}=require('../../src/surfaces/slack/turn');
+  for(const verdict of ['none','unexpected','prepare']){
+    const f=fixture(verdict==='prepare'?'Prepare a briefing for Oak and Maple':'Do not send a briefing for Oak and Maple');
+    let reads=0;
+    const service=assignments({...f.deps,agency:{...f.deps.agency,warm:async()=>{reads++;}},
+      requested:text=>briefingRequested(text,async(_,init)=>{
+        const body=JSON.parse(init.body);
+        assert.equal(body.store,false);
+        assert.equal(body.messages[1].content,text);
+        return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({intent:verdict})}}]})};
+      })});
+    await service.handle(await require('../helpers/appraised')(f.e,'portfolio'),f.proof);
+    assert.equal(reads,verdict==='prepare'?1:0);
+    assert.equal(f.jobs.length,reads);
+  }
 });
 
 test('targeted research uses bounded per-client synthesis and never passes a request to a write tool',async()=>{

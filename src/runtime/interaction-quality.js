@@ -148,9 +148,16 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
     return {...signals('',message),...(delivered && checkScoped(origin,message,observation)),
       ...(guide && {guideReply:true,guideFollowup:observation.guideFollowup===true,guideGap:observation.guideGap===true})};
   }
-  const safe=s=>typeof s==='string' && s.trim().length>0 && s.length<=1500 && !financial(s)
-    && !/https?:\/\/\S*\?|@|password|secret|token|passcode|authorization|api key|link zoom|connect drive|\b[\da-f]{24,}\b/i.test(s);
-  const privateSafe=s=>safe(s) && !/https?:\/\/|\b(?:\d[ .-]?){7,}\b/i.test(s);
+  function eligibleText(s,privateReview) {
+    if(typeof s!=='string' || s.length>1500 || financial(s))return false;
+    // Screen compatibility forms and invisible separators without rewriting the exchange.
+    const plain=s.normalize('NFKC').replace(/\p{Cf}/gu,'');
+    if(!plain.trim() || (s!==plain && financial(plain)))return false;
+    if(/https?:\/\/\S*\?|@|password|secret|token|passcode|authorization|api key|link zoom|connect drive|\b[\da-f]{24,}\b/i.test(plain))return false;
+    return !privateReview || !/https?:\/\/|[\p{L}\p{N}][.\u3002]\p{L}{2}|(?:\p{Nd}[\s().+-]*){7}/iu.test(plain);
+  }
+  const safe=s=>eligibleText(s,false);
+  const privateSafe=s=>eligibleText(s,true);
   const zoom=require('./zoom-review').zoomReview({db,store,review,now,safe:privateSafe});
   function reviewable(r) {
     return ['message','thread_reply'].includes(r.response_kind) && r.handling_status==='delivered'

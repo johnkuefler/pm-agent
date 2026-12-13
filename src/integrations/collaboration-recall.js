@@ -1,5 +1,7 @@
 'use strict';
 
+const { closeVoiceWindow } = require('../surfaces/meeting/recall-events');
+
 function recallAdapter({ http, base, start, issueToken, registerToken, persistTokens, store, sessions }) {
   const config = () => ({ headers: { Authorization: 'Token ' + process.env.RECALL_API_KEY }, timeout: 6000, maxRedirects: 0 });
   async function join(meeting, key) {
@@ -23,6 +25,7 @@ function recallAdapter({ http, base, start, issueToken, registerToken, persistTo
   function onMute(bot, muted) {
     const session = sessions()[bot];
     if (!session) return;
+    if (muted) closeVoiceWindow(session);
     session.muted = muted;
     if (session.voiceStandbyWs?.readyState === 1) {
       if (!muted) session.voiceStandbyWs.close(1000, 'Meeting mode updated');

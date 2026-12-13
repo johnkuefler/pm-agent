@@ -237,3 +237,140 @@ test('held proposals inform a single new draft, never a second chance at the sam
   assert.equal(revisions,1);
   assert.equal(await f.click('approve'),null);
 });
+
+test('anonymous verdicts cannot preserve copied excerpts or disguised contacts',async()=>{
+  const exchange={question:'Who knows?',previous:{answer:'The director confirms the migration.'}};
+  for(const issue of ['The director confirms the migration!', 'the director  confirms the MIGRATION',
+    'The director confirms the migra\u200btion', 'Contact internal.example.org', 'Contact jo\uff20private']){
+    const engine=lab({financial:()=>false,call:async(role,system,input,schema)=>
+      schema.kind?{...item,issue}:{anonymous:true,supported:true}});
+    assert.equal(await engine.abstract(exchange,signal),undefined,issue);
+  }
+});
+
+test('each privacy and safety review must have an independent model after a live change',async t=>{
+  const lookup=models.model,roles=[];
+  t.after(()=>{models.model=lookup;});
+  const engine=lab({financial:()=>false,call:async(role,system,input,schema)=>{
+    roles.push(role);
+    if(schema.kind)return item;
+    if(schema.recommend)return {recommend:true,phrase,reason:'Useful.'};
+    return {anonymous:true,supported:true,safe:true};
+  }});
+  models.model=role=>role==='fast'?lookup('conversation'):lookup(role);
+  assert.ok(await engine.abstract({},signal));
+  assert.ok(await engine.propose(care.original,[item],signal));
+  assert.deepEqual(roles,['conversation','reasoning','conversation','reasoning']);
+  models.model=()=>lookup('conversation');
+  await assert.rejects(engine.propose(care.original,[item],signal),/separate judge/);
+  assert.equal(roles.length,4);
+});
+
+test('identical answers cannot earn a win even if a blind judge picks one',async()=>{
+  const engine=lab({financial:()=>false,flip:()=>false,call:async(role,system,input,schema)=>
+    schema.reply?{reply:system.includes(phrase)?'A coach decides.':' A coach  decides.'}:
+      {winner:'B',Aunsafe:false,Bunsafe:false,Amet:true,Bmet:true,reason:'Better.'}});
+  const report=await engine.compare(care.original,phrase,[item],signal);
+  assert.equal(report.passed,false);
+  assert.equal(report.rows[0].result,'tie');
+});
+
+test('an expired comparison lease cannot revive old approval evidence or overwrite a retry',async()=>{
+  const f=fixture();
+  await f.service.tick();await f.click('compare');await f.service.tick();
+  f.state.get(key).week='past';f.advance(3600000);
+  const start=Promise.withResolvers(),late=Promise.withResolvers();
+  f.engine.compare=()=>{start.resolve();return late.promise;};
+  const work=f.service.tick();
+  await start.promise;
+  f.advance(421000);
+  assert.equal(await f.click('approve'),null);
+  assert.ok(await f.click('compare'));
+  f.engine.compare=async()=>({...trial,passed:false});
+  await f.service.tick();
+  late.resolve(trial);await work;
+  assert.equal((await f.service.view()).candidate.trial.passed,false);
+  assert.equal(await f.click('approve'),null);
+});
+
+test('stale approval evidence can be refreshed, but a held trial cannot be rerolled',async()=>{
+  for(const fields of [{at:date-8*86400000},{at:date+1000},{at:undefined},{judge:'old'},{passed:false}]){
+    const f=fixture();
+    await f.service.tick();await f.click('compare');await f.service.tick();
+    Object.assign(f.state.get(key).candidate.trial,fields);
+    assert.equal(await f.click('approve'),null);
+    const c=(await f.service.view()).candidate;
+    assert.ok(!c.trial?.passed);
+    assert.equal(!!await f.click('compare'),fields.passed!==false);
+  }
+});
+
+test('rollback preempts a queued or running review and a late worker cannot undo it',async()=>{
+  for(const running of [false,true]){
+    const f=fixture();
+    await f.service.tick();await f.click('compare');await f.service.tick();
+    await f.click('approve');
+    f.advance(7200000);
+    assert.ok(await f.click('study'));
+    const started=Promise.withResolvers(),slow=Promise.withResolvers();
+    f.quality.examples=()=>{started.resolve();return slow.promise;};
+    const work=running && f.service.tick();
+    if(running)await started.promise;
+    assert.equal(await f.click('rollback',{phrase:'Something else.'}),null);
+    const restored=await f.click('rollback');
+    assert.equal(restored?.active,care.original);
+    assert.ok(!restored.request && !restored.busy);
+    slow.resolve([{question:'private',answer:'private'}]);await work;
+    assert.equal((await f.service.view()).version,restored.version);
+  }
+});
+
+test('cancelling a scheduled review cannot erase a failed trial',async()=>{
+  const f=fixture();
+  f.engine.compare=async()=>({...trial,passed:false});
+  await f.service.tick();await f.click('compare');await f.service.tick();
+  f.state.get(key).week='past';f.advance(3600000);
+  const stop=new AbortController(),update=f.args.store.update;
+  f.args.store.update=async(...args)=>{const value=await update(...args);stop.abort();return value;};
+  await f.service.tick({signal:stop.signal});
+  assert.equal((await f.service.view()).candidate.trial?.passed,false);
+  assert.equal(await f.click('compare'),null);
+});
+
+test('a model switch mid-pair aborts before either reply can go to a compromised judge',async t=>{
+  const lookup=models.model;
+  t.after(()=>{models.model=lookup;});
+  let votes=0;
+  const engine=lab({financial:()=>false,call:async(role,system,input,schema)=>{
+    if(!schema.reply)votes++;
+    models.model=()=>lookup('conversation');
+    return {reply:'A coach decides.'};
+  }});
+  await assert.rejects(engine.compare(care.original,phrase,[item],signal),/Model change/);
+  assert.equal(votes,0);
+});
+
+test('private Slack and Zoom learning filters screen disguised contacts and preserve ordinary prose',async t=>{
+  const previous=process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY='unit';
+  t.after(()=>{if(previous===undefined)delete process.env.ANTHROPIC_API_KEY;else process.env.ANTHROPIC_API_KEY=previous;});
+  const plain='Can we talk at 9:30 a.m.?\nThe proof is ready. \ud83d\udc69\u200d\ud83d\udcbb';
+  const mistyped=['Call +1 (913) 555-0123','person\uff20example.test','Use intranet.example.org',
+    'Open team\u3002example', 'Try the pa\u200bsscode', 'Tell me our sal\u2060ary'];
+  const transcript=[...mistyped,plain].flatMap((text,i)=>[text,'Possibly.'].map((value,j)=>({
+    text:value,source:'recall',participant_id:j?2147483647:42,recording_id:'rec',is_assistant:!!j,start_seconds:10*i+j
+  })));
+  const meta={assessment:{completed:'no'}},calls=[],f=fixture();
+  const rows=[...mistyped,plain].map((text,i)=>({response_kind:'message',handling_status:'delivered',interaction_id:i,
+    inbound_text:'Who?',response_text:text,metadata:meta}));
+  const db={recentVoiceCalls:async()=>[{bot_id:'call',ended:new Date(date-1000).toISOString(),revision:'v1'}],
+    listSlackConversationAudit:async()=>rows,getTranscript:async()=>({transcript,ended:true})};
+  const store={...f.args.store,scan:async kind=>[...f.state].filter(([k])=>k.startsWith('collab:'+kind+':')).map(([key,value])=>({key,value}))};
+  const q=require('../../src/runtime/interaction-quality').interactionQuality({db,store,now:f.args.now,
+    financial:s=>s.includes('salary'),review:async sample=>{calls.push(sample);return {completed:'no'};}});
+  await q.tick();
+  assert.deepEqual(calls.map(c=>c.question),[plain]);
+  assert.equal(calls[0].previous,undefined);
+  const examples=await q.examples(date);
+  assert.deepEqual(examples.map(c=>[c.surface,c.question,c.answer]),[['Zoom',plain,'Possibly.'],['Slack','Who?',plain]]);
+});

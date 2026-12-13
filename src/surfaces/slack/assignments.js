@@ -65,7 +65,7 @@ async function statusFor(db,o) {
   return lines.length?'Recent work for you\n• '+lines.join('\n• '):'I found no recent background work in this DM or confirmed post-call requests.';
 }
 
-function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabled,synthesize=summarize,history=fetchSlackChannelHistory,clock=Date.now}) {
+function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabled,requested=require('./turn').briefingRequested,synthesize=summarize,history=fetchSlackChannelHistory,clock=Date.now}) {
   async function handle(e,source,forced=false) {
     if(e.type!=='message'||e.channel_type!=='im'||e.subtype||e.files?.length||e.thread_ts||!e.text||!/^D[A-Z0-9]+$/.test(e.channel))return null;
     const decision=require('./turn').turn(e);
@@ -83,6 +83,9 @@ function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabl
       }
       if(request.invalid || (request.due && Date.parse(request.due)<=clock()))return 'Please give me a future date in YYYY-MM-DD format. You can add a 24-hour Central time.';
       if(!enabled())return 'Client briefings are unavailable right now.';
+      // A mention or a negated request can still match client aliases. Confirm the
+      // requested work independently before fetching any data or queuing a report.
+      if(!await requested(e.text))return null;
       await agency.warm();
       const directory=agency.clients();
       if(request.prep){
