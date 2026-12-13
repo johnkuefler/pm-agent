@@ -104,6 +104,48 @@ test('Fleet validates client and agent, excludes costs and restricted runs, chec
   history.slug='other';await assert.rejects(lookup(()=>current,args),/identity changed/);history.slug='acme-web';
   change=true;await assert.rejects(lookup(()=>current,args),/Access changed/);await assert.rejects(lookup(()=>current,args),/outside/);
 });
+test('a restricted Fleet summary never promotes an older failure in semantic or direct answers',async()=>{
+  const {fingerprint}=require('../../src/runtime/brain/semantic-passages');
+  const scope={revision:'r',resources:['f'],catalog:{f:fleet}};
+  const runs=[5,4,3,2,1].map(n=>({status:n===1?'failed':'completed',startedAt:'2026-12-0'+n+'T07:00:00Z',
+    summary:n===1?'Build failed':'PRIVATE',tokenCostCents:12345,error:'SECRET'}));
+  const financial=s=>s.includes('PRIVATE');
+  const call=async(_,op)=>({structuredContent:op==='agent_detail'?{client:'Acme',slug:'acme-web'}:{slug:'acme-web',runs}});
+  const lookup=knowledgeService({financial,callKnowledgeTool:call});
+  const args={resource:'f',documentId:'record'};
+  const raw=await lookup(()=>scope,args);
+  assert.equal(raw.updated,runs[0].startedAt);
+  assert.equal(JSON.parse(raw.content).runs[0].summary,null);
+  assert.equal(raw.partial,true);
+  assert.doesNotMatch(raw.content,/SECRET|12345|PRIVATE/);
+  for(const long of [false,true]){
+    if(long)for(const row of runs.slice(1,4))row.summary='Report. '.repeat(105);
+    const indexed=await lookup.indexPage(fleet,'record');
+    const end=indexed.content.length;
+    const hit={resource:'f',id:'record',version:':'+fingerprint(indexed),start:end-14,end};
+    for(const spoken of [false,true]){
+      let inspected=false;
+      await answerKnowledge({spoken,question:'What did the Acme Fleet agent do most recently?',scopeNow:()=>scope,
+        financial,decision:{route:'knowledge',sources:['fleet']},lookup,
+        internalContext:{find:()=>[],semantic:{rank:async()=>[hit]}},post:async(_url,body)=>{
+          const [page]=JSON.parse(body.messages[0].content).recentPages;
+          assert.match(page.content,/completed.*2026-12-05/);
+          assert.match(page.content,/Build failed/);
+          assert.doesNotMatch(page.content,/PRIVATE|SECRET|12345/);
+          inspected=true;
+          return {data:{content:[{type:'text',text:JSON.stringify({answer:'The newest run completed.',citations:[1],kind:'fact'})}]}};
+        }});
+      assert.ok(inspected);
+    }
+  }
+  const brief=require('../../src/runtime/brain/agency-brief').agencyBriefs({financial,call});
+  const client={name:'Acme',agents:[{slug:'acme-web'}]};
+  const cached=[{type:'fleet',key:'acme-web',text:'Build failed'},{type:'fleet',key:'other',text:'Unbound'}];
+  const current=await brief.currentSections(cached,client,undefined,'What changed?');
+  assert.equal(current.length,1);
+  assert.match(current[0].text,/2026-12-05.*completed/);
+  assert.doesNotMatch(current[0].text,/failed|PRIVATE|SECRET|12345/);
+});
 test('Slack and voice read and cite the same live documents from a matching catalog',async()=>{
   const scope={revision:'1',resources:['w','f'],catalog:{w:wiki,f:fleet}};
   for(const spoken of [false,true]){

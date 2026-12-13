@@ -29,6 +29,14 @@ test('source comparisons bind the month, day and year while tolerating date form
   flags('Due January 4.','No due date. https://internal.example/2027-01-04');
 });
 
+test('UTC timestamps support prose precision without combining times across runs',()=>{
+  const record=['Completed 2026-12-05T07:08:15.770Z. Started 2026-12-05T06:50:22Z.'];
+  for(const s of ['December 5 at 07:08 UTC','2026-12-05T07:08:15Z','06:50:22 UTC','06:50 to 07:08 UTC'])
+    assert.equal(sourceCheck(s,record).sourceMismatch,false,s);
+  for(const s of ['07:50 UTC','7:08:22 UTC','06:50:22.330 UTC','December 6 at 07:08 UTC','7 runs'])
+    assert.equal(sourceCheck(s,record).sourceMismatch,true,s);
+});
+
 test('source comparisons preserve actual quantity changes and keep dates separate from counts',()=>{
   const source='Deliver 1,250.50 units on 2027-01-04.';
   for(const quantity of ['1250.5','1,250.500'])
