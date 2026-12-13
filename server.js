@@ -3645,7 +3645,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
-      collaboration.personal.profile(sourceAttestation),!event.thread_ts && Date.now()-slackSessionTouched['dm:'+channel]<SLACK_SESSION_STALE_MS ? slackSessions['dm:'+channel] : [])
+      collaboration.personal.profile(sourceAttestation),await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS))
     ?? (await collaboration.guide(body,sourceAttestation) ? '' : null)
     ?? await privateVideo.inbound(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)

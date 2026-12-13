@@ -16,6 +16,29 @@ function signed(event) {
   const signature = 'v0='+crypto.createHmac('sha256','test').update('v0:'+timestamp+':').update(rawBody).digest('hex');
   return [body,verifySlackRequest({ body,rawBody,timestamp,signature,signingSecret:'test' }).attestation];
 }
+test('only a fresh, signed and still authorized wiki DM can inform the next routing decision',async()=>{
+  const now=Date.now(),event={type:'message',user:'U1',channel:'D1',channel_type:'im',text:'What sets them apart?',ts:'30.1'};
+  const [,source]=signed(event);
+  const prior={question:'What is Acme known for?',answer:'Pottery.',user:'U1',sources:[['w','products.md']],ts:'29.1'};
+  const row={last:now-5000,expires:now+10000,revision:'1',turns:[prior]};
+  let saved=row,grant={revision:'1',resources:['w']};
+  const c=scopedConversations({now:()=>now,scope:()=>grant,store:{read:async key=>{
+    assert.equal(key,require('../../src/runtime/collaboration-store').keyFor('conversation',['T','D1','U1']));
+    return saved;
+  }}});
+  const current=[{role:'user',content:'Newer turn.'}];
+  const check=(e=event,last=now-10000)=>c.routingHistory(e,source,current,last,60000);
+  assert.deepEqual(await check(),[{role:'user',content:prior.question},{role:'assistant',content:'Pottery.'}]);
+  assert.deepEqual(await check(event,now),current);
+  assert.deepEqual(await check({...event,thread_ts:'2.1'}),[]);
+  assert.deepEqual(await check({...event,user:'U2'}),current);
+  for(const change of [{revision:'2'},{expires:now},{last:now-3600000},{turns:[{...prior,user:'U2'}]},
+    {turns:[{...prior,ts:'31.1'}]},{turns:[{...prior,thread:'2.2'}]}]){
+    saved={...row,...change};assert.deepEqual(await check(),current);
+  }
+  saved=row;grant.resources=[];
+  assert.deepEqual(await check(),current);
+});
 test('DMs and mentioned threads resume after restart, with no cross-thread or revoked history', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(),'nora-slack-check-'));
   t.after(()=>fs.rm(directory,{force:true,recursive:true}));

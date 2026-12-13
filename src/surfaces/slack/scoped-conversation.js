@@ -12,6 +12,26 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       && (origin.direct || cfg.legacyChannels?.includes(origin.channel))
       && !Object.hasOwn(cfg.actors || {}, origin.user) && !Object.hasOwn(cfg.channels || {}, origin.channel);
   }
+  // Scoped answers do not enter the general tool session. Give the same
+  // router one fresh DM exchange when it is newer than that session.
+  async function routingHistory(event,source,messages,last,ttl){
+    if(event.thread_ts || event.channel_type!=='im')return [];
+    const fallback=now()-last<ttl ? messages : [];
+    const actor=require('./drive-pdfs').signedActor(event,source);
+    if(!actor)return fallback;
+    const [team,user]=actor.split('/'),channel=event.channel;
+    const origin={team,user,channel,direct:true};
+    const current=scope(origin);
+    if(!current)return fallback;
+    const key=keyFor('conversation',[team,channel,user]);
+    const row=await store.read(key).catch(()=>null);
+    const prior=row?.turns?.at(-1);
+    if(!prior?.sources?.length || prior.user!==user || prior.thread || !prior.ts ||
+      Number(prior.ts)>=Number(event.ts) || row.last<=(last||0) || row.last<=now()-3600000 ||
+      row.expires<=now() || row.revision!==current.revision || scope(origin)?.revision!==current.revision ||
+      !prior.sources.every(([id])=>current.resources.includes(id)))return fallback;
+    return [{role:'user',content:prior.question},{role:'assistant',content:prior.answer.slice(0,300)}];
+  }
   async function knowledgeTurn(origin, event) {
     const text = (event.text || '').trim();
     if (!origin.direct || event.type !== 'message' || event.subtype || !text) return false;
@@ -117,7 +137,7 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
         await store.update(workflow,prev=>prev?.eventTime===Number(event.ts) ? {...prev,knowledge:true} : null);
       }
       if (result.sources.length) await reviews?.remember(origin, delivered, text, 'knowledge', current.revision);
-      const turns = [...(history?.turns || []), { user: origin.user, question: text, answer: note?'':result.text.slice(0, 700),
+      const turns = [...(history?.turns || []), { user: origin.user, ts:event.ts, thread:origin.thread, question: text, answer: note?'':result.text.slice(0, 700),
         ...(result.organization && {organization:true,at:now()}),
         sources: result.sources.map(s => [s.resource, s.documentId]) }];
       const overflow = turns.length > 6 ? turns[turns.length - 7] : null;
@@ -133,6 +153,6 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
     });
     return disposition !== 'handoff';
   }
-  return { inbound, legacy, knowledgeTurn };
+  return { inbound, legacy, knowledgeTurn, routingHistory };
 }
 module.exports = { scopedConversations };
