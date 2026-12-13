@@ -234,6 +234,7 @@ test('dashboard handles sparse data, partial weeks and untrusted model fields',a
   const html=ctx.renderInteractionQuality(await store.read(reportKey));
   assert.match(html,/No sample/);
   assert.match(html,/Answer checks and feedback/);
+  assert.match(html,/Onboarding replies/);
   const scoped=ctx.renderSlackConversation({metadata:{quality:{sourceConcern:true,scopedRepeat:true}}});
   assert.match(scoped,/Similar replies/);
   assert.match(scoped,/Check source match/);
