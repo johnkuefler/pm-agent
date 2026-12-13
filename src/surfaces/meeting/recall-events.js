@@ -20,7 +20,7 @@ function relativeTimestamp(word, edge) {
   return Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
-function recallUtteranceSourceId({ transcriptId, participant, words }) {
+function recallUtteranceSourceId({ transcriptId, participant, words, text }) {
   const first = words?.[0];
   const last = words?.at(-1);
   const start = relativeTimestamp(first, 'start');
@@ -32,7 +32,7 @@ function recallUtteranceSourceId({ transcriptId, participant, words }) {
     start,
     end,
     fallback_text: start == null && end == null
-      ? (words || []).map(word => clean(word?.text)).filter(Boolean).join(' ') : null,
+      ? (words || []).map(word => clean(word?.text)).filter(Boolean).join(' ') || clean(text) : null,
   });
   return `recall:${crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32)}`;
 }
@@ -58,7 +58,7 @@ function parseRecallTranscriptEvent(event = {}, { now = new Date() } = {}) {
           ...(Number.isFinite(words.at(-1)?.end_timestamp?.relative) && { end_seconds: words.at(-1).end_timestamp.relative }),
           participant_id: participant.id ?? null, spoken_at: words[0].start_timestamp.absolute || null } : {}),
       source: 'recall',
-      source_id: recallUtteranceSourceId({ transcriptId, participant, words }),
+      source_id: recallUtteranceSourceId({ transcriptId, participant, words, text }),
     },
   };
 }
@@ -138,7 +138,7 @@ function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = nu
   const baseMs = startedAt ? new Date(startedAt).getTime() : NaN;
   return (Array.isArray(entries) ? entries : []).map((entry, index) => {
     const words = Array.isArray(entry?.words) ? entry.words : [];
-    const text = words.map(word => clean(word?.text)).filter(Boolean).join(' ');
+    const text = words.map(word => clean(word?.text)).filter(Boolean).join(' ') || clean(entry?.text);
     if (!text) return null;
     const participant = entry.participant || {};
     const relative = relativeTimestamp(words[0], 'start');
@@ -149,7 +149,7 @@ function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = nu
       text,
       timestamp: at.toISOString(),
       source: 'recall',
-      source_id: recallUtteranceSourceId({ transcriptId, participant, words }),
+      source_id: recallUtteranceSourceId({ transcriptId, participant, words, text }),
     };
   }).filter(Boolean);
 }

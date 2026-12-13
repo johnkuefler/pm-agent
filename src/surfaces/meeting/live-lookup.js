@@ -175,6 +175,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
       if (result.briefTurn) append('session.thinking.append',
         'The following is the complete audience-checked client answer. Speak its facts once. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
+      if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
+        'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
       say(spoken);

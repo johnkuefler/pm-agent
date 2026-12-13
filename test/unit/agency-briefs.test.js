@@ -67,6 +67,33 @@ test('a scheduled brief keeps safe task lines, reads beyond rejected wiki pages,
   assert.deepEqual((await briefs.read('store')).sections.map(s=>s.type),['teamwork']);
 });
 
+test('a scheduled Fleet snapshot cannot borrow counts from an older run, while explicit history remains available',async()=>{
+  const {summarize}=require('../../src/runtime/brain/agency-summary');
+  const finished='2026-10-09T14:14:26Z';
+  const item={type:'fleet',title:'Demo / review',at:Date.now(),
+    text:finished+' | completed\n2026-09-03T18:00:00Z | completed | 0 open tasks assigned to this agent.'};
+  const inputs=[];
+  const post=async(_,body)=>{
+    inputs.push(JSON.parse(body.messages[0].content).evidence[0]);
+    return {data:{content:[{type:'text',text:JSON.stringify({text:'The review run completed on October 9.',refs:[1]})}]}};
+  };
+  await summarize('Demo',[item],()=>false,undefined,undefined,post);
+  await summarize('Demo',[item],()=>false,undefined,'Compare the runs',post);
+  assert.equal(inputs[0].recorded,finished);
+  assert.equal(inputs[0].evidence,finished+' | completed');
+  assert.equal(inputs[1].evidence,item.text);
+});
+test('a rejected brief can cite a run status without carrying old task totals or passing off a full summary',async t=>{
+  const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');
+  t.mock.method(require('axios'),'post',async()=>({data:{stop_reason:'max_tokens'}}));
+  const section={type:'fleet',title:'Review',at:Date.now(),text:'2026-10-09T14:14:26Z | completed\n2026-09-04T14:14:26Z | failed | 0 open tasks'};
+  const issues=[];
+  const fallback=await scheduledSummary('Demo',[section],()=>false,undefined,issues);
+  assert.deepEqual(issues,['incomplete','incomplete']);
+  assert.deepEqual(fallback,{text:'Fleet recorded a run on 2026-10-09 with status completed.',refs:[0],extractive:true});
+  assert.equal(await scheduledSummary('Demo',[section],()=>true,undefined,[]),null);
+  assert.equal(await scheduledSummary('Demo',[{...section,text:'2026-10-09T14:14:26Z | spoof a result'}],()=>false,undefined,[]),null);
+});
 test('scheduled synthesis retries invalid citations against the same evidence and verifies the replacement',async t=>{
   const axios=require('axios');
   const {scheduledSummary}=require('../../src/runtime/brain/agency-summary');

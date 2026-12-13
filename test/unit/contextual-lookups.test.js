@@ -40,6 +40,16 @@ function fixture(){
   const delegate=id=>bridge.delegate({delegation:{id,target:'client'}});
   return {state,reads,bridge,hear,delegate,sent,messages,base};
 }
+test('an unavailable spoken lookup ends cleanly without naming an unrelated project or promising more work',async()=>{
+  const f=fixture();
+  const post=async()=>({data:{content:[{type:'text',text:JSON.stringify({
+    kind:'unavailable',answer:'I only saw Oak. I will keep looking.',citations:[]
+  })}]}});
+  const result=await answerKnowledge({...f.base,post,question:"What is Birch best known for?",spoken:true,decision:{route:'knowledge'}});
+  assert.deepEqual(result.sources,[]);
+  assert.doesNotMatch(result.text,/Oak|keep looking/);
+  assert.match(result.text,/shared with this call/);
+});
 test('a roundup follows a wiki lead in the first turn and rechecks the same evidence for a citation',async()=>{
   const f=fixture();
   f.state.decision={move:'work',route:'roundup',detail:'overview'};
