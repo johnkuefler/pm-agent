@@ -20,7 +20,7 @@ SKIP for a simple acknowledgment, emoji, closing, human side conversation, unrel
 const choices=['SKIP','WORK','PAUSE','REPLY','CARE','REACT tada','REACT heart'];
 async function chooseTurn(packet, post = axios.post) {
   const { data } = await post('https://api.anthropic.com/v1/messages', {
-    model: packet.allowBanter || packet.groupDM ? 'claude-sonnet-4-6' : 'claude-haiku-4-5-20251001',
+    ...require('../../runtime/models').claude(packet.allowBanter || packet.groupDM?'conversation':'fast'),
     system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+social.threadPolicy : '') +
       (packet.groupDM ? '\n'+groupJudgment : '') +
       '\nUse the decision field for the label. Put only the spoken line in line for REPLY or CARE, otherwise use an empty string.',
@@ -29,9 +29,9 @@ async function chooseTurn(packet, post = axios.post) {
       properties:{decision:{type:'string',enum:choices},line:{type:'string'}},required:['decision','line']}}},
     messages: [{ role: 'user', content: JSON.stringify(packet) }],
   }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 6000 });
-  if(data.stop_reason!=='end_turn' || data.content?.[0]?.type!=='text')return 'SKIP';
+  if(data.stop_reason!=='end_turn')return 'SKIP';
   try {
-    const {decision,line}=JSON.parse(data.content[0].text);
+    const {decision,line}=JSON.parse(data.content.find(b=>b.type==='text').text);
     if(!choices.includes(decision) || typeof line!=='string')return 'SKIP';
     if(['REPLY','CARE'].includes(decision))return line.trim() ? decision+' '+line.trim() : 'SKIP';
     return line==='' ? decision : 'SKIP';

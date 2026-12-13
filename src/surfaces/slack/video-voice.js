@@ -19,7 +19,7 @@ async function plan(request,style,post=fetch){
   ].join(' ');
   const response=await post('https://api.openai.com/v1/chat/completions',{method:'POST',signal:AbortSignal.timeout(10000),
     headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({model:'gpt-5.4-mini',store:false,reasoning_effort:'none',max_completion_tokens:180,
+    body:JSON.stringify({model:require('../../runtime/models').model('background'),store:false,reasoning_effort:'none',max_completion_tokens:180,
       response_format:{type:'json_schema',json_schema:{name:'private_note',strict:true,schema:{
         type:'object',additionalProperties:false,required:['purpose','intent','script','query','screen'],properties:{
           screen:{type:'string',enum:['none','assignments','comments','project','workspace']},

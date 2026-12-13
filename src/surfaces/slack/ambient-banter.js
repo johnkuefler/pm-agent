@@ -63,7 +63,7 @@ function replyAllowed(state, { now, addressed, named = false, conversation }) {
 async function draftBanter(packet, { post = axios.post } = {}) {
   // No tools, persona memory, linked documents, or operational session history enter this call.
   const response = await post('https://api.anthropic.com/v1/messages', {
-    model: 'claude-sonnet-4-6', max_tokens: 200, system: SYSTEM,
+    ...require('../../runtime/models').claude('conversation'), max_tokens: 200, system: SYSTEM,
     messages: [{ role: 'user', content: JSON.stringify(packet) }],
   }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY,
     'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, timeout: 10000 });

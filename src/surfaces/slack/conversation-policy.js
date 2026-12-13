@@ -51,7 +51,7 @@ function slackResponseModel(text, mode = 'normal') {
   const deepWork = /\b(analy[sz]e|analysis|strategy|strategic|plan|planning|trade-?offs?|recommend|recommendation|draft|write|rewrite|review|investigate|root cause|compare|prioriti[sz]e|risk assessment|explain|why)\b/.test(normalized);
   const fastBoundedTurn = mode === 'normal' && normalized.length <= 1200
     && !/https?:\/\//.test(normalized) && !deepWork;
-  return fastBoundedTurn ? 'claude-sonnet-4-6' : 'claude-opus-4-8';
+  return require('../../runtime/models').model(fastBoundedTurn?'conversation':'reasoning');
 }
 
 // Build a session key that scopes conversation history correctly.

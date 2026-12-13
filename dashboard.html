@@ -238,6 +238,14 @@
           <button id="emotion-save" class="btn btn-primary btn-sm" disabled onclick="saveEmotion()">Save</button></div>
         <p id="emotion-help">0 is neutral. 10 is highly expressive. Applies to Slack and Zoom.</p>
         <p id="emotion-status" role="status"></p>
+        <details style="margin-top:16px">
+          <summary>AI model assignments</summary>
+          <p class="admin-meta">Changes apply to new requests within 30 seconds. The voice setting controls interpretation, not the sound of Nora’s voice.</p>
+          <div id="model-choices" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))"></div>
+          <p><button id="model-save" class="btn btn-primary btn-sm" disabled>Save models</button>
+          <button id="model-undo" class="btn btn-sm" disabled>Restore previous models</button></p>
+          <p role="status" id="model-status"></p>
+        </details>
       </div>
       <div class="section">
         <h2 style="display: flex; justify-content: space-between; align-items: center;">

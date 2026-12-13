@@ -49,7 +49,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     ].join(' '));
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({model:voice?'gpt-5.4-nano':'gpt-5.4-mini',store:false,reasoning_effort:'none',max_completion_tokens:90,
+    body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:90,
       messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(dialogue)}],
       response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema:{
         type:'object',additionalProperties:false,properties,required:Object.keys(properties)
