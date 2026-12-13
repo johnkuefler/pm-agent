@@ -88,3 +88,40 @@ test('task eligibility respects status and scheduled time', () => {
   assert.equal(helpers.isTaskEligibleNow({ status: 'pending', scheduled_for: '2026-01-15T15:01:00.000Z' }, now), false);
 });
 
+
+test('localized dates use the right DST offset including skipped and repeated minutes', () => {
+  const {tzDateToUtc} = require('../../src/lib/scheduling');
+  const at = (month, day, hour, zone = 'America/Chicago') =>
+    tzDateToUtc(2027, month, day, hour, 15, zone).toISOString();
+  // Missing wall minutes advance by the gap. Repeated minutes use the first occurrence.
+  assert.equal(at(3, 14, 2), '2027-03-14T08:15:00.000Z');
+  assert.equal(at(3, 14, 3), '2027-03-14T08:15:00.000Z');
+  assert.equal(at(3, 14, 9, 'America/Los_Angeles'), '2027-03-14T16:15:00.000Z');
+  assert.equal(at(11, 7, 1), '2027-11-07T06:15:00.000Z');
+  assert.equal(at(11, 7, 2), '2027-11-07T08:15:00.000Z');
+  assert.equal(at(4, 4, 2, 'Australia/Sydney'), '2027-04-03T15:15:00.000Z');
+  assert.equal(at(10, 3, 2, 'Australia/Sydney'), '2027-10-02T16:15:00.000Z');
+});
+
+test('daily and weekly recurrences count local dates instead of elapsed hours around a clock change', () => {
+  const next = (rule, from) => helpers.computeNextRun(rule, new Date(from));
+  const spring = '2027-03-14T05:45:00Z'; // Saturday 11:45 PM Central
+  const fall = '2027-11-07T05:45:00Z'; // Sunday 12:45 AM Central
+  assert.equal(next('daily:9:00', spring), next('daily:09:00', spring));
+  assert.equal(next('daily:09:00', spring), '2027-03-14T14:00:00.000Z');
+  assert.equal(next('daily:00:15', fall), '2027-11-08T06:15:00.000Z');
+  assert.equal(next('weekly:sunday:09:00', spring), '2027-03-14T14:00:00.000Z');
+  assert.equal(next('weekly:monday:09:00', fall), '2027-11-08T15:00:00.000Z');
+  assert.equal(next('every:2:weeks:09:00', spring), '2027-03-27T14:00:00.000Z');
+  assert.equal(next('every:2:weeks:09:00', fall), '2027-11-21T15:00:00.000Z');
+});
+
+test('malformed recurrences are rejected and never eligible even if already stored', () => {
+  for (const rule of ['daily:-25:00','weekdays:23:70','daily:09:00:ignored','weekly:constructor:09:00',
+    'daily:09:','daily:9.5:00','daily:Infinity:00','weekly:sunday:24:00','monthly:2.5:09:00',
+    'monthly:00:09:00','every:2:weeks:09:00:x','every:53:weeks:09:00',{},true]) {
+    assert.equal(helpers.computeNextRun(rule),null,String(rule));
+    assert.equal(helpers.isValidRecurrence(rule),false,String(rule));
+    assert.equal(helpers.isTaskEligibleNow({status:'pending',recurrence:rule}),false,String(rule));
+  }
+});

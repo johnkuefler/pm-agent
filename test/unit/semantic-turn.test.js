@@ -78,6 +78,18 @@ test('invitation review requires agreement and never shares the participant URL'
   assert.equal(await check('listen'),'take_notes');
   assert.equal(await invitation(event,{route:'take_notes'},async()=>({ok:false})),'general');
 });
+test('the second invitation check can recover availability without starting a meeting or booking',async()=>{
+  const {invitation}=require('../../src/surfaces/slack/turn');
+  const check=async intent=>invitation({text:'Got 15 minutes for me tomorrow morning?'},{route:'meet_now'},async(_,init)=>{
+    const schema=JSON.parse(init.body).response_format.json_schema.schema;
+    assert.ok(schema.properties.intent.enum.includes('availability'));
+    return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({intent})}}]})};
+  });
+  assert.equal(await check('availability'),'calendar_read');
+  assert.equal(await check('schedule'),'calendar_book');
+  assert.equal(await check('participate'),'general');
+  assert.equal(await check('none'),'general');
+});
 test('a model cannot choose permissions or unsupported routes',async()=>{
   for(const field of [{route:'admin'},{complex:'true'},{grant:true},{detail:'approve'},{sources:['all']},{sources:'wiki'}]){
     const data={subject:'unspecified',workload:'none',move:'chat',focus:'current',initiative:false,event:'routine',...field};

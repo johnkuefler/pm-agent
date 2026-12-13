@@ -243,3 +243,189 @@ test('a corrected calendar window preserves duration and guests across a busy fi
   assert.deepEqual(reads[1].attendee_emails,search.attendee_emails);
   assert.notEqual(reads[1].time_min,search.time_min);
 });
+
+test('busy windows must account for every exact guest and the signed-in primary calendar before writing',async()=>{
+  const guest='guest@example.test', me='owner@example.test', other='other@example.test';
+  let calendars, writes=0;
+  const api=staffCalendar({token:'fixture',accountHash:digest(me),interactionRef:'scope',http:{request:async ({url})=>{
+    if(!url.endsWith('/freeBusy')){writes++;throw Error('Unexpected write');}
+    return {data:{calendars}};
+  }}});
+  const input={time_min:start,time_max:end,attendee_emails:[guest]};
+  const proposal=await api.proposal('book',{start,end,summary:'Review',attendee_emails:[guest]});
+  const free={busy:[]};
+  for(calendars of [{primary:free,[other]:free},{[guest]:free,[other]:free},
+    {primary:free,[guest]:{}},{primary:free,[guest]:{busy:'unknown'}},{primary:free,[guest]:{errors:[{}]}}]){
+    await assert.rejects(api.commit(proposal),/availability/);
+  }
+  assert.equal(writes,0);
+  for(calendars of [{primary:free,[guest.toUpperCase()]:free},{[me]:free,[guest]:free}]){
+    await api.busyTool.execute(input);
+  }
+});
+
+test('a proposal distinguishes a Google Meet request and both occurrences of a repeated local hour',async()=>{
+  const api=staffCalendar({token:'test'});
+  const before='2027-11-07T01:15:00-05:00', after='2027-11-07T01:15:00-06:00';
+  const book=await api.proposal('book',{start:before,end:after,summary:'Overnight',add_google_meet:true});
+  assert.match(book.description,/Google Meet/);
+  assert.match(book.description,/CDT.*CST/);
+  assert.doesNotMatch((await api.proposal('book',{summary:'Offline',start,end})).description,/Google Meet/);
+});
+
+test('a fully busy personal window stays a personal availability reply',async()=>{
+  const calendar=()=>({listTool:{definition:{name:'list'}},busyTool:{definition:{name:'busy',input_schema:{properties:{}}},
+    execute:async input=>({...input,calendars:{primary:{busy:[{start:input.time_min,end:input.time_max}],errors:[]}}})},
+    proposal:assert.fail,commit:assert.fail});
+  const service=createStaffScheduling({store:memory(),access:{calendarAttendee:async u=>u},serialize:(_,fn)=>fn(),
+    financial:()=>false,financialApproved:()=>false,model:()=>'',actorFor:e=>'T/'+e.user,
+    calendar,auth:{token:async()=>'fixture'},loop:async(_,__,tools)=>{
+      await tools.busy({time_min:'2099-01-05T16:00:00Z',time_max:'2099-01-05T17:00:00Z',duration_minutes:15});
+      return {response:{data:{content:[]}}};
+    }});
+  const reply=await service.handle(await appraised({text:'Any room for 15 minutes tomorrow morning?',ts:'1',type:'message',
+    user:'U',channel:'D',channel_type:'im'},'calendar_read'),{});
+  assert.match(reply,/15-minute opening/);
+  assert.doesNotMatch(reply,/shared|confirm|booked/i);
+});
+
+test('a date-only correction retains the verified duration without turning a reservation label into a booking',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-03-11T16:00:00Z')});
+  const requests=[],guest='member@example.test';
+  const calendar=()=>({listTool:{definition:{name:'list'}},busyTool:{definition:{name:'busy',input_schema:{properties:{}}},
+    execute:async input=>{
+      requests.push(input);
+      return {...input,calendars:{primary:{busy:[],errors:[]},[guest]:{busy:[],errors:[]}}};
+    }},proposal:assert.fail,commit:assert.fail});
+  const service=createStaffScheduling({store:memory(),access:{calendarAttendee:async u=>u},serialize:(_,fn)=>fn(),
+    financial:()=>false,financialApproved:()=>false,model:()=>'',actorFor:e=>'T/'+e.user,
+    calendar,auth:{token:async()=>'fixture'},loop:async(_,__,tools)=>{
+      await tools.busy({time_min:'2099-01-05T16:00:00Z',time_max:'2099-01-05T17:00:00Z',
+        duration_minutes:15,attendee_emails:[guest],time_zone:'America/Chicago'});
+      return {response:{data:{content:[]}}};
+    }});
+  let ts=0;
+  const send=async(text,route)=>service.handle(await appraised({text,ts:String(++ts),type:'message',user:'U',channel:'D',channel_type:'im'},route),{});
+  assert.match(await send('Can you find a quarter hour for us?', 'calendar_read'),/15 minutes/);
+  const revised=await send('Actually, make it tomorrow morning','calendar_book');
+  assert.match(revised,/15.minute/);
+  assert.doesNotMatch(revised,/confirm|booked/i);
+  assert.match(await send('How about Saturday afternoon?','followup'),/15 minutes.*Sat/);
+  assert.equal(requests.length,3);
+  assert.deepEqual(requests[2].attendee_emails,[guest]);
+});
+
+test('calendar reads and edits retain the original event identity through provider readback',async()=>{
+  let event={id:'other',organizer:{self:true},etag:'v1',summary:'Review',start:{dateTime:start},end:{dateTime:end}};
+  let writes=0;
+  const api=staffCalendar({token:'fixture',http:{request:async({method})=>{
+    if(method==='delete'){writes++;event={...event,id:'wrong',status:'cancelled'};}
+    return {data:{...event}};
+  }}});
+  await assert.rejects(api.proposal('cancel',{event_id:'wanted'}));
+  event.id='wanted';
+  const proposal=await api.proposal('cancel',{event_id:'wanted'});
+  event.id='wrong';
+  await assert.rejects(api.commit(proposal));
+  assert.equal(writes,0);
+  event.id='wanted';
+  await assert.rejects(api.commit(proposal));
+  assert.equal(writes,1);
+});
+
+test('Slack confirmations are bound to one delivered proposal across duplicates, retries and other workflows', async()=>{
+  const db={listSlackConversationAudit:async()=>audit}, requests=[], store=memory();
+  let ts=0, writes=0, audit=[], hash=digest('member@example.test');
+  const service=createStaffScheduling({db,store,access:{calendarAttendee:async()=>hash},serialize:(_,fn)=>fn(),
+    financial:()=>false,financialApproved:()=>false,model:()=>'',actorFor:e=>'T/'+e.user,auth:{token:async()=>'fixture'},
+    calendar:args=>staffCalendar({...args,http:{request:async({url,method,data})=>{
+      if(url.endsWith('/freeBusy'))return {data:{calendars:{primary:{busy:[]}}}};
+      if(method==='post'){writes++;requests.push({...data,status:'confirmed'});}
+      return {data:requests.at(-1)};
+    }}}),loop:async(_,__,tools)=>{
+      const input={time_min:'2099-01-05T16:00:00Z',time_max:'2099-01-05T16:30:00Z',include_outside_business_hours:true};
+      await tools.calendar_get_free_busy(input);
+      await tools.calendar_propose({action:'book',start:input.time_min,end:input.time_max,summary:'Review',add_google_meet:true});
+      return {response:{data:{content:[]}}};
+    }});
+  const msg=async(text,route='followup',thread_ts)=>appraised({text,ts:String(++ts),type:'message',user:'U',channel:'D',channel_type:'im',thread_ts},route);
+  const book=async()=>service.handle(await msg('Hold half an hour for a review on Meet','calendar_book'),{});
+  const answer=async(prior=ts)=>{
+    const yes=await msg('yes');
+    audit=[{inbound_ts:yes.ts},{inbound_ts:String(prior),handling_status:'delivered',response_slack_timestamps:[String(prior+0.1)]}];
+    return yes;
+  };
+  assert.match(await book(),/Google Meet/);
+  assert.equal(await service.handle(await msg('yes','followup','other'),{}),null);
+  assert.equal(await service.handle(await answer(),{}),null);
+  await book();
+  const same=await answer();
+  const results=await Promise.all([service.handle(same,{}),service.handle(same,{})]);
+  assert.equal(writes,1);
+  assert.ok(results.some(text=>/Booked.*not confirmed a Meet link/.test(text)));
+  assert.equal(await service.handle(same,{}),'');
+  assert.equal(await service.handle(await answer(),{}),null);
+  await book();
+  hash=digest('replacement@example.test');
+  assert.equal(await service.handle(await answer(),{}),null);
+  assert.equal(writes,1);
+});
+
+test('a revoked financial grant excludes old calendar details from the next model request',async()=>{
+  let approved=true,history;
+  const service=createStaffScheduling({store:memory(),access:{calendarAttendee:async u=>u},serialize:(_,fn)=>fn(),
+    financial:text=>text.includes('PRIVATE'),financialApproved:()=>approved,model:()=>'',actorFor:e=>'T/'+e.user,
+    auth:{token:async()=>'fixture'},loop:async req=>{
+      history=req.messages;
+      return {response:{data:{content:[{type:'text',text:approved?'PRIVATE':'Clear'}]}}};
+    }});
+  const read=async ts=>service.handle(await appraised({text:'What is next?',ts,type:'message',user:'U',channel:'D',channel_type:'im'},'calendar_read'),{});
+  assert.equal(await read('1'),'PRIVATE');
+  approved=false;
+  assert.equal(await read('2'),'Clear');
+  assert.doesNotMatch(JSON.stringify(history),/PRIVATE/);
+});
+
+test('moving a normal search to the weekend keeps working hours across subsequent weekday corrections', () => {
+  const {calendarOpenings,revisedWindow}=require('../../src/integrations/calendar-openings');
+  const now = new Date('2027-03-11T18:00:00Z');
+  const friday = {time_min:'2027-03-12T06:00:00Z',time_max:'2027-03-13T05:59:00Z',time_zone:'America/Chicago'};
+  const first = opts => calendarOpenings({...opts,calendars:{primary:{busy:[],errors:[]}}},opts,now).slots[0]?.start;
+  const saturday = revisedWindow('Saturday', friday, now);
+  const monday = revisedWindow('Monday', saturday, now);
+  assert.equal(first(friday),'2027-03-12T15:00:00.000Z');
+  assert.equal(first(saturday),'2027-03-13T15:00:00.000Z');
+  assert.equal(first(monday),'2027-03-15T14:00:00.000Z');
+  assert.equal(first({...saturday,include_outside_business_hours:true}),'2027-03-13T06:00:00.000Z');
+  assert.equal(first({...saturday,include_weekends:false}),undefined);
+});
+
+test('bookings and moves cannot confirm extra, missing, or omitted guests', async () => {
+  const guest = {email:'guest@example.test'}, extra = {email:'other@example.test'};
+  let event, override, edits=0;
+  const api=staffCalendar({token:'fixture',http:{request:async({method,url,data})=>{
+    if(url.endsWith('freeBusy'))return {data:{calendars:{primary:{busy:[]},[guest.email]:{busy:[]}}}};
+    if(['post','patch','delete'].includes(method)){
+      edits++;
+      event={...event,...data,status:'confirmed',organizer:{self:true},etag:'v1',...override};
+    }
+    return {data:structuredClone(event)};
+  }}});
+  const book=async guests=>api.commit(await api.proposal('book',{start,end,summary:'Review',attendee_emails:guests}));
+  for(override of [{attendees:[extra]},{attendeesOmitted:true,attendees:[]}])await assert.rejects(book([]),/verify/);
+  for(override of [{attendees:[]},{attendees:[guest,extra]},{attendees:[guest],attendeesOmitted:true},
+    {attendees:[{...guest,organizer:true}]}])
+    await assert.rejects(book([guest.email]),/verify/);
+  override={attendees:[{email:'owner@example.test',self:true},{email:'GUEST@example.test'}],attendeesOmitted:false};
+  const booked=await book([guest.email]);
+  const move=await api.proposal('move',{event_id:booked.id,start,end});
+  event.attendeesOmitted=true;
+  await assert.rejects(api.commit(move),/changed/);
+  event.attendeesOmitted=false;
+  event.attendees.push(extra);
+  await assert.rejects(api.commit(move),/changed/);
+  event.attendees.pop();
+  assert.equal(edits,7);
+  override={attendees:[guest,extra]};
+  await assert.rejects(api.commit(move),/verify/);
+});
