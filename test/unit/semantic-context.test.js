@@ -62,6 +62,27 @@ test('sync reuses unchanged revisions, re-embeds edits, drops restricted and rem
   assert.equal((await vectors.search([identity(record)],[1,0],5)).length,0);
   await sync(new Map(),()=>null);assert.deepEqual(await vectors.list(),[]);
 });
+test('a Confluence denial drops old matches, checks hourly and recovers with the same page revision',async()=>{
+  let t=10000000,denied=false,reads=0;
+  const vectors=memoryVectors(),store=memoryState(),r={type:'confluence',transport:'mcp',entireSite:true,cloudId:'c',link:'https://example.com/{pageId}'};
+  const knowledge=knowledgeService({financial,callKnowledgeTool:async()=>{
+    reads++;
+    if(denied)return {isError:true,content:[{type:'text',text:JSON.stringify({statusCode:403,message:'Restricted data'})}]};
+    return {structuredContent:{id:'7',status:'current',title:'Procedure',body:'Sample text'}};
+  }});
+  const sync=semanticSync({store,vectors,logger,knowledge,agency:()=>false,now:()=>t,financial,embed});
+  let modified=1;
+  const run=()=>sync(new Map([['site',r]]),()=>({updated:t,rows:[{id:'7',modified}]}));
+  assert.equal((await run()).indexed,1);
+  denied=true;modified++;
+  const blocked=await run();
+  assert.equal(blocked.skipped,1);assert.equal(blocked.pending,0);
+  assert.equal((await vectors.search([identity(r)],[1,0],5)).length,0);
+  assert.match((await vectors.list())[0].version,/:denied$/);
+  denied=false;await run();assert.equal(reads,2);
+  t+=3600001;assert.equal((await run()).indexed,1);
+  assert.equal((await vectors.search([identity(r)],[1,0],5)).length,1);
+});
 test('incremental sync inventories agency grants and transcript revisions without publishing private content',async()=>{
   const db={q:async()=>({rows:meetings}),getState:async()=>null,getTranscript:async id=>({bot_id:id,ended:1,transcript:lines})};
   let t=1800000000111,meetings=[{bot_id:'private',updated_at:new Date(t)}];

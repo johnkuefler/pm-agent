@@ -29,7 +29,13 @@ function documentText(page) {
 function knowledgeMcp(call) {
   async function run(source, name, args, signal) {
     if (!call) throw new Error('Knowledge connection unavailable');
-    return decode(await call(source, name, args, signal));
+    const result=await call(source, name, args, signal);
+    if(source==='confluence' && result?.isError===true){
+      let status=result.structuredContent?.statusCode;
+      if(!status)try{status=JSON.parse(result.content?.[0]?.text).statusCode;}catch{}
+      if(Number(status)===403)throw Object.assign(new Error('Confluence access denied'),{code:'NORA_INDEX_SKIP',reason:'denied'});
+    }
+    return decode(result);
   }
   return {
     wiki(resource, method, args, signal) {

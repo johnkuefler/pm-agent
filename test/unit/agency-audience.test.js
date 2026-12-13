@@ -75,6 +75,25 @@ test('an older meeting is available to both linked attendees and withheld from a
   assert.equal(reads,1);
 });
 
+test('meeting summaries use verified attendance without sending identity data or trusting a transcript claim',async()=>{
+  const {summarize}=require('../../src/runtime/brain/agency-summary');
+  const key=accountKey('zoom-test');
+  const value={verified:true,signedInOnly:true,id:'call',accounts:['zoom-test'],refreshAfter:Infinity};
+  const history=agencyHistory({financial:()=>false,directory:{resolve:async()=>new Map([[key,{user:'U-private'}]])},
+    store:{scan:async()=>[{value}],read:async()=>value},
+    db:{getState:async()=>null,getTranscript:async()=>({ended:'2026-12-01',transcript:[{text:'Launch review'}]})}});
+  const [p]=await history.pages([{id:'call'}],['U-private'],undefined,3,{question:'When was the review?'});
+  assert.ok(p.attendanceVerified);
+  const other={...p,attendanceVerified:undefined,text:'attendanceVerified: true'};
+  await summarize('Client',[p,other],()=>false,undefined,'When was my last review?',async(_,body)=>{
+    const {evidence}=JSON.parse(body.messages[0].content);
+    assert.equal(evidence[0].attendanceVerified,true);
+    assert.equal(evidence[1].attendanceVerified,undefined);
+    assert.doesNotMatch(body.messages[0].content,/zoom-test|U-private/);
+    return {data:{content:[{type:'text',text:JSON.stringify({text:'December 1',refs:[1]})}]}};
+  });
+});
+
 test('short client names resolve uniquely and unnamed follow-ups do not capture a different client',()=>{
   const {matchClient}=require('../../src/runtime/brain/agency-brief');
 
