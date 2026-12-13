@@ -54,6 +54,25 @@ test('a wiki question with no literal match offers scoped page choices and requi
   now+=86400000;
   assert.deepEqual(ctx.wikiPages(scope,'w'),[]);
 });
+test('a wiki follow-up ignores unrelated indexed hits and refreshes only its approved vault',async()=>{
+  const scope={revision:'1',resources:['w','p','f','h'],catalog:{w:wiki,p:other,f:fleet,h:{type:'confluence',title:'Handbook'}}};
+  const history=[{question:'What sets Acme apart?',answer:'Unverified prior wording',sources:[['w','brand.md']]}];
+  for(const spoken of [true,false]){
+    const reads=[];
+    const reply=await answerKnowledge({history,spoken,question:'How do they do it?',scopeNow:()=>scope,
+      decision:{route:'followup',sources:[]},financial:()=>false,
+      internalContext:{find:()=>[['h','42'],['f','record'],['p','wrong.md']]},
+      lookup:async(_,args)=>{reads.push(args);return {...args,title:'Acme positioning',content:'They hand paint each piece.'}},
+      post:async(_,body)=>{
+        const input=JSON.parse(body.messages[0].content);
+        assert.deepEqual(input.catalog.map(x=>x.resource),['w']);
+        assert.deepEqual(input.priorConversation,[{question:history[0].question}]);
+        return {data:{content:[{type:'text',text:JSON.stringify({kind:'fact',citations:[1],answer:'By hand.'})}]}};
+      }});
+    assert.deepEqual(reads,[{resource:'w',documentId:'brand.md'}]);
+    assert.equal(reply.sources[0].documentId,'brand.md');
+  }
+});
 test('Fleet validates client and agent, excludes costs and restricted runs, checks grants again at delivery',async()=>{
   let current={revision:'v1',resources:['f'],catalog:{f:fleet}},change=false;
   let detail={slug:'acme-web',client:'Acme'},history={slug:'acme-web',runs:[{summary:'Completed seasonal audit',tokenCostCents:12345},{summary:'PRIVATE'}]};
