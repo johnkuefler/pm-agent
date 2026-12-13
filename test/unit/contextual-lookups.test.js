@@ -51,6 +51,27 @@ test('delegated read with no final assessment supplies only verified system name
   assert.doesNotMatch(sent.join(' '),/wiki|123|https:/);
 });
 
+test('rolling ASR after the acoustic pause leaves capacity for the next direct questions',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  const classified=[];
+  const app=createMeetingAppraisal({acoustic:true,settleMs:65,captionMs:420,available:()=>true,publish(){},
+    classify:async({turn})=>{classified.push(turn);return {move:'work',event:'routine',issueIndex:-1,
+      focus:'current',initiative:false,route:'brief',detail:'overview'};}});
+  let ms=0;
+  const speak=delta=>app.hear({delta,start_ms:ms,end_ms:ms+=200});
+  for(let i=0;i<8;i++){
+    app.resume(true);speak('Can you give me');app.pause(false);
+    await tick(550);speak(' a status');await tick(200);speak(' update');
+    await tick(200);speak(' on');app.pause(true);await tick(200);speak(' Oak');
+    if(i%2===0)speak('?');
+    await tick(i%2===0?65:420);
+    assert.equal(classified.length,i+1);
+    assert.match(classified[i],/update on Oak/);
+  }
+  app.reset();
+});
+
 function fixture(){
   const catalog={
     work:{type:'fleet',title:'Latest run',clientName:'Oak'},
@@ -452,11 +473,11 @@ test('a question finishing after a provisional caption still gets one checked ci
     hear('.');hear(''); // Separate ASR tokens between classification and dispatch.
     await tick(1);
     at+=4000;
-    audio(80,true);hear('What is the source');audio(180);await tick(65);
+    audio(80,true);hear('What is the source?');audio(180);await tick(65);
     hear(' ');hear('for that update?');audio(640);
     assert.equal(floor.stats.turns,2);
     await tick(65);await tick(1);
-    assert.deepEqual(reads,['Catch me up on Oak.','What is the source for that update?']);
+    assert.deepEqual(reads,['Catch me up on Oak.','What is the source? for that update?']);
     if(late==='revoke')revision='changed';
     else hear(late);
     finish();await tick(100);

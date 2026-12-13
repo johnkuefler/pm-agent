@@ -195,7 +195,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
           'Verified source systems for this answer: '+systems.join(', ')+'. Do not name other sources. If asked about the source, delegate for a fresh check.');
       }
       if (result.briefTurn) append('session.thinking.append',
-        'The following is the complete audience-checked client answer. Give the key update once in one or two short sentences. Skip project codes and repeated titles. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
+        'The following is the complete audience-checked client answer. Give the key update once in one or two short sentences. Skip project codes and repeated titles. Preserve the recorded task status. Include dates only if supplied for that exact task. Never invent a deadline or infer urgency or a release date. Stop after the answer. Do not add disclaimers.');
       if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');

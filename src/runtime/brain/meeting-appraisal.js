@@ -28,7 +28,7 @@ async function appraiseMeetingEvent({apiKey,prior,context,issues=prior?[{anchor:
   return {...result,sameIssue:result.issueIndex>=0};
 }
 
-function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, lifetimeMs = 60000, now = Date.now }) {
+function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, captionMs = settleMs, lifetimeMs = 60000, now = Date.now }) {
   let issues = [], turnContext = [], state = 'steady', words = '', lastEnd = -1;
   let settle, expiry, generation = 0, count = 0, turnCalls = 0;
   const pending=new Set();
@@ -152,10 +152,14 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if(!paused)return;
     // Brief gaps often occur before the caption has caught up to the audio.
     // Save both attempts when there is only a tiny fragment to interpret.
-    if(!settled && (turnCalls || (!clause && words.trim().length<12)))return;
+    if(!settled && (turnCalls || !clause))return;
     const revision=generation;
     clearTimeout(settle);
-    settle=setTimeout(()=>{latest=assess(words.trim(),revision);},settleMs).unref();
+    // Live speech can trail the sound by several caption packets. Reserve
+    // the final read for stable words instead of spending both attempts on
+    // a rolling prefix. A sentence boundary can still take the fast path.
+    const delay = acoustic && !clause ? captionMs : settleMs;
+    settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
   function resume(newTurn) {

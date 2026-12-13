@@ -120,8 +120,14 @@ function uncoveredPlayback(rows, candidate) {
         !Number.isFinite(row.start_seconds)) return false;
     // Browser playback and meeting transcription have slightly different
     // clocks. Prefer Recall even when it spells numbers differently.
-    return row.start_seconds <= candidate.end_seconds + 0.6 &&
-      (row.end_seconds ?? row.start_seconds) >= candidate.start_seconds - 0.6;
+    if (row.voice_window != null && row.voice_window !== candidate.voice_window) return false;
+    const end = row.end_seconds ?? row.start_seconds;
+    if (end < candidate.start_seconds - 0.6 || row.start_seconds > candidate.end_seconds + 1.5) return false;
+    // A short utterance can arrive over a second late. Never match across
+    // a new human turn, even when the two answers were identical.
+    return row.start_seconds <= candidate.end_seconds || !rows.some(next =>
+      !next?.is_assistant && next?.recording_id === candidate.recording_id &&
+      next.start_seconds >= candidate.end_seconds && next.start_seconds < row.start_seconds);
   });
 }
 
