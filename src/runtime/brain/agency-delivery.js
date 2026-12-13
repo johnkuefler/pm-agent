@@ -63,7 +63,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
     const target=pointer?.title || targetTaskName(q,client);
-    const hist=historyQuestion(q) && !target && !isPrep(q);
+    const hist=(options.route==='history'||historyQuestion(q)) && !target && !isPrep(q);
     const due=asksNextDue(q);
     const meetings=(brief.meetings||[]).filter(m=>first.staff||readableSection({type:'meeting',key:m.id},first.scope,client));
     let pages;
@@ -168,6 +168,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
     const origin={inboundTs:e.ts,team:body.team_id,user:e.user,channel:e.channel,direct,thread:direct?e.thread_ts:(e.thread_ts||e.ts)};
     if(!e.user || !audit(attestation).complete_chain_verified || (!direct && e.type!=='app_mention' && !e.thread_ts))return false;
     const q=String(e.text||'').replace('<@'+botId()+'>','').trim();
+    const route=require('../../surfaces/slack/turn').turn(e)?.route;
     const code=direct && /^link zoom ([0-9a-f]{32})$/i.exec(q);
     const topic=keyFor('agencytopic',[origin.team,origin.channel,direct?origin.user:origin.thread,...(direct && origin.thread ? [origin.thread] : [])]);
     return serialize(topic,async()=>{
@@ -177,13 +178,14 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
       const citing=active && sourceFollow(q);
       const linked=active && prev.tasks?.length && taskFollow(q);
       const correction=clientCorrection(q,active && prev);
-      if(!code && !prepare && !asksBrief(q) && !citing && !linked && !correction){
+      const asking=route ? ['brief','history'].includes(route) || (active && route==='followup') : asksBrief(q);
+      if(!code && !prepare && !asking && !citing && !linked && !correction){
         if(active)await store.update(topic,()=>({expires:0}));
         return false;
       }
       if(!code)await briefs.warm();
       // Resolve the client after preceding turns have finished posting, including a client switch.
-      const follow=linked || citing || deadlineFollow(q) || /^(?:what did we|what was|what.s in|what happened|what were)/i.test(q);
+      const follow=linked || citing || deadlineFollow(q) || route==='followup' || /^(?:what did we|what was|what.s in|what happened|what were)/i.test(q);
       const named=briefs.client(q);
       if(correction && !named) {
         await store.update(topic,()=>({expires:0}));
@@ -208,7 +210,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
         };
         const question=prepare ? 'Meeting prep. '+q : correction || q;
         const result=await respond(question,client,audience,AbortSignal.timeout(30000),citing || linked ? prev : undefined,
-          {privateDm:direct,profile:direct && personal?.profile?.(attestation),previous:active && prev.clientName===client.name && prev,
+          {route,privateDm:direct,profile:direct && personal?.profile?.(attestation),previous:active && prev.clientName===client.name && prev,
             reserve:async marker=>{
               const id=keyFor('briefwarning',[origin.team,origin.user,client.id,marker]);
               return (await store.update(id,r=>r?.expires>Date.now()?null:{expires:Date.now()+86400000}).catch(()=>({}))).changed;

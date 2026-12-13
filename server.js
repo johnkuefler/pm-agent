@@ -3643,6 +3643,9 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     });
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
+    ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
+      collaboration.personal.profile(sourceAttestation),!event.thread_ts && Date.now()-slackSessionTouched['dm:'+channel]<SLACK_SESSION_STALE_MS ? slackSessions['dm:'+channel] : [])
+    ?? (await collaboration.guide(body,sourceAttestation) ? '' : null)
     ?? await privateVideo.inbound(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)
     ?? await browserTasks.handle(event, sourceAttestation)
@@ -3816,7 +3819,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     slackSessionTouched[key] = Date.now();
     const social = collaboration.social;
     const dmProfile = channelType === 'im' && collaboration.personal.profile(sourceAttestation);
-    const appraisal = dmProfile && history.length ? social.plan(text,dmProfile,history) : null;
+    const appraisal = require('./src/surfaces/slack/turn').turn(sourceAttestation) ||
+      (dmProfile && history.length ? social.plan(text,dmProfile,history) : null);
     // Resolve the Slack user ID to a real name so the model knows who it's replying to
     // by NAME, not by opaque <@U123ABC> mention. Falls back to the user ID if lookup
     // fails — better something than nothing.
@@ -3947,7 +3951,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       Math.max(0, slackTerminalAt - Date.now() - reserveMs);
     const affordanceStartedAt = Date.now();
     const fleetAuthority = createFleetRequestAuthority({ identity: requesterIdentity, requesterId: user, ownerId: resolveJohnSlackId(), interactionRef: turnRef, requestText: text, conversationText: convText, direct: isDirect, sourceAttestation, expiresAt: slackTerminalAt });
-    const calendarEdit = isDirect && isCalendarEdit(text);
+    const calendarEdit = isDirect && (decision.route?.startsWith('calendar_') || isCalendarEdit(text));
     const mcpBindings = attachLiveTools && !calendarEdit
       ? mcpManager.bindings({ financialApproved: isDirect ? financialApproved : false, allowWrites: isDirect, fleetAuthority })
       : { claudeTools: [], executors: {}, inventory: [], meta: {} };
@@ -4110,7 +4114,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     latencyStages.tool_setup_ms = toolSetupFinishedAt - toolSetupStartedAt;
 
     const reqBody = {
-      model: slackResponseModel(text),
+      model: slackResponseModel(decision),
       max_tokens: attachLiveTools ? 6000 : 600,
       system: cachedSystem(slackStable, tail),
       // Copy — the tool loop appends turns to reqBody.messages; we must not mutate the shared

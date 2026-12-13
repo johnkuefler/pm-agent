@@ -46,12 +46,8 @@ function slackMessageAllText(event) {
   return parts.join(' ');
 }
 
-function slackResponseModel(text, mode = 'normal') {
-  const normalized = String(text || '').trim().toLowerCase().replace(/[\u2019']/g, '').replace(/\s+/g, ' ');
-  const deepWork = /\b(analy[sz]e|analysis|strategy|strategic|plan|planning|trade-?offs?|recommend|recommendation|draft|write|rewrite|review|investigate|root cause|compare|prioriti[sz]e|risk assessment|explain|why)\b/.test(normalized);
-  const fastBoundedTurn = mode === 'normal' && normalized.length <= 1200
-    && !/https?:\/\//.test(normalized) && !deepWork;
-  return require('../../runtime/models').model(fastBoundedTurn?'conversation':'reasoning');
+function slackResponseModel(decision) {
+  return require('../../runtime/models').model(decision?.complex===true?'reasoning':'conversation');
 }
 
 // Build a session key that scopes conversation history correctly.

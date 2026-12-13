@@ -62,17 +62,20 @@ async function conversation(guide,level=4){
     const signature='v0='+createHmac('sha256','test').update('v0:'+timestamp+':'+rawBody).digest('hex');
     const {attestation}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(at)});
     const before=sent.length;
-    if(await video.inbound(event,attestation)!==null)return 'video';
-    const cal=await calendar.handle(event,attestation);
-    if(cal!=null){sent.push(cal);return 'calendar';}
+    const {interpret,turn:interpreted}=require('../../src/surfaces/slack/turn');
+    await interpret(event,attestation,social,{},history);
+    const decision=interpreted(event);
     if(await guideTurn(body,attestation)){
       assert.equal(sent.length,before+1);
       history.push({role:'user',content:text},{role:'assistant',content:sent.at(-1)});
       return guide.sections.findIndex(s=>sent.at(-1).includes(s.text.replaceAll('&','&amp;')))+1;
     }
+    if(await video.inbound(event,attestation)!==null)return 'video';
+    const cal=await calendar.handle(event,attestation);
+    if(cal!=null){sent.push(cal);return 'calendar';}
     if(await task({origin:{team:'T',channel:'D1',user:'U1',direct:true,inboundTs:event.ts},
-      scopeNow:()=>scope,text,publish:msg=>post(null,msg)}))return 'task';
-    return (await social.plan(text,{},history)).kind;
+      scopeNow:()=>scope,text,decision,publish:msg=>post(null,msg)}))return 'task';
+    return (decision || await social.plan(text,{},history)).kind;
   }
   return {turn,sent,jobs,writes};
 }

@@ -48,6 +48,11 @@ function browserTasks({store,access,bridge,bind,authorized,queue,financial,get,a
   }
   async function handle(e,source,force=false){
     if(e?.channel_type!=='im')return;
+    const decisionForTurn=require('./turn').turn(e);
+    if(!force && decisionForTurn && !/^(?:approve|cancel) browser\b/i.test(e.text.trim())){
+      if(decisionForTurn.route!=='browser')return;
+      force=true;
+    }
     const text=e.text||'',input=text.trim(),match=input.match(command);
     if(!force&&!/^(?:approve|cancel) browser\b/i.test(input)&&!/\b(?:use|using|via|in|with|through|open|from) (?:(?:your|the|a|hosted|web|cloud) ){0,3}browser\b/i.test(input)&&
       !(/\b(?:look|check|read|compare|review|browse|inspect|open|summarize|find|explain|visit|submit|what|how|which)\b/i.test(input)&&

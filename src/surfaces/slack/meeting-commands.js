@@ -4,8 +4,15 @@ const { zoomLink } = require('../../integrations/zoom-meetings');
 const { verifySlackRequest } = require('../../runtime/source-attestation');
 const express = require('express');
 
-function meetingIntent(input, slash = false) {
+function meetingIntent(input, slash = false, decision) {
   const text = String(input || '').trim().replace(/^nora[,\s]+/i, '').replace(/[’]/g, "'");
+  if(!slash && decision){
+    const links=text.match(/https?:\/\/[^\s<>|]+/gi)||[];
+    if(decision.route==='meet_now' && !links.length)return {mode:'conversation'};
+    if(!['join_now','take_notes'].includes(decision.route) || links.length!==1)return null;
+    const link=zoomLink(links[0].replace(/[.,!?]+$/,''));
+    return link?{url:link.url,mode:decision.route==='take_notes'?'listen':'conversation'}:null;
+  }
   if (slash && /^meet(?:\s|$)/i.test(text)) return { topic: text.slice(4).trim(), mode: 'conversation' };
   const join = slash ? /^join\s+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?(?:\s+(--listen))?$/i.exec(text)
     : /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(join(?: this| the)?(?: zoom| call| meeting)*(?: so we can talk)?|take notes (?:on|for)(?: this| the)?(?: zoom| call| meeting)*)[?:,\s]+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?[.!]?$/i.exec(text);

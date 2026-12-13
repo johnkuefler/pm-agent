@@ -17,7 +17,8 @@ test('only compatible operator assignments persist, refresh, and roll back witho
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const url='http://127.0.0.1:'+server.address().port;
   const put=body=>fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const {assignments,version}=await (await fetch(url)).json();
+  const {assignments,version,choices}=await (await fetch(url)).json();
+  for(const id of Object.values(choices).flat())assert.match(id,/^(claude-|gpt-6[.-])/);
   assert.equal(version,0);
   assert.equal(assignments.slack,'gpt-6-luna');
   assert.equal(assignments.voice,'gpt-6-luna');

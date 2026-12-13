@@ -11,7 +11,7 @@ const choices={
   fast:[haiku,sonnet,'claude-haiku-4-5-20251001'],
   slack:[luna,terra], voice:[luna,terra], background:[luna,terra],
   screen:[terra,luna], planning:[sol,terra],
-  guide:['gpt-5.5',sol], guideScreen:[luna,'gpt-5.4']
+  guide:['gpt-6.3-astra',sol], guideScreen:[luna,terra]
 };
 const defaults=Object.fromEntries(Object.entries(choices).map(([k,v])=>[k,v[0]]));
 function valid(value) {

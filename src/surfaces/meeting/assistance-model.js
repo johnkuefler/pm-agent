@@ -49,7 +49,7 @@ function validateNotes(value, transcript) {
 }
 
 function createMeetingModel({ post, apiKey, financialContent,
-  model = () => process.env.NORA_MEETING_PREP_MODEL || require('../../runtime/models').model('reasoning') }) {
+  model = () => require('../../runtime/models').model('reasoning') }) {
   async function ask(system, data, signal) {
     if (!apiKey()) throw new Error('Claude is not configured for meeting preparation');
     const response = await post('https://api.anthropic.com/v1/messages', {
