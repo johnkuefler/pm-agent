@@ -79,6 +79,17 @@ test('missing short replies are appended once, reviewed and displayed in spoken 
   assert.equal(other.length,2);
 });
 
+test('outbound audio lag cannot duplicate a short answer or erase the next turn',()=>{
+  const {finishPlayback}=require('../../src/surfaces/meeting/recall-events');
+  for(const intervening of [false,true]){
+    const spoken=row(32.8,'Seven.',true,{source:'voice_playback',source_id:'voice_playback:1',voice_window:now,end_seconds:33.5});
+    const transcript=[row(34.2,'7',true,{voice_window:now})];
+    if(intervening)transcript.unshift(row(33.6,'Again?'));
+    finishPlayback({transcript,playbackCaptions:[spoken]});
+    assert.equal(transcript.includes(spoken),intervening);
+  }
+});
+
 function fixture(t,transcript,review) {
   const prior=process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY='test';

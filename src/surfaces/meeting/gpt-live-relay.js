@@ -174,7 +174,7 @@ function createGptLiveMeetingRelay({
     const appraisal = access?.mode === 'conversation' && appraise ? createMeetingAppraisal({
       classify: input => appraise({ ...input, apiKey,context:bridge?.context?.() }),
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
-      acoustic:true, settleMs:65,
+      acoustic:true, settleMs:65, captionMs:420,
       onDecision: result => {
         if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
         bridge?.classified?.(result);
