@@ -156,6 +156,46 @@ test('a roundup follows a wiki lead in the first turn and rechecks the same evid
   assert.equal(f.bridge.context().lastReply,undefined);
   assert.equal(f.bridge.context().previousQuestion,undefined);
 });
+test('an intervening conversational reply cannot trigger a second answer from stale sources',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const tick=async()=>{t.mock.timers.tick(50);await new Promise(setImmediate);};
+  let decision,revision='same';
+  const reads=[],sent=[],links=[];
+  const bridge=voiceLookup({bot:'conversation',direct:true,available:()=>true,scopeNow:()=>({revision}),
+    appraisal:()=>decision,settleMs:5,logger:{},store:{update:async()=>({changed:true})},
+    send:e=>{if(e.type==='session.commentary.append')sent.push(e.content);},
+    references:async pages=>links.push(pages),
+    answer:async({history})=>{
+      reads.push(history.map(row=>row.question));
+      return {text:'A project answer.',briefTurn:{client:'Oak'},sources:[{resource:'shared',documentId:'doc'}]};
+    }});
+  t.after(bridge.cancel);
+  const hear=(delta,start_ms)=>bridge.hear({type:'session.input_transcript.delta',delta,start_ms,end_ms:start_ms+100});
+  async function classify(route,focus){
+    decision={move:'work',route,focus,detail:'ordinary'};
+    bridge.classified(decision);
+    await tick();
+  }
+  hear('Update on Oak?',0);await classify('brief','current');
+  bridge.delivered({delta:sent[0]});
+  hear('Where did you see that?',5000);await classify('followup','last');
+  bridge.delivered({delta:sent[1]});
+  hear('What is two plus five?',10000);await classify('general','current');
+  bridge.delivered({delta:'Seven.'});
+  hear('What is',15000);hear(' double that',15200);hear('?',15300);
+  bridge.delivered({delta:'Fourteen.'});
+  assert.deepEqual(bridge.context(),{topic:undefined,previousQuestion:'What is two plus five?',lastReply:'Seven.'});
+  await classify('followup','last');
+  assert.deepEqual(reads,[[],['Update on Oak?']]);
+  assert.equal(links.length,2);
+  assert.equal(sent.length,2);
+  hear('Back to the project, when is it due?',20000);await classify('followup','conversation');
+  assert.deepEqual(reads[2],['Update on Oak?','Where did you see that?']);
+  assert.equal(links.length,3);
+  revision='changed';
+  assert.equal(bridge.context().previousQuestion,undefined);
+  assert.equal(bridge.context().lastReply,undefined);
+});
 test('a changed audience during wiki expansion blocks page reads and delivery',async()=>{
   const f=fixture();
   f.state.revoke=true;
