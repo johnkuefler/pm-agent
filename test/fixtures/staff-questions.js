@@ -80,9 +80,11 @@ module.exports=function scenarios(team='Studio'){
   add(18,['and who will i report to?'],[14]);
   add([2,5],['when does {team} get Slack and when is our first official workday?']);
   add([8,9],['when do we start tracking time and when is the ClickUp cutover?']);
-  add('gap',['will my job title change after joining LimeLight?', 'what is the dress code for new hires?',
-    'are new hires guaranteed a parking space?', 'does the onboarding plan guarantee remote work?',
-    'what is the dental deductible for the incoming team?']);
+  add(25,['will my job title change after joining LimeLight?']);
+  add(21,['what is the dress code for new hires?']);
+  add(23,['are new hires guaranteed a parking space?']);
+  add(22,['does the onboarding plan guarantee remote work?']);
+  add(24,['what is the dental deductible for the incoming team?']);
   add([],['Please create a Teamwork task for onboarding','schedule an onboarding meeting tomorrow',
     'make a tutorial video about moving from ClickUp', 'record a walkthrough of how new hires log hours',
     'show my calendar for the first week','how do we onboard a new client?', 'which onboarding tasks are overdue for our client?',
@@ -107,5 +109,17 @@ module.exports=function scenarios(team='Studio'){
     'is there a video of our last team meeting?', 'can you find our internal review SOP in confluence?',
     'who is assigned to my task?','i got it working!!','i just need to vent for a minute',
     'can you let the team know the migration is done?', 'please upload this to Drive']);
+  add(26,['when do the new teammates join our weekly AM PM meetings?']);
+  add(27,['how do i opt out of benefits as a new hire?']);
+  add(28,['do we get training on AI Guy during onboarding?']);
+  add(22,['I’m new here and pretty nervous about asking. Is working from home automatically approved?']);
+  add(23,['where can i park on my first day?']);
+  add(21,['what should i wear on my first day?']);
+  add(24,['sorry if this is dumb but does our dental plan cover families or do i have to ask someone?'],[4]);
+  add(25,['I’m worried my title will change. Has that been decided?'],[20]);
+  add('gap',['what is the first day lunch menu for new hires?', 'who is my assigned onboarding buddy?']);
+  add([],['How should I prep for our kickoff?', 'Thanks!', 'hi there', 'Any news on Cedar Lane?',
+    'Tell me about the last client call','What is on my to do list?']);
+  add([],['I’m just venting. No advice please.', 'please stop', 'thanks for listening','I got in!!'],[13]);
   return rows;
 };

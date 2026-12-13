@@ -22,7 +22,7 @@ const continuation = /^(?:(?:yes|no|never mind|nevermind|stop|now move|now cance
 const confirm = /^(?:yes(?: please)?|confirm(?: calendar)?|go ahead|do it|looks good|book it|please do)[.! ]*$/i;
 const series = /\b(?:every (?:other |two |2 )?(?:weekday|day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|biweekly|weekly|monthly|daily|recurring)\b/i;
 
-function createStaffScheduling({ store, personal, access, redirect, model, loop, financial, financialApproved,
+function createStaffScheduling({ db, store, personal, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
   calendar = staffCalendar, serialize, actorFor = signedActor }) {
   async function run(e, actor, stateKey, text, explicit, style, profile) {
@@ -68,6 +68,10 @@ function createStaffScheduling({ store, personal, access, redirect, model, loop,
     const api = calendar({ token, interactionRef: pending && confirm.test(text) ? pending.interactionRef : actor + '/' + e.ts });
     if (confirm.test(text) && !pending && !state?.turns?.length) return null;
     if (pending && confirm.test(text)) {
+      if(db && !await require('./conversation-audit').followsProposal(db,e.channel,user,state.ts,e.ts)){
+        await session({});
+        return null;
+      }
       const claimed = await store.update(stateKey, v => v?.version === state.version && v.expires > Date.now() ?
         { ts: e.ts, hash, expires: Date.now() + 600000 } : null);
       if (!claimed.changed) return 'That proposal has changed. Ask me to check the meeting again.';

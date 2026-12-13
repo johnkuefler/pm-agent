@@ -129,6 +129,7 @@ function renderInteractionQuality(report) {
       line('Reported rework / repaired',n(report.feedback?.harm)+' / '+n(report.feedback?.repaired)))+
     group('Slack · restricted replies',
       line('Onboarding replies',n(d.guideReply)),
+      line('Average onboarding reply time',n(d.guideTimed)?ms(n(d.guideMs)/d.guideTimed):'No sample'),
       line('In active onboarding conversations',n(d.guideFollowup)),
       line('Guide missing an answer',ratio(d.guideGap,d.guideReply)),
       line('Checked locally',ratio(d.scopedChecked,d.scopedReplies)),

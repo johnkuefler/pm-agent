@@ -15,7 +15,8 @@ function setup(t){
   const store={read:async k=>k===guideKey('T')?structuredClone(guide):data.get(k),update:async(k,f)=>{
     const v=f(data.get(k));if(v)data.set(k,{...v,version:(data.get(k)?.version||0)+1});return {changed:!!v};}};
   const state={now:start,staff:true,select:()=>[1],cfg,data,sent,calls,guide};
-  const handle=staffGuide({store,access:{staff:async()=>state.staff},policy:()=>cfg,financial:t=>t.includes('financial'),
+  const handle=staffGuide({store,access:{staff:async()=>state.staff,guideMember:async()=>state.member},policy:()=>cfg,financial:t=>t.includes('financial'),
+    style:()=>({level:state.level??4,plain:state.plain}),
     post:async(o,msg)=>{sent.push(msg);return {ok:true,ts:'123'};},serialize:(_,f)=>f(),now:()=>state.now,
     select:async input=>{calls.push(input);return state.select(input);}});
   state.run=(fields={},tamper={})=>{
@@ -87,6 +88,44 @@ test('multi-turn DM uses only prior approved evidence and never crosses a revisi
   await f.run({text:'when?'});
   assert.deepEqual(f.calls.at(-1).previous,[]);
   assert.equal(f.sent.length,2);
+});
+
+test('membership rechecked on delivery, with no fallback to broader permissions',async t=>{
+  const f=setup(t);
+  f.guide.memberDomain='example.test';
+  f.member=true;
+  f.select=()=>{f.member=false;return [1];};
+  await f.run();
+  assert.equal(f.sent.length,0);
+  f.now+=1000;
+  assert.equal(await f.run(),false);
+  assert.equal(f.calls.length,1);
+});
+
+test('short approvals do not cross DM turns, delayed receipts or audit failures',async()=>{
+  const {followsProposal}=require('../../src/surfaces/slack/conversation-audit');
+  const prior={inbound_ts:'12.1',handling_status:'delivered',response_slack_timestamps:['12.2']};
+  const current={inbound_ts:'14.3'};
+  const confirm=rows=>followsProposal({listSlackConversationAudit:async input=>{
+    assert.deepEqual(input,{channel:'D1',user:'U1',limit:2});
+    return rows;
+  }},'D1','U1',prior.inbound_ts,current.inbound_ts);
+  assert.equal(await confirm([current,prior]),true);
+  for(const rows of [[],[current],[prior,current],[current,{...prior,inbound_ts:'13.0'}],
+    [current,{...prior,handling_status:'failed'}],[current,{...prior,response_slack_timestamps:['14.4']}]]){
+    assert.equal(await confirm(rows),false);
+  }
+  assert.equal(await followsProposal({},'D1','U1','12.1','14.3'),false);
+});
+
+test('only approved supportive wording can be chosen and neutral or direct preferences suppress it',async t=>{
+  const f=setup(t);
+  f.guide.leads=['We can take it slowly.'];
+  f.select=()=>({ids:[1],lead:1,text:'unexpected'});
+  for(const [level,plain] of [[10,false],[10,false],[0,false],[8,true]]){
+    f.now+=1000;f.level=level;f.plain=plain;await f.run();
+  }
+  assert.deepEqual(f.sent,['We can take it slowly. First day is Monday.',...Array(3).fill('First day is Monday.')]);
 });
 test('a missing detail cannot be supplied by model text or an unrelated passage',async t=>{
   const f=setup(t);

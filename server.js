@@ -1311,7 +1311,7 @@ const requesterDriveAuth = require('./src/integrations/requester-drive-auth').dr
   store: collaboration.store, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
 });
 const staffScheduling = require('./src/surfaces/slack/staff-calendar').createStaffScheduling({
-  store: collaboration.store, personal: collaboration.personal, access: collaboration.access, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
+  db, store: collaboration.store, personal: collaboration.personal, access: collaboration.access, redirect: () => getGoogleOAuthRedirectUri(publicHost()),
   model: slackResponseModel, loop: runClaudeToolLoop, serialize: withSlackSessionLock,
   financial: containsFinancialContent, financialApproved: isFinancialApproved,
 });

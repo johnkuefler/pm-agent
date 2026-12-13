@@ -5,7 +5,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { validateTaskSchedule } = require('../../integrations/teamwork-task-request');
 const { buildTaskIntake } = require('./task-intake');
 
-function scopedTasks({ store, get, send, loadMarkers, mutateMarkers, identity, financial, post = axios.post }) {
+function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identity, financial, post = axios.post }) {
   return async function handle({ origin, scopeNow, text, publish }) {
     const scope = scopeNow();
     const key = keyFor('taskdraft', [origin.team, origin.channel, origin.thread || '', origin.user]);
@@ -19,6 +19,10 @@ function scopedTasks({ store, get, send, loadMarkers, mutateMarkers, identity, f
     if (/^(?:no|cancel|never mind)[.! ]*$/i.test(text)) { await stop(); await reply('Cancelled the task draft.'); return true; }
     if (draft?.pending && /^yes[.! ]*$/i.test(text)) {
       if (!draft.presented) { await reply('Please request the task preview again.'); return true; }
+      if (db && origin.direct && !await require('./conversation-audit').followsProposal(db,origin.channel,origin.user,draft.ts,origin.inboundTs)) {
+        await stop();
+        return false;
+      }
       const requester = await identity(origin.user);
       if (!requester || requester.id !== origin.user || requester.deleted || requester.isBot || requester.isAppUser) {
         await reply('I could not verify the requester.'); return true;
@@ -61,7 +65,7 @@ function scopedTasks({ store, get, send, loadMarkers, mutateMarkers, identity, f
       pending.estimate_minutes + ' minutes', 'Create this task?'].join('\n') :
       String(raw.question || 'Which project, task list, title, assignee, start date, due date and estimate should I use?').slice(0, 500);
     if (!current() || financial(preview)) return true;
-    const row = await store.update(key, () => ({ requests, pending, presented: false, revision: scope.revision, expires: Date.now() + 3600000 }));
+    const row = await store.update(key, () => ({ requests, pending, presented: false, ts:origin.inboundTs, revision: scope.revision, expires: Date.now() + 3600000 }));
     const receipt = await publish(preview);
     if (receipt?.ok && pending) await store.update(key, r => r.version === row.value.version ? { ...r, presented: true } : null);
     return true;

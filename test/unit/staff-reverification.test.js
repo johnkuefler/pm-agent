@@ -31,6 +31,32 @@ test('live mailbox survives status edits and matches the current employee on eac
   assert.equal(await access.staff(['U'],'T'), false);
 });
 
+test('a confirmed full Slack member can read an enabled guide without a Teamwork identity', async()=>{
+  const {member,people,access,calls}=directory();
+  people.length=0;
+  const read=()=>access.guideMember('U','T','limelightmarketing.com');
+  assert.equal(await read(),false);
+  Object.assign(member,{deleted:false,is_bot:false,is_restricted:false,is_ultra_restricted:false});
+  assert.equal(await read(),true);
+  assert.deepEqual(calls,['users.info','users.info']);
+  assert.equal(await access.staff(['U'],'T'),false);
+  assert.equal(await access.calendarAttendee('U','T'),null);
+  for(const key of ['is_stranger','is_bot','is_app_user','deleted','is_restricted','is_ultra_restricted']){
+    member[key]=true;
+    assert.equal(await read(),false,key);
+    member[key]=false;
+  }
+  assert.equal(await access.guideMember('U','other','limelightmarketing.com'),false);
+  assert.equal(await access.guideMember('other','T','limelightmarketing.com'),false);
+  member.is_email_confirmed=false;
+  assert.equal(await read(),false);
+  member.is_email_confirmed=true;
+  for(const email of [null,'hello@limelightmarketing.com.invalid','me@sub.limelightmarketing.com','@limelightmarketing.com','a@b@limelightmarketing.com']){
+    member.profile.email=email;
+    assert.equal(await read(),false);
+  }
+});
+
 test('hidden email requires the original profile version and active bound person', async () => {
   const { access, member, bindings } = directory();
   delete member.profile.email;

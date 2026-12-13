@@ -18,10 +18,13 @@ async function staffDirectory(twGet) {
   return people;
 }
 
+function fullMember(user,id,team) {
+  return Boolean(id && team && user?.id===id && user.team_id===team && user.is_email_confirmed===true &&
+    !user.deleted && !user.is_bot && !user.is_app_user && !user.is_restricted && !user.is_ultra_restricted && !user.is_stranger);
+}
+
 function verifiedMember(user, id, team, bindings, people) {
-  if (!id || !team || bindings?.workspace !== team || user?.id !== id || user.team_id !== team ||
-      user.deleted || user.is_bot || user.is_app_user || user.is_restricted || user.is_ultra_restricted ||
-      user.is_stranger || !user.is_email_confirmed) return null;
+  if (bindings?.workspace !== team || !fullMember(user,id,team)) return null;
   const entry = bindings.ids?.[id];
   const email = user.profile?.email;
   // Slack updates the profile version for routine edits, including status changes.
@@ -33,4 +36,4 @@ function verifiedMember(user, id, team, bindings, people) {
   return { hash, person };
 }
 
-module.exports = { staffDirectory, verifiedMember, emailHash };
+module.exports = { staffDirectory, verifiedMember, fullMember, emailHash };

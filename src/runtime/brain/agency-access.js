@@ -2,7 +2,7 @@
 const {randomBytes}=require('node:crypto');
 const axios=require('axios');
 const {keyFor}=require('../collaboration-store');
-const {staffDirectory,verifiedMember,emailHash}=require('../../integrations/staff-directory');
+const {staffDirectory,verifiedMember,fullMember,emailHash}=require('../../integrations/staff-directory');
 const accountKey=z=>keyFor('zoomidentity',z);
 
 function agencyAccess({db,store,slack,twGet,now=Date.now}) {
@@ -25,6 +25,15 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
   }
   async function staff(ids,team) {
     return Boolean(await verifiedStaff(ids,team));
+  }
+  // This narrower check never issues a staff identity or grants access to another service.
+  async function guideMember(id,team,domain) {
+    const {user}=await slack('users.info',{user:id},'get');
+    if(!fullMember(user,id,team) || user.deleted!==false || user.is_bot!==false ||
+      user.is_restricted!==false || user.is_ultra_restricted!==false || typeof domain!=='string' || !domain)return false;
+    const email=user.profile?.email;
+    return typeof email==='string' && /^[^@\s]+@[^@\s]+$/.test(email) &&
+      email.split('@')[1].toLowerCase()===domain.toLowerCase();
   }
   async function taskActor(account, lookupEmail) {
     const link = await store.read(accountKey(account));
@@ -89,6 +98,6 @@ function agencyAccess({db,store,slack,twGet,now=Date.now}) {
     return members?.[0].hash || null;
   }
   const calendarGuests = (query,team) => require('../../integrations/calendar-guests').calendarGuests({query,team,twGet,slack,roster});
-  return {staff,verifiedStaff,taskActor,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
+  return {staff,guideMember,verifiedStaff,taskActor,slackAudience,calendarAttendee,calendarGuests,issueZoom,redeem,accounts,accountKey};
 }
 module.exports={agencyAccess,accountKey};

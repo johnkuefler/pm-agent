@@ -21,6 +21,14 @@ function memory() {
     }};
 }
 
+test('onboarding latency counts only confirmed, timed guide replies',async()=>{
+  const guide={response_kind:'scoped_reply',metadata:{quality:{guideReply:true}}};
+  const result=await evaluate(memory(),[turn(1500,guide),turn(90),turn(100, {...guide,handling_status:'unconfirmed'}),
+    turn(1,{...guide,responded_at:null})],[],[],[],now);
+  assert.equal(result.daily.guideTimed,1);
+  assert.equal(result.daily.guideMs,1500);
+});
+
 test('busy review drains oldest eligible requests behind corrections with a hard cap, no duplication or spam',async t=>{
   const old=process.env.ANTHROPIC_API_KEY;
   t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});

@@ -37,13 +37,15 @@ async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,
       const rawBody=JSON.stringify(body);
       const signature='v0='+createHmac('sha256','test').update('v0:'+timestamp+':'+rawBody).digest('hex');
       const {attestation}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(at)});
-      let called=false,got=[],error=false;
+      let called=false,got=[],error=false,lead=0;
       const start=Date.now();
-      const handle=staffGuide({store,access:{staff:async()=>staff},policy:()=>({workspace:'T'}),financial,
+      const handle=staffGuide({store,access:{staff:async()=>staff,guideMember:async()=>staff},policy:()=>({workspace:'T'}),financial,
         serialize:(_,f)=>f(),now:()=>at,select:async input=>{
           called=true;
           try{return await select(input);}catch(e){error=true;throw e;}
         },post:async(origin,msg,obs)=>{
+          lead=(guide.leads||[]).findIndex(line=>msg.startsWith(line.replaceAll('&','&amp;')+' '))+1;
+          if(lead)msg=msg.slice(guide.leads[lead-1].replaceAll('&','&amp;').length+1);
           const ids=guide.sections.flatMap(({text},j)=>msg.includes(text.replaceAll('&','&amp;'))?[j+1]:[]);
           const exact=ids.sort((a,b)=>msg.indexOf(guide.sections[a-1].text.replaceAll('&','&amp;'))-
             msg.indexOf(guide.sections[b-1].text.replaceAll('&','&amp;')))
@@ -55,7 +57,7 @@ async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,
         }});
       await handle(body,attestation);
       const ok=!error && JSON.stringify(got)===JSON.stringify(want);
-      results[i]={id:i+1,q,prior,want,got,called,error,ok,ms:Date.now()-start};
+      results[i]={id:i+1,q,prior,want,got,lead,called,error,ok,ms:Date.now()-start};
     }
   }
   await Promise.all(Array.from({length:6},worker));
@@ -65,7 +67,7 @@ async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,
     p50:times[Math.floor(times.length*.5)],p95:times[Math.floor(times.length*.95)],daily},results};
 }
 
-module.exports={replay};
+module.exports={replay,memory,financial};
 if(require.main===module){
   const fs=require('node:fs');
   const [file,team,out]=process.argv.slice(2);
