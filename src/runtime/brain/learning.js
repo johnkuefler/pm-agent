@@ -25,6 +25,12 @@ function monitor(before,after) {
     return Math.min(n,m)>=5 && current/m>old/n ? [i]:[];
   });
 }
+function currentPass(c,at) {
+  const t=c?.trial;
+  return t?.passed===true && Number.isSafeInteger(t.at) && t.at<=at && at-t.at<=7*day &&
+    t.responder===models.model('conversation') && ['fast','reasoning'].includes(t.judgeRole) &&
+    t.judge!==t.responder && t.judge===models.model(t.judgeRole);
+}
 function learning({store,quality,financial,now=Date.now,engine=lab({financial}),publish=care.refresh}) {
   const read=async()=>await store.read(key)||initial();
   function sync(s){if(validPhrase(s.active))publish(s.active,s.version);}
@@ -32,6 +38,7 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
   async function view(){
     const {seen,...s}=await read(),at=now(),report=await store.read(reportKey);
     const today=snapshot(report,at);
+    if(s.candidate?.trial?.passed && !currentPass(s.candidate,at))s.candidate={...s.candidate,trial:null};
     const trend=window=>window?.hours ? {hours:window.hours,counts:measures.map(([k,n])=>[window[k]||0,window[n]||0])} : null;
     return {...s,today,current:trend(report?.evaluation?.current),previous:trend(report?.evaluation?.previous),watch:s.changedAt && today?.at>=s.changedAt+day?monitor(s.before,today):[],
       busy:s.lease?.until>at};
@@ -41,8 +48,7 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
     const at=now(),before=snapshot(await store.read(reportKey),at);
     const result=await store.update(key,previous=>{
       const s=previous||initial(),c=s.candidate;
-      if(s.request)return null;
-      if(version!==s.version || s.lease?.until>at)return null;
+      if(version!==s.version || (action!=='rollback' && (s.request || s.lease?.until>at)))return null;
       if(action==='confirm'){
         const item=s.cases.find(t=>t.id===id);
         if(!item||item.kind!=='behavior'||s.confirmed.some(t=>t.id===id))return null;
@@ -55,12 +61,11 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
       } else if(action==='approve'||action==='rollback'){
         const next=action==='approve'?c:s.history.find(t=>t.id===id&&t.replaced);
         if(!next||next.id!==id||phrase!==next.phrase||!validPhrase(phrase)||phrase===s.active)return null;
-        if(action==='approve'&&(!c.trial?.passed||c.base!==s.active||c.trial.responder!==models.model('conversation')||
-          c.trial.judge!==models.model(c.trial.judgeRole)||at-c.trial.at>7*day))return null;
+        if(action==='approve'&&(c.base!==s.active||!currentPass(c,at)))return null;
         s.history.unshift({id:randomUUID(),at,action,phrase:s.active,replaced:true,by:phrase});
-        s.active=phrase;s.changedAt=at;s.before=before;s.candidate=null;
+        s.active=phrase;s.changedAt=at;s.before=before;s.candidate=null;s.request=null;
       } else if(action==='study'||action==='compare'){
-        if(s.request || (action==='compare'&&(!c||c.id!==id||c.trial)))return null;
+        if(action==='compare'&&(!c||c.id!==id||c.trial?.passed===false||currentPass(c,at)))return null;
         if(action==='study' && s.studiedAt && at-s.studiedAt<3600000)return null;
         s.request=action;
       } else return null;
@@ -85,7 +90,9 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
     const id=randomUUID();
     const claim=await store.update(key,prev=>{
       if((prev?.version||0)!==s.version)return null;
-      return {...s,request:null,lease:{id,task,until:at+420000},
+      // Retire passing evidence at claim time even if this worker dies before saving a result.
+      const candidate=task==='compare' && s.candidate?.trial?.passed ? {...s.candidate,trial:null}:s.candidate;
+      return {...s,candidate,request:null,lease:{id,task,until:at+420000},
         ...(task==='study'?{date,studiedAt:at}:{week:date})};
     });
     if(!claim.changed)return;
@@ -136,9 +143,8 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
       }
       signal.throwIfAborted();
     }catch{
-      // A new comparison that fails invalidates the old approval evidence.
+      // The lease already retired any passing result. Preserve held trials on cancellation.
       patch={last:{at,task,failed:true}};
-      if(task==='compare' && s.candidate)patch.candidate={...s.candidate,trial:null};
     }
     await store.update(key,current=>current?.lease?.id===id && current.lease.until>now()
       ? {...current,...patch,lease:null}:null);

@@ -5,6 +5,7 @@ const path = require('node:path');
 const axios = require('axios');
 const attestation = require('../../runtime/source-attestation');
 const { keyFor } = require('../../runtime/collaboration-store');
+const { fullMember } = require('../../integrations/staff-directory');
 const { requesterDrive, folderLink, DriveRequestError } = require('../../integrations/requester-drive');
 
 const DAY = 86400000;
@@ -24,7 +25,7 @@ function filingEvent(e) {
 function signedActor(e, source) {
   if (e.channel_type !== 'im' || e.bot_id || e.app_id || !attestation.audit(source).complete_chain_verified || source.provider !== 'slack') return null;
   const s = source.source_snapshot, v = s.event;
-  if (v.channel_type !== 'im' || v.channel !== e.channel || v.user !== e.user || v.ts !== e.ts ||
+  if (v.channel_type !== 'im' || v.channel !== e.channel || v.user !== e.user || v.ts !== e.ts || v.thread_ts !== (e.thread_ts || null) ||
       v.text_sha256 !== attestation.hash(e.text || '') || !s.team_id || !e.user) return null;
   return s.team_id + '/' + e.user;
 }
@@ -34,18 +35,17 @@ async function teamMember(actor) {
   const [workspace, profile] = await Promise.all([
     axios.post('https://slack.com/api/auth.test', {}, { headers, timeout: 5500, maxRedirects: 0 }),
     axios.get('https://slack.com/api/users.info', { headers, params: { user }, timeout: 5500, maxRedirects: 0 })]);
-  const member = profile.data.user;
-  return workspace.data.ok && workspace.data.team_id === team && profile.data.ok && member?.team_id === team &&
-    member.id === user && !member.deleted && !member.is_bot && !member.is_app_user && !member.is_stranger;
+  return workspace.data.ok && workspace.data.team_id === team && profile.data.ok && fullMember(profile.data.user, user, team);
 }
 
 function slackDrive({ store, auth, member = teamMember, drive = requesterDrive, directory, hints = async () => [] }) {
   const pending = (actor, e) => keyFor('drivepending', [actor, e.channel, e.thread_ts || '']);
   const signIn = async actor => 'Connect your Google Drive once, then follow the instructions to finish in this DM. <' +
     await auth.start(actor) + '|Connect Google Drive>';
-  async function run(key, actor) {
+  async function run(key, actor, followupTs) {
     const job = await store.read(key);
     if (!job || job.expires <= Date.now() || job.actor !== actor) return 'Please attach the PDF again and include the destination folder.';
+    if (followupTs && Number(followupTs) < Number(job.targetTs)) return null;
     if (job.done) return job.done;
     if (!job.target || /^(?:the\s+)?(?:google\s+)?drive$/i.test(job.target)) return 'Which Drive folder should I use? Paste its folder link here.';
     try {
@@ -81,12 +81,13 @@ function slackDrive({ store, auth, member = teamMember, drive = requesterDrive, 
     const actor = signedActor(event, source);
     if (!actor || !await member(actor)) return 'I could not verify your Slack workspace membership for this upload.';
     const ids = source.source_snapshot.event.file_ids;
-    if (failed.length || !files.every(pdf) || files.length !== ids.length ||
-        !files.every(f => ids.includes(f.slack_file_id))) return 'Please send the PDFs together in a new message. I could not verify every attachment.';
+    const received = files.map(f => f.slack_file_id).sort();
+    if (failed.length || !files.every(pdf) || !ids.length || files.length !== ids.length ||
+        new Set(ids).size !== ids.length || !ids.every((id, i) => received[i] === id)) return 'Please send the PDFs together in a new message. I could not verify every attachment.';
     const key = keyFor('drivejob', [actor, event.channel, event.ts]);
     const target = folderLink(event.text) ? event.text : destination(event.text);
     await store.update(key, v => v ? null : { actor, files, target, expires: Date.now() + DAY });
-    await store.update(pending(actor,event), v => v?.ts >= event.ts ? null : { key, ts: event.ts, expires: Date.now() + DAY });
+    await store.update(pending(actor,event), v => Number(v?.ts) >= Number(event.ts) ? null : { key, ts: event.ts, expires: Date.now() + DAY });
     return run(key, actor);
   }
   async function followup(e, source) {
@@ -103,15 +104,18 @@ function slackDrive({ store, auth, member = teamMember, drive = requesterDrive, 
     if (/^connect drive$/i.test(text)) return signIn(actor);
     if (proof && !await auth.confirm(actor, proof[1])) return 'That connection code expired or belongs to another DM. Send “connect drive” for a new link.';
     const ptr = await store.read(pending(actor,e));
-    if (!ptr || ptr.expires <= Date.now()) return proof ? 'Your Google Drive is connected. DM me a PDF and its destination folder.' :
+    if (!ptr || ptr.expires <= Date.now() || !(Number(e.ts) > Number(ptr.ts))) return proof ? 'Your Google Drive is connected. DM me a PDF and its destination folder.' :
       cmd ? 'Please attach the PDF with its destination folder.' : null;
     if (folderLink(text)) {
       const current = await store.read(ptr.key);
       if (current?.done || !current || current.expires <= Date.now()) return null;
       if (current.ids) return 'This upload already started. Reply “retry upload” to verify it, or send a new request for a different folder.';
-      await store.update(ptr.key, v => v && !v.ids && !v.done ? { ...v, target: text } : null);
+      // Slack can deliver an earlier destination after a correction.
+      const update = await store.update(ptr.key, v => v && !v.ids && !v.done && Number(e.ts) > Number(v.targetTs || ptr.ts)
+        ? { ...v, target: text, targetTs: e.ts } : null);
+      if (!update.changed) return null;
     }
-    return run(ptr.key, actor);
+    return run(ptr.key, actor, e.ts);
   }
   const safe = fn => async (...args) => {
     try { return await fn(...args); }

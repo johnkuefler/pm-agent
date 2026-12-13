@@ -107,9 +107,17 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       const script=plan.script;
       if(!safe(script)||/^skip\b/i.test(script)||script.length<25||script.length>355)
         return {message:'I need a little more direction. In one DM, ask me to record a short video and include the audience and main point. I’ll keep the draft private.'};
-      const recording=await speaker.record(script,style,o.team+'/'+o.requester);
-      const spoken=recording.words.map(w=>w.text).join('');
-      if(!safe(spoken)||!speaker.matches(script,recording.words))throw Error('Take mismatch');
+      // Retry a private take once. Never retry the upload or relax the script check.
+      let recording;
+      for(let attempt=0;attempt<2;attempt++){
+        if(attempt && !await current())return {message:fallback};
+        const take=await speaker.record(script,style,o.team+'/'+o.requester).catch(()=>null);
+        if(take && safe(take.words.map(w=>w.text).join('')) && speaker.matches(script,take.words)){
+          recording=take;
+          break;
+        }
+      }
+      if(!recording)throw Error('Take mismatch');
       const bytes=await (render || require('./video-render').render)(recording);
       if(!await current())return {message:fallback};
       const file=await share(o.channel,bytes,current);

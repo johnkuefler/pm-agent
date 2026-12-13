@@ -5,7 +5,7 @@ const {profiles}=require('../emotion');
 
 // This is a consumer of Nora's existing affect map. It owns no temperature,
 // personal score, provider session, message history, tool or delivery channel.
-function socialControl({expression,policy,financial=()=>false,assess=judge,timeoutMs=2600}) {
+function socialControl({expression,policy,financial=()=>false,assess=judge,timeoutMs=5000}) {
   function current(profile={}) {
     const control=expression?.() || profiles[0];
     const rules=policy();
@@ -48,7 +48,9 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
     // durable transcript, settings or model-selected identities.
     const recent=history.slice(-6).flatMap(t=>typeof t?.content==='string' ?
       [{speaker:t.role==='assistant'?'Nora':'participant',text:safe(t.content).slice(-300)}] : []);
-    const timeout=AbortSignal.timeout(recording?4000:timeoutMs);
+    // Finish one Slack routing decision under load. An early timeout skips the eligible
+    // handlers and forces a second appraisal further down the reply path.
+    const timeout=AbortSignal.timeout(timeoutMs);
     const signal=parent ? AbortSignal.any([timeout,parent]) : timeout;
     try {
       const value=await Promise.race([assess({dialogue:{recent,latestUtterance},signal,recording}),

@@ -32,6 +32,7 @@ async function plan(request,style,post=fetch){
   if(item?.finish_reason!=='stop' || item.message?.refusal)return '';
   const result=JSON.parse(item.message.content);
   if(result.purpose!=='private_video')return {intent:'skip'};
+  if(typeof result.script==='string')result.script=result.script.replace(/\s*\u2014\s*/g,', ');
   return result;
 }
 async function write(request,style,post) {
@@ -88,6 +89,8 @@ function record(line,style,actor){
 // deltas. Remove only that direction. Keep each spoken word's original time
 // and still require every word to agree with the proposed script.
 function captionWords(words){
+  // The voice model can reinsert punctuation independently of the script.
+  words=words.map(w=>({...w,text:w.text.replace(/ *\u2014 */g,', ')}));
   const prefix=words.map(w=>w.text).join('').match(/^\s*\[smile\]\s*/i);
   if(!prefix)return words;
   let remaining=prefix[0].length;

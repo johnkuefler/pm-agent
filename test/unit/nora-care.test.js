@@ -83,6 +83,30 @@ test('edits, audience changes, hallucinated audio and rejected scripts withhold 
   await assert.rejects(f.execute());assert.equal(f.sent.length,0);
   f.voice.write=async()=>'SKIP';assert.ok((await f.execute()).message);assert.equal(f.sent.length,0);
 });
+test('a changed word gets one private retake with fresh access and a single delivery',async()=>{
+  for(const allow of [true,false]){
+    let attempts=0;
+    const f=fixture({},{authorized:async()=>allow||!attempts});
+    await f.request();
+    f.voice.record=async script=>{
+      assert.equal(script,line);
+      return {words:[{text:++attempts===1?line+' Extra words.':line,at:0}]};
+    };
+    const result=await f.execute();
+    assert.equal(attempts,allow?2:1);
+    assert.equal(f.sent.length,allow?1:0);
+    assert.equal(result.file,allow?'F1':undefined);
+  }
+});
+test('a failed Slack upload never causes a new recording or a second upload',async()=>{
+  let sends=0,takes=0;
+  const f=fixture({},{share:async()=>{sends++;throw Error('receipt lost');}});
+  f.voice.record=async()=>{takes++;return {words:[{text:line,at:0}]};};
+  await f.request();
+  await assert.rejects(f.execute());
+  assert.equal(takes,1);
+  assert.equal(sends,1);
+});
 test('Slack file completion needs a fresh grant, a private target and matching receipt',async()=>{
   const calls=[];
   const api=async(url,options)=>{
@@ -117,6 +141,17 @@ test('a second intent decision must agree before a script can reach the recorder
     });
     assert.equal(result,intent==='record'?line:'');
   }
+});
+test('video punctuation stays consistent when the voice provider inserts its own dash',async()=>{
+  const {write,captionWords}=require('../../src/surfaces/slack/video-voice');
+  const raw='Welcome\u2014ask as often as you need.';
+  const script=await write(text,'plain',async()=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{
+    content:JSON.stringify({intent:'record',purpose:'private_video',script:raw})}}]})}));
+  const captions=captionWords([{text:'Welcome',at:0},{text:raw.slice(7),at:350}]);
+  assert.equal(script,'Welcome, ask as often as you need.');
+  assert.equal(captions.map(w=>w.text).join(''),script);
+  assert.equal(captions[1].at,350);
+  assert.ok(matches(script,captions));
 });
 test('a nonverbal smile cue is silent, while all actual words are verified',()=>{
   const {captionWords}=require('../../src/surfaces/slack/video-voice');

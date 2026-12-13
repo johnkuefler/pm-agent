@@ -116,7 +116,7 @@ function fixture(){
       f.seen=d.evidence;
       return {points:d.evidence.slice(0,3).map(p=>({ref:p.ref,quote:f.bad?'made up':p.text,text:p.text})),question:'Who reviews the next proof?'};
     }});
-  const service=assignments({prep,agency,store:memory(),financial,enabled:()=>true,authorized:async()=>true,
+  const service=assignments({prep,agency,requested:async()=>true,store:memory(),financial,enabled:()=>true,authorized:async()=>true,
     bind:async o=>({...o,team:'T1',request_ts:event.ts}),history:async()=>[event],queue:async j=>jobs.push({...j,connection_id:j.connectionId,tool_name:j.toolName})});
   return Object.assign(f,{jobs,rpc,event,service,send:async()=>service.handle(await require('../helpers/appraised')(event,'brief','prepare'),source)});
 }

@@ -21,9 +21,11 @@ function observeAudience(session, event) {
 }
 
 function discussionLine(row, audience, financial, allowTranscript) {
-  if (row.is_assistant || !audience?.recording || !financial || row.source !== 'recall' || row.recording_id !== audience.recording ||
+  if (row.is_assistant || row.is_bot || String(row.participant_id) === '2147483647' ||
+      !audience?.recording || !financial || row.source !== 'recall' || row.recording_id !== audience.recording ||
       (allowTranscript && !allowTranscript(row.participant_id)) ||
-      !Number.isFinite(row.start_seconds) || !row.text || /^nora(?:\s*\((?:ai assistant|notetaker)\))?$/i.test(row.speaker)) return '';
+      !Number.isFinite(row.start_seconds) || !row.text || (row.participant_id == null && /^nora$/i.test(row.speaker)) ||
+      /^nora\s*\((?:ai assistant|notetaker)\)$/i.test(row.speaker)) return '';
   const when = Date.parse(row.spoken_at);
   if (!(Number.isFinite(when) ? when >= audience.at : row.start_seconds >= audience.since) ||
       financial(row.speaker + ' ' + row.text)) return '';

@@ -3,31 +3,55 @@
 const { keyFor } = require('./collaboration-store');
 const { digest } = require('../surfaces/meeting/assistance-context');
 const day = 86400000;
-const key = id => keyFor('zoomreview',id);
+// Cursor positions from arrival-ordered reviews cannot be reused for spoken order.
+const key = id => keyFor('zoomreview',[2,id]);
+
+function* spokenOrder(rows) {
+  let batch = [];
+  const byTime = (a,b) => a[1].start_seconds - b[1].start_seconds;
+  for (const [index,row] of rows.entries()) {
+    // Only sort on the same recording clock. Untimed or edited rows remain barriers.
+    const timed = row?.source==='recall' && row.recording_id && Number.isFinite(row.start_seconds);
+    if (batch.length && (!timed || row.recording_id!==batch[0][1].recording_id)) {
+      yield* batch.sort(byTime);
+      batch = [];
+    }
+    if (timed) batch.push([index,row]);
+    else yield [index,row || {}];
+  }
+  yield* batch.sort(byTime);
+}
 
 // Recall may split either speaker across several final events. Keep a spoken
 // progress update with the resulting answer, and never bridge a removed turn.
 function exchanges(rows, safe) {
   const turns = [], pairs = [];
-  for (const [index,row] of rows.entries()) {
+  for (const [index,row] of spokenOrder(rows)) {
     const {participant_id:id, recording_id:recording, start_seconds:at, voice_window:window} = row;
     const bot = row.is_assistant === true;
     const last = turns.at(-1);
     if (row.source !== 'recall' || !recording || !Number.isFinite(at) || id == null ||
-        window === null || !row.text || bot !== (String(id) === '2147483647')) {
-      turns.push({blocked:true});
+        window === null || !row.text || (!bot && row.is_bot) || bot !== (String(id) === '2147483647')) {
+      turns.push({blocked:true,at,recording});
       continue;
     }
+    const end = Number.isFinite(row.end_seconds) ? Math.max(at,row.end_seconds) : at;
     if (last && last.id === id && last.recording === recording && last.window === window &&
-        at >= last.end && at-last.end <= (bot ? 90 : 12)) {
+        at-last.end <= (bot ? 90 : 12)) {
       last.text += ' '+row.text;
-      last.end = at;
-    } else turns.push({index,id,recording,window,at,end:at,text:row.text,bot});
+      last.end = Math.max(last.end,end);
+    } else turns.push({index,id,recording,window,at,end,text:row.text,bot});
   }
+  // A long human turn can overlap several shorter turns before Nora replies.
+  let humanEnd = -Infinity;
   for (let i=1;i<turns.length;i++) {
-    const a=turns[i], q=turns[i-1];
+    const a=turns[i], q=turns[i-1], before=turns[i-2], next=turns[i+1];
+    if (before?.recording!==q.recording) humanEnd = -Infinity;
+    else if (before?.bot===false) humanEnd = Math.max(humanEnd,before.end);
     if (!a.bot || q.bot || q.blocked || q.recording!==a.recording || q.window!==a.window ||
-        a.at<q.end || a.at-q.end>90 || !safe(q.text) || !safe(a.text)) continue;
+        humanEnd>q.at || (before?.bot===false && before.recording===q.recording && before.at===q.at) ||
+        (next && next.recording===a.recording && next.at<a.end) ||
+        a.at===q.at || a.at<q.end || a.at-q.end>90 || !safe(q.text) || !safe(a.text)) continue;
     const prior=pairs.at(-1);
     const previous=prior && prior.i===i-2 && turns[i-3].id===q.id && turns[i-3].recording===q.recording &&
       turns[i-3].window===q.window && q.at>=turns[i-2].end && q.at-turns[i-2].end<90 &&

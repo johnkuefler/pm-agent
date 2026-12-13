@@ -6,6 +6,7 @@
 // 30 fps frames. Read slightly older PCM from the analyser on each frame.
 // This leaves the audio graph and the time to first speech unchanged.
 const MOUTH_OFFSET_MS = 125;
+const MOUTH_SAMPLE_COUNT = 2048;
 
 function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   let renderer, setup, state = 'connecting', generation = 0, frame = 0;
@@ -79,7 +80,7 @@ function createMeetingPortrait(tile, report, rendererChanged = () => {}) {
   }
   function measure(analyser) {
     cancelAnimationFrame(frame);
-    const windowSize = 2048;
+    const windowSize = MOUTH_SAMPLE_COUNT;
     const offset = Math.round(analyser.context.sampleRate * MOUTH_OFFSET_MS / 1000);
     analyser.fftSize = 2 ** Math.ceil(Math.log2(windowSize + offset));
     const samples = new Float32Array(analyser.fftSize);

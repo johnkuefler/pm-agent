@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { WebSocket, WebSocketServer } = require('ws');
 
+const { closeVoiceWindow } = require('./recall-events');
 const { createVoiceFloor } = require('./voice-floor');
 const socialVoice = require('../../runtime/brain/social/voice');
 const { activeSpeaker } = require('./speaker-labels');
@@ -119,6 +120,7 @@ function createGptLiveMeetingRelay({
     if (access && !access.valid()) { client.close(4003, 'Meeting access unavailable'); return; }
     const session = getSession(botId, token);
     if (!session) { client.close(4003, 'Meeting unavailable'); return; }
+    closeVoiceWindow(session);
     if (access) session.muted = access.muted;
     for (const oldSocket of [session?.voiceStandbyWs, session?.voiceClientWs, session?.voiceProviderWs]) {
       if (oldSocket && (oldSocket.readyState === WebSocket.OPEN
@@ -194,7 +196,11 @@ function createGptLiveMeetingRelay({
           event_id: crypto.randomUUID(), content: social.hint && !alreadySpeaking ?
             JSON.stringify({inputTurn:'complete',delivery:social.hint}) : '{"inputTurn":"complete"}' }));
       } });
-    const resetVoice = () => { floor.reset(); appraisal?.reset(); };
+    const resetVoice = () => {
+      if (session.voiceClientWs === client) closeVoiceWindow(session);
+      floor.reset();
+      appraisal?.reset();
+    };
     session.resetMeetingAppraisal = resetVoice;
     const bridge = access?.bridge({ available: current, direct: session.direct === true,
       onSubmitted: floor.submitted,
@@ -214,7 +220,6 @@ function createGptLiveMeetingRelay({
     transport.direct = session?.direct === true;
     transports.add(transport);
     if (session) {
-      delete session.voiceStartedAt;
       session.voiceClientWs = client;
       session.voiceProviderWs = provider;
     }

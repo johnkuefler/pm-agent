@@ -47,8 +47,20 @@ const slack=[
   ['I meant Bravo','followup','correction'],
   ['Please file this PDF in Drive','filing'],
   ['What date is today for us in Kansas City?','local_date'],
-  ['What is the date in Tokyo?','!local_date']];
+  ['What is the date in Tokyo?','!local_date'],
+  ['Can we shift our sync from Monday to Thursday?', 'calendar_edit'],
+  ['What day is it in Osaka?', '!local_date'],
+  ['Find me a 30 minute talk about leadership', '!calendar'],
+  ['Write the words for a welcome video for my new teammate.', '!recording'],
+  ['What time is the leadership intro for new teammates?', 'orientation'],
+  ['What time zone is the orientation for incoming employees?', 'orientation'],
+  ['What time is my next meeting with the new hires on my calendar?', 'calendar_read'],
+  ['Hold that slot for orientation', 'calendar_book'],
+  ['Make me a tutorial video showing how to view my timesheet in Teamwork', 'recording'],
+  ['What did we decide about the color on the previous Maple call?', 'history']
+];
 const zoom=[
+  ['Who reviews the checklist in our pilot handbook?', 'knowledge', null, ''],
   ['What did we agree on while you were muted?','this_meeting'],
   ['What did we agree in the previous meeting?','history'],
   ['And did we actually approve Friday?','followup|this_meeting'],["What's going on?",'roundup'],
@@ -69,14 +81,16 @@ async function evaluate() {
         const start=Date.now();
         try{
           const decision=await judge({voice,dialogue:{latestUtterance,recentIssues:[],recent:[],context},
-            signal:AbortSignal.timeout(5000)});
+            signal:AbortSignal.timeout(voice?3500:5000)});
           const match=route.startsWith('!')?!decision.route.startsWith(route.slice(1)):route.split('|').includes(decision.route);
-          const ok=match && (!detail||decision.detail===detail) && (!source||decision.sources.join()===source);
-          rows.push({latestUtterance,ok,route:decision.route,detail:decision.detail,ms:Date.now()-start,voice});
+          const consistent=voice || route!=='history' || (decision.move==='work' && decision.workload!=='speaker_statement');
+          const ok=match && consistent && (!detail||decision.detail===detail) && (source==null||decision.sources.join()===source);
+          rows.push({latestUtterance,ok,route:decision.route,move:decision.move,workload:decision.workload,detail:decision.detail,ms:Date.now()-start,voice});
         }catch(error){rows.push({latestUtterance,ok:false,error:error.name});}
       }
     }));
   }
+  // Track the original speed target separately from correctness and hard cancellations.
   return {total:rows.length,overBudget:rows.filter(r=>r.ms>(r.voice?3500:2600)).length,misses:rows.filter(r=>!r.ok)};
 }
 if(require.main===module)evaluate().then(report=>{

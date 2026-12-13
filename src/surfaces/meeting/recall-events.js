@@ -12,7 +12,7 @@ function speakerFields(participant) {
   if (String(participant.id) === '2147483647') {
     return { speaker: 'Nora (AI assistant)', is_assistant: true, participant_id: participant.id };
   }
-  return { speaker: clean(participant.name) || 'Participant' };
+  return { speaker: clean(participant.name) || 'Participant', ...(participant.is_bot === true && { is_bot: true }) };
 }
 
 function relativeTimestamp(word, edge) {
@@ -55,6 +55,7 @@ function parseRecallTranscriptEvent(event = {}, { now = new Date() } = {}) {
       timestamp: new Date(now).toISOString(),
       ...(event.data?.recording?.id && Number.isFinite(words[0]?.start_timestamp?.relative)
         ? { recording_id: event.data.recording.id, start_seconds: words[0].start_timestamp.relative,
+          ...(Number.isFinite(words.at(-1)?.end_timestamp?.relative) && { end_seconds: words.at(-1).end_timestamp.relative }),
           participant_id: participant.id ?? null, spoken_at: words[0].start_timestamp.absolute || null } : {}),
       source: 'recall',
       source_id: recallUtteranceSourceId({ transcriptId, participant, words }),
@@ -74,14 +75,30 @@ function parseRecallStatusEvent(event = {}, { now = new Date() } = {}) {
   return { bot_id: botId, code, updated_at: new Date(updatedAt).toISOString() };
 }
 
+function closeVoiceWindow(session, end = Date.now()) {
+  if (!Number.isFinite(session.voiceStartedAt)) return;
+  session.previousVoiceWindow = { start: session.voiceStartedAt, end };
+  delete session.voiceStartedAt;
+}
+
 function appendUniqueUtterance(transcript, utterance, session) {
   if (!Array.isArray(transcript) || !utterance?.text) return false;
   if (utterance.source_id && transcript.some(item => item?.source_id === utterance.source_id)) {
     return false;
   }
   // A late line from before unmute must not become the question for a greeting.
-  if (session) utterance.voice_window = !session.muted && session.voiceClientWs &&
-    Date.parse(utterance.spoken_at) >= session.voiceStartedAt ? session.voiceStartedAt : null;
+  if (session) {
+    const at = Date.parse(utterance.spoken_at);
+    const previous = session.previousVoiceWindow;
+    const duration = (utterance.end_seconds - utterance.start_seconds) * 1000;
+    if (!session.muted && session.voiceClientWs && at >= session.voiceStartedAt) {
+      utterance.voice_window = session.voiceStartedAt;
+    } else {
+      // Finals can arrive after mute or reconnect. Require the entire utterance to fit.
+      utterance.voice_window = previous && at >= previous.start && duration >= 0 && at + duration <= previous.end
+        ? previous.start : null;
+    }
+  }
   transcript.push(utterance);
   return true;
 }
@@ -138,7 +155,17 @@ function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = nu
 }
 
 function mergeAuthoritativeRecallTranscript(authoritative, local) {
-  const combined = (Array.isArray(authoritative) ? authoritative : []).map(item => ({ ...item }));
+  // Recall downloads do not know when Nora was unmuted. Preserve matching live
+  // evidence only. A newly recovered line cannot establish a voice window.
+  const live = new Map((Array.isArray(local) ? local : []).filter(row =>
+    row?.source === 'recall' && row.source_id && row.voice_window !== undefined).map(row => [row.source_id, row]));
+  const combined = (Array.isArray(authoritative) ? authoritative : []).map(item => {
+    const row = live.get(item.source_id);
+    if (!row || item.text !== row.text) return { ...item };
+    const { recording_id, participant_id, start_seconds, end_seconds, spoken_at, voice_window } = row;
+    return { ...item, recording_id, participant_id, start_seconds, end_seconds, spoken_at, voice_window,
+      ...(row.is_bot && { is_bot: true }) };
+  });
   const seen = new Set(combined.map(item => item.source_id).filter(Boolean));
   for (const item of Array.isArray(local) ? local : []) {
     if (item?.source === 'recall') continue;
@@ -158,6 +185,7 @@ module.exports = {
   recallUtteranceSourceId,
   parseRecallTranscriptEvent,
   parseRecallStatusEvent,
+  closeVoiceWindow,
   appendUniqueUtterance,
   mergeKeyedTranscriptHistories,
   recordingStartedAt,

@@ -25,6 +25,8 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     if (!hash) return 'I could not verify your staff account for calendar access.';
     const session = obj => store.update(stateKey, () => ({ ...obj, ts: e.ts, hash, expires: Date.now() + 600000 }));
     const pending = active && hash === state.hash && state.pending;
+    const restricted = value => !financialApproved(user) && financial(value);
+    const restrictedReply = 'That calendar result includes restricted financial information. Try a narrower request.';
     if (/^disconnect calendar[.! ]*$/i.test(text)) {
       await auth.disconnect(actor, hash);
       await session({});
@@ -56,9 +58,11 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       const claimed = await store.update(stateKey, v => v?.version === state.version && v.expires > Date.now() ?
         { ts: e.ts, hash, expires: Date.now() + 600000 } : null);
       if (!claimed.changed) return 'That proposal has changed. Ask me to check the meeting again.';
+      if (restricted(pending.description)) return 'I left the calendar unchanged because access to those details is restricted.';
       const result = await api.commit(pending);
       const receipt = ({ book: 'Booked', move: 'Moved', cancel: 'Canceled' }[pending.action]) + pending.description.slice(pending.action.length)
         + (result.html_link && pending.action !== 'cancel' ? ' <' + result.html_link + '|Open in Google Calendar>' : '');
+      if (restricted(receipt)) return 'The calendar change is complete. The details are restricted.';
       await session({ turns: [{ role: 'user', content: text }, { role: 'assistant', content: receipt }] });
       return receipt;
     }
@@ -136,10 +140,10 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       openingReply && !booking ? openingReply : response.data.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Which meeting or time should I check?';
     if (!proposed && booking && !reply.trim().endsWith('?')) reply = openingReply ? openingReply :
       'I haven’t prepared a booking yet. Which time, title, and guests should I use?';
-    if (!financialApproved(user) && financial(reply)) {
+    if (restricted(reply)) {
       proposed = null;
       offered = undefined;
-      reply = 'That calendar result includes restricted financial information. Try a narrower request.';
+      reply = restrictedReply;
     }
     await session({ pending: proposed, offered, search: !booking && !proposed && openingReply === reply ? search : undefined,
       turns: history.concat({ role:'user', content:text }, { role:'assistant', content:reply }).slice(-8) });

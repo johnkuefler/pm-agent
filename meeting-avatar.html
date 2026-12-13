@@ -85,7 +85,7 @@
       <div id="status" class="status">Joining the conversation</div>
     </div>
   </main>
-  <script src="/assets/js/meeting-portrait.js?v=holiday3"></script>
+  <script src="/assets/js/meeting-portrait.js?v=holiday4"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const sessionToken = new URLSearchParams(location.hash.slice(1)).get('token') || params.get('token');
@@ -213,14 +213,15 @@
       playbackEnd = startAt + buffer.duration;
       setStatus('Speaking', 'speaking');
       source.onended = () => {
-        // Keep the last syllable visible until the delayed mouth catches up.
+        // Keep speaking through the full delayed sample window. On a slow frame
+        // the last syllable can still be in the analyser after the offset alone.
         // Only the last source can finish this phrase. Mute and yield bypass the delay.
         if (source !== lastSource) return;
         finishSpeech = setTimeout(() => {
           if (source !== lastSource) return;
           lastSource = null;
           if (avatarEl.classList.contains('speaking')) voiceStatus();
-        }, MOUTH_OFFSET_MS);
+        }, MOUTH_OFFSET_MS + MOUTH_SAMPLE_COUNT * 1000 / playbackContext.sampleRate);
       };
     }
 
