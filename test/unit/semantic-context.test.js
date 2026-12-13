@@ -128,6 +128,14 @@ test('Slack and Zoom use a fresh passage beyond 8k, never the directory text, an
   body='Now discontinued';
   assert.equal((await knowledge(()=>scope,{resource:'one',documentId:'x.md',passage:hit})).content,body);
   body='safe. '.repeat(1800)+'restricted';
+  const live=await knowledge(()=>scope,{resource:'one',documentId:'x.md'});
+  const bounded=await knowledge.indexPage(record,'x.md');
+  assert.equal(bounded.content,live.content);assert.equal(bounded.partial,true);
+  assert.equal(financial(bounded.content),false);
+  const boundedHit={...hit,start:12,end:240,version:':'+fingerprint(bounded)};
+  const shown=await knowledge(()=>scope,{resource:'one',documentId:'x.md',passage:boundedHit});
+  assert.equal(financial(JSON.stringify(shown)),false);
+  body='restricted '+body;
   await assert.rejects(knowledge(()=>scope,{resource:'one',documentId:'x.md',passage:hit}),{code:'NORA_INDEX_SKIP'});
 });
 test('structured operational evidence keeps each title, owner and due date together',()=>{
