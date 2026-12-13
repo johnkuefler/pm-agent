@@ -278,3 +278,14 @@ test('dedicated knowledge connections expose only the pinned read methods to sco
   assert.equal(calls.length, 1);
 });
 
+
+test('scoped automatic recovery is shared and bounded across transport reconnects',async()=>{
+  const {manager}=fixture();
+  const add=knowledge_source=>manager.create({name:knowledge_source,url:'https://example.org/mcp',auth_type:'oauth',knowledge_source});
+  const a=await add('confluence'), b=await add('wiki');
+  const provider=id=>manager.__test.requestOptions(id).authProvider;
+  await provider(a.id).discoveryState();
+  await assert.rejects(provider(a.id).discoveryState(),/cooling down/);
+  await provider(b.id).discoveryState();
+  assert.equal(await provider(a.id).tokens(),undefined);
+});

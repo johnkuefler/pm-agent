@@ -119,10 +119,18 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
     await vectors.touch(touch,stamp);
     const same=[];
     let cursor=0;
+    // Leave capacity for interactive questions in a cold site import.
+    // Identical directory revisions cost no page reads after backfill.
+    let nextSiteRead=0;
     async function worker(){
       while(cursor<queue.length && now()-stamp<42000 && !signal?.aborted) {
         const doc=queue[cursor++],old=prior.get(token(doc));
         try {
+          if(doc.type==='confluence'){
+            const start=Math.max(nextSiteRead,now());
+            nextSiteRead=start+700;
+            if(start>now())await require('node:timers/promises').setTimeout(start-now(),undefined,{signal});
+          }
           const result=await update(doc,old,stamp,signal);
           if(result==='same')same.push(old);
           else if(result)stats[result]++;
