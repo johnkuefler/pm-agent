@@ -5,7 +5,10 @@ const {keyFor}=require('../collaboration-store');
 const {fingerprint,selected,summarize,taskDigest,ranksDeadline,claimsSampleTotal,inferredTiming}=require('./agency-summary');
 const {targetTaskName}=require('./agency-brief');
 const {riskNote,prepEvidence}=require('./social/briefs');
-function briefIntent(decision={},prior) {
+function briefIntent(decision,prior) {
+  // A provider can still delegate when the turn classifier timed out or a
+  // partial assessment expired. Fall through to the scoped reader in that case.
+  decision ??= {};
   const citing=decision.detail==='citation';
   const follow=decision.route==='followup';
   const continuing=Boolean(prior && (follow || decision.detail==='correction' && ['brief','general'].includes(decision.route)));

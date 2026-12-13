@@ -38,6 +38,19 @@ test('early lookups for participant-filtered staff invitations require a known s
   assert.equal(singleCaller(m,roster),false);
 });
 
+test('delegated read with no final assessment supplies only verified system names to voice',async()=>{
+  const sent=[],sources=[{resource:'agency:teamwork:12',documentId:'12',title:'Task 123',url:'https://example.org/task'}];
+  const bridge=voiceLookup({bot:'qa',scopeNow:()=>({revision:'v',catalog:{ignored:{type:'wiki'}}}),
+    store:{update:async()=>({changed:true})},appraisal:()=>null,resolve:async()=>null,logger:{},
+    available:()=>true,send:event=>sent.push(event.content),references:async links=>assert.deepEqual(links,sources),
+    answer:async({decision})=>({text:'The design is ready.',sources})});
+  bridge.hear({type:'session.input_transcript.delta',delta:'What is happening?',start_ms:0,end_ms:100});
+  await bridge.delegate({delegation:{id:'provider',target:'client'}});
+  assert.equal(sent.at(-1),'The design is ready.');
+  assert.match(sent.join(' '),/teamwork/);
+  assert.doesNotMatch(sent.join(' '),/wiki|123|https:/);
+});
+
 function fixture(){
   const catalog={
     work:{type:'fleet',title:'Latest run',clientName:'Oak'},
@@ -406,4 +419,67 @@ test('a roundup cites the sources briefly and passes the full authorized titles 
   assert.equal(result.text,'I got that from Fleet and the client wiki.');
   assert.deepEqual(result.sources.map(s=>s.title),[f.state.catalog.work.title,f.state.catalog.wiki.title]);
   assert.equal(f.messages.length,0);
+});
+
+test('a question finishing after a provisional caption still gets one checked citation at the short floor',async t=>{
+  const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  for(const late of ['?',' new subject','revoke']){
+    const calls=[],reads=[],spoken=[],links=[];
+    let revision='scope',finish,at=0;
+    const app=createMeetingAppraisal({acoustic:true,settleMs:65,available:()=>true,publish(){},
+      onDecision:d=>bridge.classified(d),classify:async({turn})=>{
+        calls.push(turn);
+        return {event:'routine',issueIndex:-1,move:'work',initiative:false,focus:calls.length===1?'current':'last',
+          route:calls.length===1?'brief':'followup',detail:['overview','unfinished','citation'][calls.length-1]};
+      }});
+    const bridge=voiceLookup({bot:'test',direct:true,available:()=>true,scopeNow:()=>({revision}),logger:{},
+      appraisal:app.decision,store:{update:async()=>({changed:true})},references:async s=>links.push(s),
+      send:e=>{if(e.type==='session.commentary.append')spoken.push(e.content);},
+      answer:async({question,route})=>{
+        reads.push(question);
+        if(route==='followup')await new Promise(resolve=>{finish=resolve;});
+        return {text:route,sources:[{resource:'work',documentId:'record'}],briefTurn:{client:'Oak'}};
+      }});
+    const floor=createVoiceFloor({current:()=>true,send(){},appraisal:app.decision,resume:app.resume,pause:app.pause});
+    const audio=(ms,voiced=false)=>floor.input(Buffer.alloc(ms*48,voiced?4:0).toString('base64'));
+    function hear(delta){
+      const e={type:'session.input_transcript.delta',delta,start_ms:at,end_ms:at+=100};
+      floor.hear(delta);app.hear(e);bridge.hear(e);
+    }
+    audio(80,true);hear('Catch me up on Oak');audio(1100);await tick(65);
+    hear('.');hear(''); // Separate ASR tokens between classification and dispatch.
+    await tick(1);
+    at+=4000;
+    audio(80,true);hear('What is the source');audio(180);await tick(65);
+    hear(' ');hear('for that update?');audio(640);
+    assert.equal(floor.stats.turns,2);
+    await tick(65);await tick(1);
+    assert.deepEqual(reads,['Catch me up on Oak.','What is the source for that update?']);
+    if(late==='revoke')revision='changed';
+    else hear(late);
+    finish();await tick(100);
+    assert.equal(calls.length,3); // One overview, two assessments of the follow-up.
+    assert.deepEqual(spoken,late==='?'?['brief','followup']:['brief']);
+    assert.equal(links.length,spoken.length);
+    bridge.cancel();app.reset();
+  }
+});
+
+test('a provider delegation after final silence still awaits the existing classifier',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const tick=async()=>{t.mock.timers.tick(65);await new Promise(setImmediate);};
+  let calls=0,finish;
+  const app=createMeetingAppraisal({acoustic:true,settleMs:65,available:()=>true,publish(){},
+    classify:()=>{calls++;return new Promise(resolve=>{finish=resolve;});}});
+  app.resume(true);app.hear({delta:'What is the source?',start_ms:10,end_ms:200});
+  app.pause(false);await tick();
+  app.pause(true);await tick();
+  const decision=app.resolve();
+  await tick();
+  finish({event:'routine',issueIndex:-1,move:'work',focus:'last',initiative:false,route:'followup',detail:'citation'});
+  assert.equal((await decision).detail,'citation');
+  assert.equal(calls,1);
+  app.reset();
 });

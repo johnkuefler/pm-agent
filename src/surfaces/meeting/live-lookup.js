@@ -45,7 +45,14 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     pending = null;
   }
   function hear(event) {
-    if (event.type !== 'session.input_transcript.delta' || !event.delta?.trim()) return;
+    if (event.type !== 'session.input_transcript.delta' || typeof event.delta!=='string' || event.end_ms<lastEnd) return;
+    // ASR can emit the final punctuation separately, even after the read
+    // starts. Keep word boundaries without cancelling the only lookup.
+    if (/^[\s.,!?…]*$/.test(event.delta)) {
+      if (words && event.delta.trim()) words=(words+event.delta).slice(-2000);
+      else if (words && !words.endsWith(' ')) words+=' ';
+      return;
+    }
     stopPending();
     const revision = scopeNow()?.revision;
     const gap = event.start_ms - lastEnd;
@@ -117,7 +124,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => { if (current()) append('session.commentary.append', text); };
     const question = words.trim();
-    const decision=appraisal?.() || await resolve?.();
+    const decision=appraisal?.() || await resolve?.() || undefined;
     if(!current() || (question && transcriptRevision!==revision)){
       if(pending===controller)stopPending();
       return;
@@ -149,7 +156,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision,
-        turn: id, bot, question, trigger: automatic ? 'spoken_request' : 'provider', started: now(), expires: now() + 86400000 });
+        turn: id, bot, question, route: decision?.route, detail: decision?.detail, trigger: automatic ? 'spoken_request' : 'provider', started: now(), expires: now() + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
@@ -178,6 +185,15 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       // A delayed chat receipt must never hold the spoken answer hostage.
       if (isDiscussion) append('session.thinking.append',
         'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
+      if (result.sources.length) {
+        // Keep provider-initiated follow-ups grounded even before a fresh
+        // delegation arrives. Only transmit system names, never URLs or IDs.
+        const types = result.sources.map(s=>scope.catalog?.[s.resource]?.type ||
+          (s.resource?.startsWith('agency:') && s.resource.split(':')[1]));
+        const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet'].includes(t)))];
+        if (systems.length) append('session.thinking.append',
+          'Verified source systems for this answer: '+systems.join(', ')+'. Do not name other sources. If asked about the source, delegate for a fresh check.');
+      }
       if (result.briefTurn) append('session.thinking.append',
         'The following is the complete audience-checked client answer. Give the key update once in one or two short sentences. Skip project codes and repeated titles. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
       if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',

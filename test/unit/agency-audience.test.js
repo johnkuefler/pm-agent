@@ -8,6 +8,10 @@ const {agencyAccess}=require('../../src/runtime/brain/agency-access');
 const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');
 const {accountKey}=require('../../src/runtime/brain/agency-access');
 const {briefIntent}=require('../../src/runtime/brain/agency-delivery');
+test('absent or invalidated appraisals keep delegated questions on the scoped reader',()=>{
+  assert.equal(briefIntent(null).asking,false);
+  assert.equal(briefIntent(null,{client:'Previous client',route:'brief'}).continuing,false);
+});
 const client={id:'a',name:'Client A'};
 const source={type:'teamwork',key:'12',title:'Work',url:'https://example.org/work',text:'Page ready.',at:10};
 test('a permitted Confluence page stays readable between hourly refreshes and expires at two hours',async()=>{
