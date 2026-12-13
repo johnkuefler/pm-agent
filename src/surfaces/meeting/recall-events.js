@@ -127,13 +127,15 @@ function uncoveredPlayback(rows, candidate) {
 
 function finishPlayback(session) {
   session?.flushPlaybackCaptions?.();
-  if (!session?.playbackCaptions?.length) return;
+  if (!session?.playbackCaptions?.length) return 0;
+  const confirmed = session.playbackCaptions.length;
   // Checkpoints are append-only. Presentation and review use spoken order.
   session.transcript ||= [];
   for (const candidate of session.playbackCaptions) {
     if (uncoveredPlayback(session.transcript, candidate)) session.transcript.push(candidate);
   }
   session.playbackCaptions = [];
+  return confirmed;
 }
 
 function mergeKeyedTranscriptHistories(durable, current) {

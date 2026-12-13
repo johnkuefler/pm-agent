@@ -37,7 +37,7 @@ test('only a tentative closing extends the normal pause, never a question, and t
     floor.input(packet(0,ms-20));
     assert.deepEqual(sent,[]);
     floor.input(packet(0));assert.equal(sent.length,1);
-    assert.deepEqual(phases,ms<900?[false]:[false,true]);
+    assert.deepEqual(phases,[false,true]);
   }
 });
 

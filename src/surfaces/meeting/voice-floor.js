@@ -102,7 +102,6 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
     }
     if (holding && !paused && quietMs>=180) {paused=1;pause?.(false);}
-    if (holding && paused===1 && quietMs>=900) {paused=2;pause?.(true);}
     if (voiced && now() - lastDelivery < 500) {
       stats.yields++;
       send({ type: 'nora.yield' });
@@ -113,6 +112,9 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
     // caller's final syllable is intact. Continuing human speech supersedes it.
     if (voiced && onset !== null && inputMs - quietMs - onset > 220) discard();
     const normal = holding ? pauseFor(words, pauseMs, appraisal?.()?.detail) : pauseMs;
+    // Questions release at 820 ms. Waiting for 900 ms skipped the final
+    // appraisal when the first caption was only part of the question.
+    if (holding && paused===1 && quietMs>=Math.min(900,normal)) {paused=2;pause?.(true);}
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
       // Count the pause even if the caller continues and finishes with a question.

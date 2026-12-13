@@ -134,8 +134,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     }
     lastEnd = event.end_ms;
     words = (words + event.delta).slice(-700);
-    const punctuation=acoustic && /^[.,!…]+$/.test(event.delta.trim());
-    if(punctuation && !/[.!…]/.test(event.delta))return;
+    const punctuation=acoustic && /^[\s.,!?…]+$/.test(event.delta);
+    if(punctuation && !/[.!?…]/.test(event.delta))return;
     if(punctuation && turnCalls)return;
     decision=null;
     generation++;
@@ -145,7 +145,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     schedule();
   }
   function schedule() {
-    if(!words.trim())return;
+    // A second pause on the same caption must not replace the in-flight
+    // promise with a no-op just as a provider delegation starts waiting on it.
+    if(!words.trim() || lastRequest===generation || turnCalls>=2)return;
     const clause=acoustic && /[.!?…]$/.test(words.trim());
     if(!paused)return;
     // Brief gaps often occur before the caption has caught up to the audio.

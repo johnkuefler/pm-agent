@@ -1723,7 +1723,7 @@ app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
     }
     // Persist the final transcript before cleaning up.
     const session = sessions[bot_id];
-    finishPlayback(session);
+    const confirmed = finishPlayback(session);
     let retainSessionForTranscriptRetry = false;
     if (session?.transcript?.length > 0) {
       const transcriptData = {
@@ -1738,7 +1738,7 @@ app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
           incremental: true,
         });
         await meetingAssistance.finished(bot_id).catch(error => console.warn('Meeting notes registration:', error.message));
-        console.log(`📝 Transcript saved for ${bot_id} (${session.transcript.length} utterances)`);
+        console.log(`📝 Transcript saved for ${bot_id} (${session.transcript.length} utterances, ${confirmed} confirmed voice turns)`);
       } catch (err) {
         console.error('Transcript save error:', err.message);
         // Preserve the hydrated in-memory session until a bounded, coalesced checkpoint succeeds.
