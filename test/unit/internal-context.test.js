@@ -23,6 +23,37 @@ test('discovery crosses sources only inside the current grants, survives restart
   ctx=internalContext(opts);await ctx.tick();assert.equal(calls,3);
   assert.deepEqual(ctx.find({...scope,catalog:{...scope.catalog,w:{...wiki,vault:'replacement'}}},'holiday launch',['w']),[]);
 });
+test('a wiki question with no literal match offers scoped page choices and requires a fresh full read',async()=>{
+  let now=1000;
+  const docs=new Map([[bindingKey(wiki),wiki],[bindingKey(other),other]]);
+  const ctx=internalContext({store:memory(),bindings:()=>docs,now:()=>now,directory:async r=>
+    [{id:r.vault+'/positioning.md',title:'Positioning',description:'Directory only'},{id:'restricted.md',title:'Finance'}]});
+  await ctx.tick();
+  const scope={revision:'1',resources:['w'],catalog:{w:wiki,p:other}};
+  assert.deepEqual(ctx.wikiPages(scope,'p'),[]);
+  assert.deepEqual(ctx.wikiPages({...scope,catalog:{w:{...wiki,vault:'replaced'}}},'w'),[]);
+  for(const spoken of [true,false]){
+    let reads=0;
+    const reply=await answerKnowledge({spoken,scopeNow:()=>scope,internalContext:ctx,
+      question:'What does the Acme wiki say they are famous for?',decision:{route:'knowledge',sources:['wiki']},
+      financial:s=>s.includes('restricted'),lookup:async(_,args)=>{
+        reads++;
+        assert.deepEqual(args,{resource:'w',documentId:'acme/positioning.md'});
+        return {...args,source:'wiki',title:'Positioning',content:'Handmade blankets.'};
+      },post:async(_,body)=>{
+        const view=JSON.parse(body.messages[0].content);
+        assert.deepEqual(view.catalog[0].wikiPages,['acme/positioning.md']);
+        assert.equal(view.catalog[0].searchFirst,false);
+        assert.deepEqual(view.recentPages,[]);
+        return {data:{content:[reads?{type:'text',text:'{"answer":"Handmade blankets.","kind":"fact","citations":[1]}'}:
+          {type:'tool_use',id:'1',name:'knowledge_read',input:{resource:'w',documentId:view.catalog[0].wikiPages[0]}}]}};
+      }});
+    assert.equal(reads,1);
+    assert.equal(reply.sources[0].documentId,'acme/positioning.md');
+  }
+  now+=86400000;
+  assert.deepEqual(ctx.wikiPages(scope,'w'),[]);
+});
 test('Fleet validates client and agent, excludes costs and restricted runs, checks grants again at delivery',async()=>{
   let current={revision:'v1',resources:['f'],catalog:{f:fleet}},change=false;
   let detail={slug:'acme-web',client:'Acme'},history={slug:'acme-web',runs:[{summary:'Completed seasonal audit',tokenCostCents:12345},{summary:'PRIVATE'}]};
