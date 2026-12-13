@@ -28,7 +28,7 @@ function fixture(){
     messages.push(JSON.parse(body.messages.at(-1).content));
     const result=messages.length===1?
       {search:'release checklist',kind:'unavailable',answer:'I will check.',citations:[]}:
-      {kind:'fact',answer:'Morgan checks the confirmation on Friday.',citations:[3]};
+      {kind:'fact',answer:'Morgan checks the confirmation on Friday.',citations:[1,3]};
     return {data:{content:[{type:'text',text:JSON.stringify(result)}]}};
   };
   const base={scopeNow:()=>state,lookup,financial:()=>false,post};
@@ -46,7 +46,9 @@ test('a roundup follows a wiki lead in the first turn and rechecks the same evid
   f.hear('Bring me up to speed.');
   await f.delegate('one');
   assert.deepEqual(f.sent,['Morgan checks the confirmation on Friday.']);
-  assert.equal(f.messages[1].additionalPages[0].documentId,'release.md');
+  assert.equal(f.messages[0].recentPages[0].resource,'work');
+  assert.deepEqual(f.messages[0].supportingPages,[]);
+  assert.equal(f.messages[1].additionalPages.at(-1).documentId,'release.md');
   assert.equal(f.reads.filter(a=>a.search).length,1);
   assert.ok(f.reads.every(a=>a.resource!=='guide' && a.documentId!=='AGENTS.md'));
   f.bridge.delivered({delta:f.sent[0]});
@@ -68,6 +70,24 @@ test('a changed audience during wiki expansion blocks page reads and delivery',a
   await f.delegate('one');
   assert.deepEqual(f.sent,[]);
   assert.ok(!f.reads.some(a=>a.documentId==='release.md'));
+});
+test('a second update stays primary during verification even when another wiki page loads first',async()=>{
+  const f=fixture();
+  let attempts=0;
+  const result=await answerKnowledge({...f.base,spoken:true,roundup:true,
+    history:[{roundup:true,sources:[['work','record']],question:'Another update?',answer:'A form issue blocked launch.'}],
+    question:'Would you double check?',decision:{route:'followup',detail:'verify'},
+    post:async(_,body)=>{
+      const input=JSON.parse(body.messages[0].content);
+      assert.deepEqual(input.recentPages.map(p=>p.resource),['work']);
+      assert.equal(input.supportingPages[0].resource,'wiki');
+      const answer=attempts++ ? {answer:'A form issue blocked launch.',citations:[1]} :
+        {answer:'An unrelated checklist exists.',citations:[2]};
+      return {data:{content:[{type:'text',text:JSON.stringify({...answer,kind:'fact'})}]}};
+    }});
+  assert.equal(attempts,2);
+  assert.equal(result.sources[0].resource,'work');
+  assert.match(result.text,/form issue/);
 });
 test('a social turn or an unclassified caption cannot start a lookup by mentioning a system',async()=>{
   const f=fixture();

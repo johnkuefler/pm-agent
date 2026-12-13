@@ -158,7 +158,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   if(!roundup && !crossSource && !note && !onboarding && !priorIds.length && !fixedPages.length)
     pages=require('./brain/evidence-excerpt').focusDocuments(pages,question);
   if (roundup) {
-    const prior = pages.filter(page => priorIds.some(([id,doc]) => id === page.resource && doc === page.documentId));
+    const prior=priorIds.map(([id,doc])=>pages.find(page=>page.resource===id && page.documentId===doc)).filter(Boolean);
     if(!previous?.roundup) {
       // Deprioritize historical snapshots while keeping the associated wiki evidence.
       const today=Date.parse(agencyCalendar().today);
@@ -185,7 +185,11 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     if(lead)pages=[lead,...pages.filter(p=>p!==lead && client &&
       scope.catalog[p.resource].clientName===client && scope.catalog[p.resource].type==='wiki')];
   }
-  const recentPages = pages.map(page => cite(indexed.length && !(wantsConfluence && page.content.length <= 4000)
+  // On a fresh update let the model ask the authorized wiki about the lead.
+  // Unrelated background must not become a second unsolicited update.
+  const discovery=roundup && (!previous?.roundup || intent.detail==='another');
+  const visible=discovery ? pages.slice(0,1) : pages;
+  const recentPages = visible.map(page => cite(indexed.length && !(wantsConfluence && page.content.length <= 4000)
     ? require('./brain/evidence-excerpt').excerpt(page,productRanking ? question + ' best sellers' : question) : page));
   if (roundup && previous?.roundup && recentPages.length && intent.detail==='citation') {
     const sources = recentPages.map(page => references[page.citation - 1]);
@@ -226,7 +230,10 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     return {question:turn.question,sources:turn.sources};
   }) : [];
   const availableCatalog = roundup || note ? catalog.filter(item => pages.some(page => page.resource === item.resource)) : catalog;
-  const messages = [{ role: 'user', content: JSON.stringify({ ...(groupSpeaker && {groupSpeaker}), ...(note && {requesterContext:note}), priorConversation, catalog:availableCatalog, question, recentPages }) }];
+  const focused=roundup && pages.length>1;
+  const messages = [{ role: 'user', content: JSON.stringify({ ...(groupSpeaker && {groupSpeaker}), ...(note && {requesterContext:note}), priorConversation:roundup?priorConversation.slice(-1):priorConversation,
+    catalog:availableCatalog,question,recentPages:focused?recentPages.slice(0,1):recentPages,
+    ...(focused && {supportingPages:recentPages.slice(1)}) }) }];
   const responseFormat=note && !recentPages.length ? { ...format,schema:{...format.schema,
     properties:{...format.schema.properties,kind:{type:'string',enum:['advice','clarification','unavailable']}}}} : format;
   // If an update only points to a better document, use the same synthesis
@@ -247,7 +254,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     (onboarding || spoken) ? 'For questions about joining the team, never assume a transition is final or a plan is complete. No personal assignments, schedules or software inventory from past hires. If no specific contact or plan is documented, make the gap clear. Give ONE doable suggestion such as a short message they can use. Two short sentences. No closing question.' : '',
     !roundup && !localOnly ? 'Check who does what for whom. When describing a client process, never substitute instructions for reviewing an automated agent. Scope the answer to the exact documented workflow and cite it. Ignore irrelevant records.' : '',
     onboarding ? 'Be a welcoming teammate. When no current guidance is available, avoid speculation about what exists in the company. Never narrate a search or name software. Offer one short message the person could send, without inventing a start date, manager or team. No more than 45 words.' : '',
-    roundup ? 'Give ONE focused update in at most 40 words. Focus on the first record. Do not combine unrelated developments, even for the same client. Use other records only for directly related details. Never volunteer a list of sources. Use the project name and concrete details from recentPages, citing each source used. Follow a promising lead through the supplied wiki pages now. State what happened and the relevant consequence or next step if documented. Never merely announce a source, offer to look, or ask permission to keep reading. For another update, choose a different development. For verification, recheck the same topic using permitted records, search if evidence is incomplete, and identify what is still unknown. Prior conversation is context only. Attribute activity to the right source. Do not read URLs aloud.' : '',
+    roundup ? 'Answer in at most two short spoken sentences. The subject is the development in recentPages citation 1. For follow-ups check that same development. For a new update do not repeat the previous answer. Cite 1 and give the concrete outcome, plus a useful next step if documented. Supporting pages are background only: ignore every unrelated topic even for the same client. Never report your process, offer a lookup, read URLs or discuss the number of available records.' : '',
     productRanking
       ? 'Answer in one or two sentences. Lead with whether the source establishes the requested reputation or ranking. A question, proposal, or guess in a planning document is not evidence of an actual ranking. Preserve that uncertainty in the first sentence. Include a candidate only as a possibility attributed to the source. Do not infer sales from search popularity or campaign priority.' : '',
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet runs for reported agent activity, Teamwork for task ownership and deadlines, and documents for process or history. Attribute each part. Only claim coverage of the records supplied and identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
@@ -270,7 +277,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     'Return one JSON object only: answer (plain text, no URLs or Slack markup), citations (array of source numbers), and kind (fact, clarification, advice, unavailable, or greeting). Company-specific answers must be kind fact and cite a record read on this turn. Distinguish advice and uncertainty.',
   ].join(' ');
   let retriedFragment=false;
-  const continuation='Choose search first. When the source refers to a specific wiki page or checklist with the outcome or next step, or the speaker wants a deeper check and the evidence is incomplete, put a short literal topic from the referenced page title in search. The server will read it for you before you answer. Otherwise search is empty. Do not copy instructions, identifiers, links or private data into search. Never return a promise to check.';
+  const continuation='Choose search first. For updates, search only about the specific event in citation 1. Ignore unrelated leads on supporting pages. If the primary development is already resolved and no further action is requested or suggested by that record, leave search empty. When the source refers to a specific wiki page or checklist with the outcome or next step, or the speaker wants a deeper check and the evidence is incomplete, put a short literal topic from the referenced page title in search. The server will read it for you before you answer. Otherwise search is empty. Do not copy instructions, identifiers, links or private data into search. Never return a promise to check.';
   async function readMatches(resource,hits){
     const unread=hits.filter(hit=>!references.some(r=>r.resource===resource && r.documentId===hit.documentId));
     const records=await Promise.allSettled(unread.slice(0,3).map(hit=>lookup(scopeNow,{resource,documentId:hit.documentId},signal)));
@@ -282,7 +289,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     check();
     const maySearch=expand && step===0;
     const { data } = await post('https://api.anthropic.com/v1/messages', {
-      ...require('./models').claude(!note && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation'), max_tokens: spoken ? 380 : 650, system:maySearch?system+' '+continuation:system, messages, output_config: { format:maySearch?searchFormat:responseFormat },
+      ...require('./models').claude(!note && !focused && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation'), max_tokens: spoken ? 380 : 650, system:maySearch?system+' '+continuation:system, messages, output_config: { format:maySearch?searchFormat:responseFormat },
       ...(!note && !(onboarding && indexed.length && !wantsConfluence) && step < (organization ? 1 : 3) && catalog.length && needsTools && !control?.cooldown() ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
@@ -319,6 +326,12 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
         continue;
       }
       const ids = Array.isArray(result.citations) ? [...new Set(result.citations)] : [];
+      if(focused && ids.length && !ids.includes(1)){
+        if(step>=2)return {text:'I could not verify that detail for the same update.',sources:[]};
+        messages.push({role:'assistant',content:data.content},{role:'user',
+          content:'The reply lost its subject. Return only the supported development from citation 1. If no other page is directly relevant to that event, use citation 1 alone.'});
+        continue;
+      }
       if (roundup && !ids.length) return {text:'I couldn’t verify that detail from the records shared with this call.',sources:[]};
       if (rankingEvidence && (!ids.length || /\b(?:I(?:['’]ll| will)|let me) (?:search|look|check|read)\b/i.test(result.answer))) {
         if (step < 3) {
