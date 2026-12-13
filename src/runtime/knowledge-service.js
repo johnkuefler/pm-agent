@@ -38,7 +38,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     return docsGet(process.env.NORA_CONFLUENCE_ORIGIN, '/wiki/api/v2/spaces/' + r.spaceId + '/pages',
       process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
   }
-  async function read(r, documentId, signal) {
+  async function read(r, documentId, signal, full=false) {
     let title = r.title, url = r.link, updated = null, content, partial = false;
     if (r.type === 'wiki') {
       const path = wikiPath(documentId);
@@ -49,6 +49,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       updated = page.edited_at || page.updated_at;
       url = r.link.replace('{path}', path.split('/').map(encodeURIComponent).join('/'));
       partial = Boolean(page.edit_is_stale);
+      if(full && partial)throw Object.assign(new Error('Stale wiki revision'),{code:'NORA_INDEX_SKIP'});
     } else if (r.type === 'confluence' && r.entireSite === true && r.transport === 'mcp') {
       if (!/^\d+$/.test(documentId) || !r.cloudId) throw new Error('Invalid Confluence page');
       const page = await mcp.page({ ...r, pageId: documentId }, signal);
@@ -63,7 +64,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       if (!listed.results?.some(page => String(page.spaceId) === String(r.spaceId) && String(page.id) === documentId && page.status === 'current')) {
         throw new Error('Page outside bound catalog');
       }
-      const page = await read({ ...r, pageId: documentId, link: r.link.replace('{pageId}', documentId) }, 'record', signal);
+      const page = await read({ ...r, pageId: documentId, link: r.link.replace('{pageId}', documentId) }, 'record', signal, full);
       return { ...page, documentId };
     } else if (documentId !== 'record') throw new Error('Unknown document');
     else if (r.type === 'confluence') {
@@ -111,10 +112,11 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       updated = doc.ended;
       content = (doc.transcript || []).map(u => compact(u.speaker, 100) + ': ' + compact(u.text, 2000)).join('\n');
     } else throw new Error('Unknown source type');
-    if (!content || !title) throw new Error('Source has no readable content');
+    if (!content || !title) throw Object.assign(new Error('Source has no readable content'),{code:'NORA_INDEX_SKIP'});
+    const limit=full?220000:8000;
     return { source: r.type, documentId, title: compact(title, 240), url: httpsLink(url).href,
-      updated: updated || null, retrieved: new Date(now()).toISOString(), partial: partial || content.length > 8000,
-      content: compact(content) };
+      updated: updated || null, retrieved: new Date(now()).toISOString(), partial: partial || content.length > limit,
+      content: compact(content,limit) };
   }
   async function lookup(scopeNow, args, signal) {
     const scope = scopeNow();
@@ -149,6 +151,10 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         .filter(hit => hit.score > 0).sort((a,b) => b.score - a.score).slice(0,6).map(({ row }) => ({
           resource: args.resource, documentId: String(row.id), title: compact(row.title,240),
           updated: row.version?.createdAt, partial: Boolean(data._links?.next) }));
+    } else if(args.passage && r.type!=='meeting') {
+      const page=await lookup.indexPage(r,args.documentId || 'record',signal);
+      const match=require('./brain/semantic-passages').passageRead(page,args.passage);
+      result={resource:args.resource,...(match || {...page,content:compact(page.content),partial:page.partial || page.content.length>8000})};
     } else result = { resource: args.resource, ...await read(r, args.documentId || 'record', signal) };
     if (Array.isArray(result)) {
       result = result.map(item => ({ ...item, source: r.type, updated: item.updated || null,
@@ -160,6 +166,18 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     if (financial(JSON.stringify(result))) throw new Error('This record includes restricted financial information.');
     return result;
   }
+  // Only the sync and the scoped read above may request the extended body.
+  // Reject a restricted record before chunking, including material past 8k.
+  lookup.indexPage=async (r,id,signal)=>{
+    const page=await read(r,id,signal,true);
+    if(financial(JSON.stringify(page)))throw Object.assign(new Error('Restricted record'),{code:'NORA_INDEX_SKIP'});
+    if(r.type==='teamwork'||r.type==='fleet'){
+      const {tasks=[],milestones=[],runs=[],...meta}=JSON.parse(page.content);
+      page.content=[JSON.stringify(meta),...tasks.map(t=>'Task '+JSON.stringify(t)),
+        ...milestones.map(m=>'Milestone '+JSON.stringify(m)),...runs.map(run=>'Run '+JSON.stringify(run))].join('\n');
+    }
+    return page;
+  };
   // Background discovery has a fixed source binding. It cannot follow a publisher URL or model argument.
   lookup.directory = async (r, signal) => {
     let rows = [];
@@ -167,7 +185,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       const data = await wiki(r, 'index', {}, signal);
       if (data.vault !== r.vault || !Array.isArray(data.pages)) throw new Error('Unexpected wiki catalog');
       rows = data.pages.filter(p=>typeof p.path === 'string' && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path))
-        .flatMap(p=>{try { return [{id:wikiPath(p.path),title:p.title,description:p.summary}]; } catch { return []; }});
+        .flatMap(p=>{try { return [{id:wikiPath(p.path),title:p.title,description:p.summary,updated:p.edited_at || p.updated_at}]; } catch { return []; }});
     } else if (r.type === 'confluence' && !r.pageId) {
       if (r.entireSite && r.transport === 'mcp' && r.cloudId) {
         const cursors = new Set();
@@ -175,7 +193,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         do {
           const page = await mcp.recentPages(r,cursor,signal);
           rows.push(...page.rows.filter(p=>p.type === 'page' && p.status !== 'trashed' && /^\d+$/.test(String(p.id)))
-            .map(p=>({id:String(p.id),title:p.title,description:plain(p.excerpt)})));
+            .map(p=>({id:String(p.id),title:p.title,description:plain(p.excerpt),updated:p.lastModified || p.version?.when || p.version?.createdAt})));
           cursor = page.cursor;
           if (!cursor || cursors.has(cursor)) break;
           cursors.add(cursor);
@@ -183,7 +201,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       } else {
         const listed = await spacePages(r,signal);
         rows = (listed.results || []).filter(p=>String(p.spaceId)===String(r.spaceId) && p.status==='current')
-          .map(p=>({id:String(p.id),title:p.title}));
+          .map(p=>({id:String(p.id),title:p.title,updated:p.version?.createdAt}));
       }
     } else {
       const page = await read(r,'record',signal);

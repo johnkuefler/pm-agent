@@ -170,3 +170,4 @@ meeting-assistance-*.json.tmp
 *.episodic-prospection-curator-input.json
 *.episodic-prospection-sealed.json
 *.episodic-prospection-secret.json
+/embedding-model/

@@ -8,19 +8,22 @@
     "eval:journeys": "node test/helpers/guide-journeys.js",
     "test": "node --test --test-concurrency=1 \"test/contract/*.test.js\" \"test/integration/*.test.js\" \"test/unit/*.test.js\"",
     "test:unit": "node --test --test-concurrency=1 \"test/unit/*.test.js\"",
-    "deploy:check": "node scripts/check-deploy-readiness.js"
+    "deploy:check": "node scripts/check-deploy-readiness.js",
+    "build": "node scripts/fetch-embedding-model.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@napi-rs/canvas": "1.2.1",
     "axios": "^1.13.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
     "fast-xml-parser": "5.12.1",
+    "onnxruntime-node": "1.31.1",
     "pg": "^8.22.0",
     "ws": "^8.21.3"
   }

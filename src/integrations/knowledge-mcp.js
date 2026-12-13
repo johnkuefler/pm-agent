@@ -53,7 +53,7 @@ function knowledgeMcp(call) {
       const rows = Array.isArray(result) ? result : result.results;
       if (!Array.isArray(rows)) throw new Error('Unexpected Confluence catalog');
       const next = result._links?.next;
-      return { rows:rows.map(r=>({...r.content || r, excerpt:r.excerpt})),
+      return { rows:rows.map(r=>({...r.content || r, excerpt:r.excerpt, lastModified:r.lastModified || r.content?.lastModified})),
         cursor: next ? new URL(next,'https://pagination.invalid').searchParams.get('cursor') : null };
     },
     async pages(resource, signal) {

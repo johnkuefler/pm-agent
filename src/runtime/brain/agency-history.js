@@ -9,7 +9,16 @@ function zoomAccount(p) {
   const z=p?.extra_data?.zoom;
   return z && z.guest===false && !p.is_bot && typeof z.conf_user_id==='string' && z.conf_user_id.length>0 && z.conf_user_id.length<=180 ? z.conf_user_id : null;
 }
-function agencyHistory({db,store,financial,directory}) {
+// Indexing and retrieval must agree on offsets. Nora's own replies are
+// not independent evidence, even if they sound like the question.
+const human=t=>t && !t.is_assistant && !t.is_bot && String(t.participant_id)!=='2147483647' &&
+  typeof t.text==='string' && t.text.trim();
+function meetingText(transcript,financial) {
+  return transcript.filter(human)
+    .map(t=>(t.speaker ? String(t.speaker).slice(0,100)+': ' : '')+t.text.trim())
+    .filter(line=>!financial(line)).join('\n');
+}
+function agencyHistory({db,store,financial,directory,semantic}) {
   async function attendees(id,signal) {
     const old=await store.read(attendanceKey(id));
     if(old?.verified && (!directory||old.signedInOnly) && old.refreshAfter>Date.now())return old.accounts;
@@ -36,7 +45,8 @@ function agencyHistory({db,store,financial,directory}) {
     if(!users?.length || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))return false;
     const ids=await attendees(id,signal);
     if(directory){
-      if((await db.getState('meeting-assistance:'+id))?.deleted)return false;
+      const row=await db.getState('meeting-assistance:'+id);
+      if(row?.deleted || (row && row.bot_id!==id))return false;
       const links=await directory.resolve(users);
       if(!users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u)))return false;
       // A queued receipt can outlive a deleted transcript or a cached roster.
@@ -47,25 +57,59 @@ function agencyHistory({db,store,financial,directory}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3,{prep=false}={}) {
+  async function pages(meetings,users,signal,limit=3,{prep=false,question}={}) {
     const found=[];
     if(!users?.length)return [];
-    const linkedAccounts=directory ? new Map([...(await directory.resolve(users))].map(([key,row])=>[key,row.user])) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value.user]));
+    const resolve=async()=>directory ? await directory.resolve(users) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value]));
+    let linkedAccounts=await resolve();
     if(!linkedAccounts.size)return [];
-    const verified=new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value.accounts]));
-    const eligible=meetings.filter(m=>users.every(user=>verified.get(m.id)?.some(a=>linkedAccounts.get(accountKey(a))===user)));
+    const verified=new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value]));
+    const eligible=meetings.filter(m=>users.every(user=>verified.get(m.id)?.accounts?.some(a=>linkedAccounts.get(accountKey(a))?.user===user)));
     const pending=meetings.filter(m=>!verified.has(m.id)).slice(0,3);
-    for(const m of [...eligible,...pending]) {
+    // Only score calls that every listener attended with a verified account.
+    // Keep a slot for the most recent call, which may correct an older decision.
+    const ranked=[];
+    if(question && semantic && !prep && !financial(question)) {
+      signal?.throwIfAborted();
+      const ids=new Set(eligible.filter(m=>{
+        const attendance=verified.get(m.id);
+        return attendance.signedInOnly===true && attendance.refreshAfter>Date.now();
+      }).map(m=>m.id));
+      if(ids.size) {
+        try {
+          const matches=await semantic.meetings([...ids],question,signal);
+          for(const hit of matches) {
+            if(ids.delete(hit.id))ranked.push({id:hit.id,hit});
+            if(ranked.length===2)break;
+          }
+        } catch { /* Keep the chronological lookup when search is down. */ }
+        signal?.throwIfAborted();
+        // A directory link may have changed while waiting for the query.
+        linkedAccounts=await resolve();
+        if(!linkedAccounts.size)return [];
+      }
+    }
+    for(const m of [...ranked,...eligible,...pending]) {
+      if(found.some(p=>p.key===m.id))continue;
       if(found.length>=Math.min(limit,3))break;
       const ids=await attendees(m.id,signal).catch(()=>[]);
-      if(!users.every(user=>ids.some(id=>linkedAccounts.get(accountKey(id))===user)))continue;
+      if(!users.every(user=>ids.some(id=>linkedAccounts.get(accountKey(id))?.user===user)))continue;
       const row=await db.getState('meeting-assistance:'+m.id);
       if(row?.deleted || (row && row.bot_id!==m.id))continue;
       const transcript=await db.getTranscript(m.id);
       if((transcript?.bot_id&&transcript.bot_id!==m.id)||!transcript?.ended || !transcript.transcript?.length)continue;
       const title=row?.meta?.title || (await store.read(attendanceKey(m.id)))?.title || 'Meeting record';
-      const revision=prep?digest(transcript.transcript):null;
-      const current=!prep||!row?.notes?.transcript_hash||revision===row.notes.transcript_hash;
+      const revision=prep||question?digest(transcript.transcript):null;
+      let excerpt;
+      if(m.hit) {
+        const {version,start,end}=m.hit;
+        if(version!==revision || !Number.isInteger(start) || !Number.isInteger(end) || start<0 || end<=start)continue;
+        const body=meetingText(transcript.transcript,financial);
+        if(end>body.length)continue;
+        excerpt=body.slice(start,end).trim();
+        if(!excerpt || financial(excerpt))continue;
+      }
+      const current=!revision||!row?.notes?.transcript_hash||revision===row.notes.transcript_hash;
       const notes=current&&row?.notes?.status==='ready'?row.notes.result:null;
       // Reconciliation may time out after every segment was saved. Use the
       // original words as discussion evidence only, never as authorization.
@@ -87,15 +131,15 @@ function agencyHistory({db,store,financial,directory}) {
       const topics=(key,label)=>(notes?.[key]||[]).filter(d=>d?.text && d.quote?.trim() &&
         transcript.transcript[d.source_index]?.text?.includes(d.quote) && !financial(d.quote) && !financial(d.text))
         .slice(0,2).map(d=>label+': '+d.text.slice(0,165));
-      const discussion=transcript.transcript.filter(t=>!t.is_assistant);
+      const discussion=transcript.transcript.filter(human);
       const lines=prep && notes ? [...topics('decisions','Decision'),...topics('open_questions','Question'),
         ...topics('risks','Risk'),...topics('todos','Follow-up'),notes.summary] :
         drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...discussion.slice(-15).map(t=>t.text)] :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
-        discussion.slice(-30).map(t=>t.text);
-      const text=lines.filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
-      if(text && !financial(title))found.push({type:'meeting',key:m.id,title,
-        ...(prep&&{revision,followUps,receipts}),
+        excerpt ? [] : discussion.slice(-30).map(t=>t.text);
+      const text=[excerpt,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
+      if(text && !financial(text) && !financial(title))found.push({type:'meeting',key:m.id,title,
+        ...(revision&&{revision}),...(prep&&{followUps,receipts}),
         text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
     }
     return found;
@@ -126,4 +170,4 @@ function agencyHistory({db,store,financial,directory}) {
   }
   return {attendees,allowed,pages,tick,linked};
 }
-module.exports={agencyHistory,zoomAccount};
+module.exports={agencyHistory,zoomAccount,meetingText};

@@ -37,20 +37,20 @@ function compile(rows) {
   }
   return {rows,postings};
 }
-function internalContext({store, directory, bindings=configured, now=Date.now, logger=console}) {
+function internalContext({store, directory, semantic, bindings=configured, now=Date.now, logger=console}) {
   const shards = new Map();
   async function refresh(key, resource, signal) {
     const stamp=now();
     const interval=resource.type==='meeting' ? 5*60000 : 60*60000;
-    const claim=await store.update(key, prev=>prev?.next>stamp ? null :
+    const claim=await store.update(key, prev=>prev?.next>stamp && (!semantic || prev.directoryVersion || prev.attempt) ? null :
       {...prev,next:stamp+60000,attempt:stamp,expires:stamp+86400000});
     let row=claim.value;
     if (claim.changed) {
       try {
         const docs=await directory(resource,signal);
         signal?.throwIfAborted();
-        const records=docs.map(d=>({id:d.id, heading:tokens(d.title).slice(0,50),body:tokens(d.description).slice(0,240)}));
-        row=(await store.update(key,prev=>prev?.attempt===stamp ? {records,updated:stamp,next:now()+interval,expires:stamp+86400000} : null)).value;
+        const records=docs.map(d=>({id:d.id, modified:d.updated, heading:tokens(d.title).slice(0,50),body:tokens(d.description).slice(0,240)}));
+        row=(await store.update(key,prev=>prev?.attempt===stamp ? {records,directoryVersion:1,updated:stamp,next:now()+interval,expires:stamp+86400000} : null)).value;
       } catch {
         logger.warn('Internal context refresh unavailable for '+resource.type);
       }
@@ -65,6 +65,7 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
       signal?.throwIfAborted();
       await Promise.all(entries.slice(i,i+3).map(([key,r])=>refresh(key,r,signal)));
     }
+    if(semantic)await semantic.tick(grants,r=>shards.get(bindingKey(r)),signal);
   }
   function find(scope,question,resources=scope?.resources || [],prior='',decision={}) {
     if (!scope) return [];
@@ -118,6 +119,6 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
     let remaining=2400;
     return shard.rows.slice(0,64).map(row=>row.id).filter(path=>(remaining-=path.length+3)>=0);
   }
-  return {tick,find,wikiPages};
+  return {tick,find,wikiPages,semantic};
 }
 module.exports={internalContext,bindingKey,questionTerms};
