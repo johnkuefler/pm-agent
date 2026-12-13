@@ -102,7 +102,8 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
         d.revision && !old?.version?.startsWith(d.revision+':');
       if(old?.version && !changed && !old.version.endsWith(':skipped')) {
         if(old.checkedAt>stamp-HOUR)continue;
-        if(d.type==='meeting' || d.revision) {touch.push(old);continue;}
+        // Permission restoration need not change the content revision.
+        if(d.type==='meeting' || (d.revision && !old.version.endsWith(':denied'))) {touch.push(old);continue;}
       }
       const key=hash(id);
       if(retry[key]?.next>stamp) {deferred++;continue;}

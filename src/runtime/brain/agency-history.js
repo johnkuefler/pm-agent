@@ -139,6 +139,9 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         excerpt ? [] : discussion.slice(-30).map(t=>t.text);
       const text=[excerpt,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(text) && !financial(title))found.push({type:'meeting',key:m.id,title,
+        // Only the directory-backed path requires signed-in attendance.
+        // Never forward a roster, identity or other attendee information.
+        ...(directory && {attendanceVerified:true}),
         ...(revision&&{revision}),...(prep&&{followUps,receipts}),
         text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
     }
