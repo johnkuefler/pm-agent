@@ -326,6 +326,12 @@ test('rapid follow-ups use the current workflow even before an answer has been d
   assert.equal(await route(14, 'And now?'), false);
   assert.equal(await route(15, 'What is our process for onboarding?','knowledge'), true);
   assert.equal(await route(16, 'Yes'), true);
+  const visibility=await require('../helpers/appraised')({ts:'17',type:'message',text:'Which wikis can you see?'},'general','access');
+  assert.equal(await c.knowledgeTurn(origin,visibility),true);
+  const result=await answerKnowledge({decision:require('../../src/surfaces/slack/turn').turn(visibility),
+    question:visibility.text,scopeNow:()=>slackScope(cfg,origin),lookup:assert.fail,financial:()=>false,post:assert.fail});
+  assert.match(result.text,/Policy/);
+  assert.doesNotMatch(result.text,/private/);
 });
 
 test('a short follow-up re-reads only previous citations still granted to this audience', async () => {
@@ -341,6 +347,44 @@ test('a short follow-up re-reads only previous citations still granted to this a
     } });
   assert.deepEqual(lookupCalls, [{ resource: 'wiki', documentId: 'page.md' }]);
   assert.equal(result.sources[0].title, 'Guide');
+});
+
+test('an explicit knowledge request can still need the preceding page in Slack and speech',async()=>{
+  const {memory,financial}=require('../helpers/guide-replay');
+  const {social}=require('../../src/runtime/brain/affect').createAffectLayer({store:memory(),financial});
+  const history=[{question:'Who reviews images?',sources:[['wiki','proof.md'],['private','private.md']]}];
+  for(const spoken of [false,true])for(const focus of ['current','last']){
+    const decision={route:'knowledge',focus,move:'work',workload:'lookup_requested',event:'routine',initiative:false,sources:['wiki']};
+    const reads=[];
+    const answer=await answerKnowledge({spoken,history,financial,question:'Who fills in?',
+      ...(spoken?{decision}:{appraisal:social.render(decision)}),scopeNow:()=>slackScope(cfg,origin),
+      lookup:async(_,args)=>{reads.push(args);return {...args,title:'Approvals',content:'Morgan covers reviews.'}},
+      post:async(_,body)=>{
+        const pages=JSON.parse(body.messages[0].content).recentPages;
+        assert.equal(pages.length,focus==='last'?1:0);
+        const result=pages.length?{answer:'Morgan.',kind:'fact',citations:[1]}:{answer:'Which process?',kind:'clarification',citations:[]};
+        return {data:{content:[{type:'text',text:JSON.stringify(result)}]}};
+      }});
+    assert.deepEqual(reads,focus==='last'?[{resource:'wiki',documentId:'proof.md'}]:[]);
+    assert.equal(answer.sources.length,reads.length);
+  }
+});
+
+test('a named wiki stays in scope when the process is also classified as organizational',async()=>{
+  const scope={revision:'1',resources:['wiki','agency'],catalog:{
+    wiki:{type:'wiki',clientName:'Maple',title:'Maple brand'},agency:{type:'confluence',title:'Handbook',pageId:'200'}}};
+  const result=await answerKnowledge({question:'According to the Maple wiki, who reviews the proof?',
+    appraisal:{organization:true,route:'knowledge',sources:['wiki']},organizationNote:assert.fail,
+    scopeNow:()=>scope,financial:()=>false,lookup:async(_,args)=>({...args,title:'Proofs',content:'Alex reviews proofs.'}),
+    post:async(_,body)=>{
+      const input=JSON.parse(body.messages[0].content);
+      assert.deepEqual(input.catalog.map(row=>row.resource),['wiki']);
+      const reply=body.messages.length===1?{type:'tool_use',id:'1',name:'knowledge_read',input:{resource:'wiki',documentId:'proof.md'}}:
+        {type:'text',text:JSON.stringify({answer:'Alex.',kind:'fact',citations:[1]})};
+      return {data:{content:[reply]}};
+    }});
+  assert.equal(result.sources[0].resource,'wiki');
+  assert.equal(result.organization,undefined);
 });
 
 test('without a model decision, natural language cannot start a call',()=>{

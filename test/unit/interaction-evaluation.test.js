@@ -84,7 +84,13 @@ test('reviewer cannot infer successful completion from social turns, unseen cont
     assert.equal(ratings.accurate,'unknown');
   }
   for(const relation of ['different_subject','ignored_answer']){
-    const result=await review({relation});
+    for(const outcome of ['pending','necessary_clarification','missing_context']){
+      const unclear=await review({relation,outcome,reducedWork:'yes'});
+      assert.equal(unclear.completed,'unknown');
+      assert.equal(unclear.reducedWork,'unknown');
+    }
+    const result=await review({relation,reducedWork:'yes'});
+    assert.equal(result.reducedWork,'unknown');
     assert.equal(result.completed,'no');
     assert.equal(result.understood,'no');
     assert.equal(result.accurate,'unknown');

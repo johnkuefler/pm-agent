@@ -14,6 +14,53 @@ test('a local citation comparison treats no evidence as missing and never return
   assert.deepEqual(sourceCheck('No date',['']),{});
 });
 
+test('source comparisons bind the month, day and year while tolerating date formats',()=>{
+  const matches=(answer,source)=>assert.deepEqual(sourceCheck(answer,[source]),{sourceMismatch:false},answer);
+  const flags=(answer,source)=>assert.deepEqual(sourceCheck(answer,[source]),{sourceMismatch:true},answer);
+  const iso='Proof | open | due 2027-01-04';
+  for(const date of ['January 4, 2027','JAN 4th','Jan. 4','4 January 2027','1/4/2027']){
+    matches('The proof is due '+date+'.',iso);
+  }
+  matches(iso,'The proof is due January 4th, 2027.');
+  flags('The proof is due January 4, 2028.',iso);
+  flags('The proof is due April 14, 2027.','Proof due 2027-01-14');
+  flags('Due February 4.','Due January 4 and February 5.');
+  flags('Due 2027-01-04.','Due January 4, 2026 or June 7, 2027.');
+  flags('Due January 4.','No due date. https://internal.example/2027-01-04');
+});
+
+test('source comparisons preserve actual quantity changes and keep dates separate from counts',()=>{
+  const source='Deliver 1,250.50 units on 2027-01-04.';
+  for(const quantity of ['1250.5','1,250.500'])
+    assert.deepEqual(sourceCheck('Deliver '+quantity+' units on January 4.',[source]),{sourceMismatch:false});
+  for(const quantity of ['1250.05','1251','4','2027'])
+    assert.deepEqual(sourceCheck('Deliver '+quantity+' units on January 4.',[source]),{sourceMismatch:true});
+  assert.deepEqual(sourceCheck('There are 2 reviewers.',['Two reviewers are assigned.']),{sourceMismatch:false});
+  assert.deepEqual(sourceCheck('There are 3 reviewers.',['Two reviewers are assigned.']),{sourceMismatch:true});
+  assert.deepEqual(sourceCheck('Twenty-two proofs.',['22 proofs.']),{sourceMismatch:false});
+  for(const count of ['Twenty-two','Two hundred','Three','-2'])
+    assert.deepEqual(sourceCheck('2 proofs.',[count+' proofs.']),{sourceMismatch:true},count);
+  assert.deepEqual(sourceCheck('Three proofs.',['2 proofs.']),{sourceMismatch:true});
+});
+
+test('spoken comparison counts actual changes separately from unsupported source facts',()=>{
+  const r=relay();
+  const reference=['The delivery of 1,200 proofs is due 2027-01-04.'];
+  const answer='The delivery of 1200 proofs is due January 4, 2027.';
+  for(const [submitted,spoken] of [[answer,reference[0]],[answer,answer.replace('January','February')],
+    [answer,answer.replace('1200','1201')],[answer.replace('January','February'),answer.replace('January','February')]]){
+    r.begin();
+    r.floor.submitted(submitted,sourceCheck(submitted,reference).sourceMismatch);
+    r.caption(spoken);r.audio();
+  }
+  r.floor.finish();
+  assert.equal(r.stats.lookupCompared,4);
+  assert.equal(r.stats.lookupDiverged,2);
+  assert.equal(r.stats.voiceSources,4);
+  assert.equal(r.stats.voiceSourceConcerns,1);
+  assert.doesNotMatch(JSON.stringify(r.stats),/proofs|January|February|1200/);
+});
+
 test('restricted comparisons expire and stay within requester, audience and permission revision',()=>{
   let time=0;
   const check=scopedChecks(text=>text.includes('salary'),()=>time);

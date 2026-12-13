@@ -93,6 +93,34 @@ test('multi-turn DM uses only prior approved evidence and never crosses a revisi
   assert.equal(f.sent.length,2);
 });
 
+test('an indirect follow-up can switch sections without importing facts from another event',async t=>{
+  for(const question of require('../helpers/guide-replay').indirectFollowups)await t.test(question,async t=>{
+    const f=setup(t);
+    const cutover='Stop adding work to ClickUp and switch to Teamwork on February 5. This is separate from the migration planning meeting.';
+    const prep='Bring open tasks only, grouped by project, with estimates. Leave completed tasks behind.';
+    f.guide.sections=[{title:'ClickUp cutover to Teamwork',text:cutover},{title:'Migration meeting prep',text:prep}];
+    await f.run({text:'When do we switch?'});
+    let calls=0;
+    f.select=input=>selectSections(input,async(_,opts)=>{
+      const body=JSON.parse(opts.body),message=JSON.parse(body.messages[1].content);
+      assert.equal(body.store,false);
+      assert.equal(body.response_format.json_schema.schema.required[0],'focus');
+      assert.deepEqual(message.previousAnswer,[calls===0?cutover:prep]);
+      const value={focus:'migration planning meeting',primary:2,second:null,
+        request:++calls===1?'onboarding_question':'unanswered_employee_question'};
+      return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]})};
+    });
+    for(const text of [question,'what exact day though?']){
+      f.now+=1000;
+      await f.run({text},{},'followup');
+    }
+    assert.equal(calls,2);
+    assert.equal(f.sent[1],prep);
+    assert.match(f.sent[2],/onboarding guide/);
+    assert.doesNotMatch(f.sent[2],/February|Bring/);
+    assert.doesNotMatch(JSON.stringify([...f.data]),/migration planning meeting|February|what should/);
+  });
+});
 test('membership rechecked on delivery, with no fallback to broader permissions',async t=>{
   const f=setup(t);
   f.guide.memberDomain='example.test';

@@ -9,7 +9,7 @@ const isVideo=job=>job.connection_id===connectionId && job.tool_name===toolName;
 const fallback='I couldn’t verify a private recording. Send me a new DM with who it’s for and what you want them to hear.';
 function capability(decision){
   if(!['recording','video_help'].includes(decision?.route))return '';
-  return '\nCurrent Slack capability, separate from your inline tools. You CAN record narrated tutorials as a playable video in a verified staff DM. You can demonstrate supported Teamwork workflows with sample data, record isolated browser exercises, or illustrate documented steps. For an ability question answer briefly in present tense, correct any earlier denial and stop. No prior job status, suggested topic or offer to repeat work. Respect requests for text only. Only report an actual delivery with a verified receipt.';
+  return '\nCurrent Slack capability, separate from your inline tools. You CAN record narrated tutorials as a playable video in a verified staff DM. You can demonstrate supported Teamwork workflows with sample data, record isolated browser exercises, or illustrate documented steps. For an ability question, answer only the distinction asked about in one natural, present-tense sentence. No feature list, speculation about earlier replies, job status or offer of more work. Respect requests for text only. Only report an actual delivery with a verified receipt.';
 }
 function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   social,personal,browser,history=fetchSlackChannelHistory,share=shareVideoDraft,voice,render,sources,ask,produce}) {

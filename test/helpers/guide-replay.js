@@ -69,7 +69,15 @@ async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,
     p50:times[Math.floor(times.length*.5)],p95:times[Math.floor(times.length*.95)],daily},results};
 }
 
-module.exports={replay,memory,financial};
+const indirectFollowups=[
+  'what should I bring?',
+  'do I also need estimates when I move my work?',
+  'does that include stuff I already finished?',
+  'how do you want me to group everything?',
+  'anything I need to have ready beforehand?',
+  'so just the open ones then?'
+];
+module.exports={replay,memory,financial,indirectFollowups};
 if(require.main===module){
   const fs=require('node:fs');
   const [file,team,out]=process.argv.slice(2);

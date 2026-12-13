@@ -5,8 +5,9 @@ const {createHmac,randomBytes}=require('node:crypto');
 // These comparisons find things worth inspecting. A shared word, number or
 // citation is never proof that the answer is correct.
 const common=new Set('the this that these those they them their and but for with have has had are was were will would from into what when where who how could should your you our its can does just about there here then also really make sure'.split(' '));
+const visible=text=>text.toLowerCase().replace(/<[^>]+>|https?:\/\/\S+/g,' ');
 function tokens(text) {
-  const words=text.toLowerCase().replace(/<[^>]+>|https?:\/\/\S+/g,' ').match(/[\p{L}\p{N}]+/gu)||[];
+  const words=visible(text).match(/[\p{L}\p{N}]+/gu)||[];
   return words.filter(w=>!common.has(w) && (w.length>2 || /^\d+$/.test(w)));
 }
 const terms=text=>new Set(tokens(text));
@@ -18,11 +19,47 @@ function overlap(a,b) {
 function repeats(a,b) {
   return Math.min(a.size,b.size)>=4 && overlap(a,b)/Math.max(a.size,b.size)>=0.75;
 }
+// Keep a cited date together. A day from one row and a month from another
+// cannot support a new date. Only a source with a year supports both forms.
+const months=new Map([['sept',9]]);
+'january february march april may june july august september october november december'.split(' ').forEach((name,i)=>{
+  months.set(name,i+1).set(name.slice(0,3),i+1);
+});
+const counts='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const tens='twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const countWords=new RegExp('\\b(?:('+tens.join('|')+')(?:[ -]('+counts.slice(1,10).join('|')+'))?|('+
+  counts.join('|')+'))\\b(?:[ -](hundred|thousand|million|billion|trillion|point)\\b)?','g');
+function comparisonTerms(text,reference=false) {
+  const values=new Set();
+  const date=(match,month,day,year='')=>{
+    const m=months.get(month)||Number(month);
+    if(!(m>=1 && m<=12 && day>=1 && day<=31))return match;
+    const md='@'+m+'/'+Number(day)+'/';
+    values.add(md+year);
+    if(reference && year)values.add(md);
+    return ' ';
+  };
+  const prose=visible(text)
+    .replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g,(s,y,m,d)=>date(s,m,d,y))
+    .replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g,(s,m,d,y)=>date(s,m,d,y))
+    .replace(/\b([a-z]{3,9})\.? +(\d{1,2})(?:st|nd|rd|th)?\b(?:,? +(\d{4})\b)?/g,(s,m,d,y)=>date(s,m,d,y))
+    .replace(/\b(\d{1,2})(?:st|nd|rd|th)? +([a-z]{3,9})\b\.?(?:,? +(\d{4})\b)?/g,(s,d,m,y)=>date(s,m,d,y))
+    // Compare small English counts as units. Never treat "two hundred" as two.
+    .replace(countWords,(s,ten,unit,small,scale)=>scale?s:String(small?counts.indexOf(small):
+      (tens.indexOf(ten)+2)*10+(unit?counts.indexOf(unit):0)))
+    .replace(/(?<![\p{L}\p{N}_])(-?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\b/gu,(_,sign,whole,part='')=>{
+      const fraction=part.replace(/0+$/,'');
+      values.add('#'+sign+whole.replaceAll(',','')+(fraction?'.'+fraction:''));
+      return ' ';
+    });
+  for(const word of tokens(prose))values.add(word);
+  return values;
+}
 function divergence(answer,reference,spoken=false) {
-  const a=terms(answer),b=terms(reference);
+  const a=comparisonTerms(answer),b=comparisonTerms(reference,true);
   if(!a.size || !b.size)return null;
   const shared=overlap(a,b);
-  const changedNumber=[...a].some(w=>/^\d+$/.test(w) && !b.has(w));
+  const changedNumber=[...a].some(w=>/^[#@]/.test(w) && !b.has(w));
   const negative=text=>/\b(?:no|not|never|cannot|without)\b|n['’]t\b/i.test(text);
   return changedNumber || shared===0 || (spoken && (shared/a.size<0.35 || negative(answer)!==negative(reference)));
 }
