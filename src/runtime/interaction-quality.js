@@ -150,8 +150,8 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
   }
   const safe=s=>typeof s==='string' && s.trim().length>0 && s.length<=1500 && !financial(s)
     && !/https?:\/\/\S*\?|@|password|secret|token|passcode|authorization|api key|link zoom|connect drive|\b[\da-f]{24,}\b/i.test(s);
-  const zoom=require('./zoom-review').zoomReview({db,store,review,now,
-    safe:s=>safe(s) && !/https?:\/\/|\b(?:\d[ .-]?){7,}\b/i.test(s)});
+  const privateSafe=s=>safe(s) && !/https?:\/\/|\b(?:\d[ .-]?){7,}\b/i.test(s);
+  const zoom=require('./zoom-review').zoomReview({db,store,review,now,safe:privateSafe});
   function reviewable(r) {
     return ['message','thread_reply'].includes(r.response_kind) && r.handling_status==='delivered'
       && !r.metadata?.file_count && [r.inbound_text,r.response_text].every(safe);
@@ -228,6 +228,22 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
     const at=now();
     await store.update(keyFor('voicequality',require('node:crypto').randomUUID()),()=>({...counters,at,expires:at+day}));
   }
-  return {tick,recordVoice,scoped,annotate:zoom.annotate};
+  // Reopen the original eligible pairs only for private abstraction. No second conversation log.
+  async function examples(at) {
+    const rows=await db.listSlackConversationAudit({since:new Date(at-day).toISOString(),limit:250});
+    const slack=[];
+    for(const row of rows) {
+      const a=row.metadata?.assessment;
+      if (!a || !reviewable(row) || !privateSafe(row.inbound_text) || !privateSafe(row.response_text)) continue;
+      const flags=ratings.filter(k=>a[k]===(k==='unwantedOffer'?'yes':'no'));
+      if (!flags.length) continue;
+      const prior=previous(rows,row);
+      const context=prior && privateSafe(prior.answer) && privateSafe(prior.question) ? prior : undefined;
+      slack.push({ref:keyFor('lesson',row.interaction_id),surface:'Slack',flags,question:row.inbound_text,answer:row.response_text,previous:context});
+      if(slack.length===4) break;
+    }
+    return (await zoom.examples(at)).concat(slack).slice(0,6);
+  }
+  return {tick,recordVoice,scoped,examples,annotate:zoom.annotate};
 }
 module.exports = { interactionQuality, reportKey, signals, report, assess };

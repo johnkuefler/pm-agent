@@ -1,0 +1,138 @@
+'use strict';
+
+const {randomUUID}=require('node:crypto');
+const {keyFor}=require('../collaboration-store');
+const {reportKey}=require('../interaction-quality');
+const models=require('../models');
+const {lab,probes,validPhrase}=require('./learning-lab');
+const care=require('./social/care');
+const key=keyFor('learning','delivery');
+const day=86400000;
+const central=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'});
+const initial=()=>({version:0,active:care.original,history:[],cases:[],confirmed:[],candidate:null});
+const measures=[['incomplete','reviewed'],['socialConcerns','reviewed'],['noProgress','followupsRated'],
+  ['zoomMissed','zoomCompletionRated'],['zoomNoProgress','zoomFollowupsRated'],['permissionConcerns','reviewed']];
+function snapshot(report,at) {
+  if(!report?.evaluation || report.at<at-900000 || report.at>at)return null;
+  const d=report.evaluation.daily;
+  return {at:report.at,capped:!!(report.evaluation.capped||report.zoom?.review?.capped),
+    counts:measures.map(([k,n])=>[d[k]||0,d[n]||0])};
+}
+function monitor(before,after) {
+  if(!before||!after||after.at-before.at<day||before.capped||after.capped)return [];
+  return before.counts.flatMap(([old,n],i)=>{
+    const [current,m]=after.counts[i];
+    return Math.min(n,m)>=5 && current/m>old/n ? [i]:[];
+  });
+}
+function learning({store,quality,financial,now=Date.now,engine=lab({financial}),publish=care.refresh}) {
+  const read=async()=>await store.read(key)||initial();
+  function sync(s){if(validPhrase(s.active))publish(s.active,s.version);}
+  async function refresh(){sync(await read());}
+  async function view(){
+    const {seen,...s}=await read(),at=now(),report=await store.read(reportKey);
+    const today=snapshot(report,at);
+    const trend=window=>window?.hours ? {hours:window.hours,counts:measures.map(([k,n])=>[window[k]||0,window[n]||0])} : null;
+    return {...s,today,current:trend(report?.evaluation?.current),previous:trend(report?.evaluation?.previous),watch:s.changedAt && today?.at>=s.changedAt+day?monitor(s.before,today):[],
+      busy:s.lease?.until>at};
+  }
+  async function decide({action,id,version,phrase}){
+    if(!Number.isSafeInteger(version))return null;
+    const at=now(),before=snapshot(await store.read(reportKey),at);
+    const result=await store.update(key,previous=>{
+      const s=previous||initial(),c=s.candidate;
+      if(s.request)return null;
+      if(version!==s.version || s.lease?.until>at)return null;
+      if(action==='confirm'){
+        const item=s.cases.find(t=>t.id===id);
+        if(!item||item.kind!=='behavior'||s.confirmed.some(t=>t.id===id))return null;
+        s.confirmed.push(item);
+        s.cursor=s.confirmed.length-1;
+        // A candidate must be tested against newly confirmed failures.
+        if(c && !c.caseIds.includes(id))delete c.trial;
+      } else if(action==='reject' && c && c.id===id){
+        s.rejectedAt=at;s.candidate=null;
+      } else if(action==='approve'||action==='rollback'){
+        const next=action==='approve'?c:s.history.find(t=>t.id===id&&t.replaced);
+        if(!next||next.id!==id||phrase!==next.phrase||!validPhrase(phrase)||phrase===s.active)return null;
+        if(action==='approve'&&(!c.trial?.passed||c.base!==s.active||c.trial.responder!==models.model('conversation')||
+          c.trial.judge!==models.model(c.trial.judgeRole)||at-c.trial.at>7*day))return null;
+        s.history.unshift({id:randomUUID(),at,action,phrase:s.active,replaced:true,by:phrase});
+        s.active=phrase;s.changedAt=at;s.before=before;s.candidate=null;
+      } else if(action==='study'||action==='compare'){
+        if(s.request || (action==='compare'&&(!c||c.id!==id||c.trial)))return null;
+        if(action==='study' && s.studiedAt && at-s.studiedAt<3600000)return null;
+        s.request=action;
+      } else return null;
+      delete s.lease;
+      return s;
+    });
+    if(!result.changed)return null;
+    sync(result.value);
+    return view();
+  }
+
+  async function tick({signal=AbortSignal.timeout(360000)}={}){
+    const at=now(),s=await read();
+    sync(s);
+    if(s.lease?.until>at||signal.aborted)return;
+    const parts=Object.fromEntries(central.formatToParts(at).map(p=>[p.type,p.value]));
+    const date=[parts.year,parts.month,parts.day].join('-');
+    const nightly=Number(parts.hour)>=2 && s.date!==date;
+    const weekly=parts.weekday==='Sun' && Number(parts.hour)>=4 && s.week!==date;
+    const task=s.request || (nightly?'study':weekly?'compare':null);
+    if(!task)return;
+    const id=randomUUID();
+    const claim=await store.update(key,prev=>{
+      if((prev?.version||0)!==s.version)return null;
+      return {...s,request:null,lease:{id,task,until:at+420000},
+        ...(task==='study'?{date,studiedAt:at}:{week:date})};
+    });
+    if(!claim.changed)return;
+    let patch={};
+    try {
+      if(task==='study'){
+        const samples=await quality.examples(at),cases=s.cases.filter(c=>c.at>at-7*day);
+        const fresh=[];
+        patch.seen=Object.fromEntries(Object.entries(s.seen||{}).filter(([,time])=>time>at-day));
+        for(const {ref,...sample} of samples){
+          if(ref && patch.seen[ref])continue;
+          if(ref)patch.seen[ref]=at;
+          signal.throwIfAborted();
+          const item=await engine.abstract(sample,signal);
+          if(item)fresh.push({...item,id:randomUUID(),at});
+        }
+        patch.cases=[...fresh,...cases].slice(0,42);
+        patch.last={task,at,considered:samples.length,retained:fresh.length};
+        const relevant=patch.cases.filter(c=>c.kind==='behavior').slice(0,6);
+        if(!s.candidate && fresh.some(c=>c.kind==='behavior') && relevant.length){
+          const proposal=await engine.propose(s.active,relevant,signal);
+          if(proposal && validPhrase(proposal.phrase) && proposal.phrase!==s.active)
+            patch.candidate={...proposal,id:randomUUID(),base:s.active,at,caseIds:relevant.map(c=>c.id),examples:relevant};
+        }
+      } else {
+        const c=s.candidate;
+        patch.comparedAt=at;
+        if (s.last?.task==='compare')patch.last=null;
+        if(c && (!c.trial || c.trial.passed)){
+          // Keep the replay budget independent of the size of the regression archive.
+          const offset=s.cursor||0;
+          const rotate=s.confirmed.slice(offset).concat(s.confirmed.slice(0,offset)).slice(0,6);
+          const selected=[...new Map([...rotate,...c.examples].map(x=>[x.id,x])).values()];
+          const trial=await engine.compare(s.active,c.phrase,[...probes,...selected],signal);
+          patch.candidate={...c,trial:{...trial,at},caseIds:selected.map(x=>x.id)};
+          patch.cursor=s.confirmed.length?(offset+rotate.length)%s.confirmed.length:0;
+        }
+      }
+      signal.throwIfAborted();
+    }catch{
+      // A new comparison that fails invalidates the old approval evidence.
+      patch={last:{at,task,failed:true}};
+      if(task==='compare' && s.candidate)patch.candidate={...s.candidate,trial:null};
+    }
+    await store.update(key,current=>current?.lease?.id===id && current.lease.until>now()
+      ? {...current,...patch,lease:null}:null);
+  }
+  return {refresh,tick,view,decide};
+}
+module.exports={learning,monitor,key};

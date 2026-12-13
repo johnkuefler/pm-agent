@@ -83,6 +83,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   }
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
+  const learning=require('./brain/learning').learning({store,quality,financial});
+  require('../routes/learning')(app,learning);
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
   const guide = require('../surfaces/slack/staff-guide').staffGuide({store,access,policy:slackPolicy,financial,post,serialize,
     style:source=>affect.social.current(personal.profile(source))});
@@ -258,6 +260,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return true;
   }
   return { tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
-    group, social:affect.social, guide, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
+    group, social:affect.social, guide, assist, participation, quality, learning, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

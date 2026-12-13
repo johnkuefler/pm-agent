@@ -325,3 +325,13 @@
       .filter-bar{grid-template-columns:minmax(0,1fr)}
     }
     @media(prefers-reduced-motion:reduce){*{animation:none!important;transition-duration:.01ms!important}}
+
+#page-learning {overflow-wrap:anywhere}
+#page-learning .section {font-size:14px;line-height:1.55}
+#page-learning .section h2 {margin-bottom:12px}
+#page-learning details {padding:12px 0;border-top:1px solid var(--border)}
+#page-learning summary {cursor:pointer;font-weight:600}
+#page-learning p {margin:8px 0 12px}
+#page-learning .learn-actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+#page-learning .quality-columns section:first-child {border-top:3px solid var(--accent-ink)}
+#page-learning .quality-columns section+section {border-top:3px solid var(--border-strong)}

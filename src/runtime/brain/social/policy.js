@@ -24,7 +24,7 @@ const cues={
   chat: 'Respond naturally and briefly. No unsolicited work.',
   celebrate: guidance.win, close: guidance.close, pause: guidance.pause, prepare: guidance.prep, prioritize: guidance.prioritize
 };
-function plan(assessment, profile={}) {
+function plan(assessment, profile={}, standard=care.standard) {
   const {event,focus,initiative,workload,subject}=assessment || {};
   let move=assessment?.move;
   const onboarding=workload==='team_onboarding' || move==='onboard';
@@ -37,7 +37,7 @@ function plan(assessment, profile={}) {
   const conversational=['listen','celebrate','recall','chat','pause','close'].includes(move);
   const standalone=['compose','record'].includes(move) || (move==='work' && workload==='none');
   const drafting=['compose','record'].includes(move);
-  const hint=[care.standard,optional && care.initiative,optional && move==='compose' && care.scene,
+  const hint=[standard,optional && care.initiative,optional && move==='compose' && care.scene,
     drafting ? 'Produce a draft only. Do not use tools, claim actions or invent commitments.'
       : conversational ? 'Answer directly from what the person said. Keep tentative statements tentative. Distinguish settled from open. Do not discuss tools, solicit assignments, claim live facts or carry out actions.' : baseline,
     organization && 'Use agency evidence for the specific process asked about. Separate documented steps from a recommendation. Do not ask for a client project to answer a general question.',
