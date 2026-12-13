@@ -21,7 +21,9 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
   const agency = require('./brain/agency-brief').agencyBriefs({store,db,twGet,financial,affect,call:callKnowledgeTool});
   const documents = require('./brain/agency-documents').agencyDocuments({store,knowledge});
-  const context = require('./brain/internal-context').internalContext({store,directory:knowledge.directory});
+  const semantic = process.env.NORA_SEMANTIC_SEARCH!=='0' && db?.dbEnabled?.() ?
+    require('./brain/semantic-context').semanticContext({db,store,knowledge,financial}) : null;
+  const context = require('./brain/internal-context').internalContext({store,semantic,directory:knowledge.directory});
   const answer = options => answerKnowledge({ ...options, affect, expression, publicNews, internalContext:context, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
@@ -91,8 +93,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const participation = require('./brain/social/participation').participation({store,avoidHumor:personal.avoidHumor});
   const prioritize = require('./brain/social/triage').triage({access,twGet,financial,legacyTurn,expression});
   const historyDirectory = require('./brain/history-directory').historyDirectory({store,access,workspace:()=>slackPolicy()?.workspace});
-  const history = require('./brain/agency-history').agencyHistory({db,store,financial,directory:historyDirectory});
-  const briefs = require('./brain/agency-delivery').agencyDelivery({personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
+  const history = require('./brain/agency-history').agencyHistory({db,store,financial,semantic,directory:historyDirectory});
+  const briefs = require('./brain/agency-delivery').agencyDelivery({semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,

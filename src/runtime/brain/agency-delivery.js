@@ -36,7 +36,7 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
-function agencyDelivery({personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
+function agencyDelivery({semantic,personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal,prior,options={}) {
     const {detail,route,citing}=options;
     const prep=detail==='prepare';
@@ -63,13 +63,15 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
       if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:denied,sources:[]};
       if(!first.users?.length || first.channel || (!first.staff&&!meetings.length))return {text:none,sources:[]};
       if(!await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
-      pages=await history.pages(meetings,first.users,signal);
+      pages=await history.pages(meetings,first.users,signal,3,{question:q});
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
       if(target || due)pages=pages.filter(s=>s.type==='teamwork');
       if(pointer)pages=pages.filter(s=>s.key===pointer.project);
       if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal,q,pointer,detail);
+      if(semantic && !target && !due && !prep && !citing && detail!=='overview' && pages.length)
+        pages=await semantic.brief(pages,q,signal);
       if(!target && !due && documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
       if(!target && !due && !first.channel && meetings.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(meetings,first.users,signal));
@@ -138,7 +140,7 @@ function agencyDelivery({personal,briefs,access,history,documents,store,financia
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
     if(evidence.some(p=>p.type==='meeting')) {
       if(last.channel || !last.users?.length || last.users.length!==first.users.length || last.users.some(id=>!first.users.includes(id)))return {text:none,sources:[]};
-      for (const p of evidence.filter(s=>s.type==='meeting')) if((!last.staff&&!readableSection(p,last.scope,client))||!await history.allowed(p.key,last.users,signal))return {text:none,sources:[]};
+      for (const p of evidence.filter(s=>s.type==='meeting')) if((!last.staff&&!readableSection(p,last.scope,client))||!await history.allowed(p.key,last.users,signal,p.revision))return {text:none,sources:[]};
     }
     if(!last.staff && !evidence.filter(p=>p.type!=='meeting').every(p=>readableSection(p,last.scope,client)))return {text:denied,sources:[]};
     if(summary?.extractive)summary={...summary,text:'I could only verify a partial update. '+summary.text};

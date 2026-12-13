@@ -38,11 +38,11 @@ function observeReply(report, reviewer) {
   };
 }
 
-function pilot(site,report,reviewer) {
+function pilot(site,report,reviewer,deep=false) {
   // Only the MCP boundary is local. The real adapter still validates scope,
   // distinguishes a site search from a bound page and requires a full read.
   const page={id:'7258',spaceId:'21',type:'page',status:'current',title:'Pilot handbook',
-    body:'The pilot checklist reviewer is '+reviewer+'.'};
+    body:(deep?'The building has designated parking spaces for visitors. '.repeat(170):'')+'The pilot checklist reviewer is '+reviewer+'.'};
   const resource={type:'confluence',transport:'mcp',cloudId:'fixture',title:site?'Agency site':page.title,
     link:'https://example.org/'+(site?'{pageId}':page.id),
     ...(site?{entireSite:true}:{spaceId:page.spaceId,pageId:page.id})};
@@ -83,7 +83,9 @@ async function main() {
     answer_audio_bytes:0, verified_spoken_answer:false, knowledge_calls:0, knowledge_provider_ms:0, lookup_wall_ms:0 };
   const reviewers=['Morgan','David','Lisa','Kevin'];
   const reviewer=reviewers[require('node:crypto').randomInt(reviewers.length)];
-  const {scopeNow,lookup}=pilot(site,report,reviewer);
+  const semantic=process.argv.includes('--semantic');
+  const {scopeNow,lookup}=pilot(site,report,reviewer,semantic);
+  const internalContext=semantic && await require('../test/helpers/semantic-memory').pilotContext(scopeNow().catalog.docs,lookup,report);
   const observe=observeReply(report,reviewer);
   let endOfQuestion, started=false, connection;
   const answer = async opts => {
@@ -94,7 +96,7 @@ async function main() {
       try { return await require('axios').post(...args); }
       finally { report.knowledge_provider_ms += Date.now() - before; }
     };
-    try { return await answerKnowledge({ ...opts, scopeNow, financial:() => false, post: ask, lookup }); }
+    try { return await answerKnowledge({ ...opts, internalContext, scopeNow, financial:() => false, post: ask, lookup }); }
     finally { report.lookup_wall_ms += Date.now() - start; }
   };
   const session = {muted:false,direct:true};
@@ -138,7 +140,8 @@ async function main() {
       while(report.captioned===undefined && Date.now()<until)await delay(50);
     }
     console.log(JSON.stringify(report));
-    if (site && !report.searches)throw new Error('Site discovery was not exercised.');
+    if(semantic && !report.semantic_hits)throw new Error('No semantic match');
+    if (site && !semantic && !report.searches)throw new Error('Site discovery was not exercised.');
     if (!report.verified_spoken_answer || !report.reads || !report.references) throw new Error('A source-backed spoken answer was not confirmed.');
     if (!report.compared || report.diverged)throw new Error('Relay caption check needs inspection.');
     if (!report.sourceChecks || report.sourceConcerns)throw new Error('Lookup evidence check needs inspection.');

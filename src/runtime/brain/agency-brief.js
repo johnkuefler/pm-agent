@@ -123,7 +123,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     if (idx.vault!==vault || !Array.isArray(idx.pages)) throw new Error('Wiki binding changed');
     const eligible=idx.pages.filter(p=>/^[\w-]+(?:\/[\w-]+)*\.md$/i.test(p.path) && !/(?:^|\/)(?:AGENTS|CLAUDE)\.md$/i.test(p.path) && safe(p.title));
     eligible.sort((a,b)=>String(b.updated_at||'').localeCompare(String(a.updated_at||'')));
-    await store.update(keyFor('agencywiki',vault),()=>({vault,updated:now(),pages:eligible.map(p=>({path:p.path,title:p.title,updated:p.updated_at}))}));
+    await store.update(keyFor('agencywiki',vault),()=>({vault,updated:now(),pages:eligible.map(p=>({path:p.path,title:p.title,updated:p.edited_at || p.updated_at}))}));
     // A recent edit can be stale or contain restricted material. Keep looking inside this vault.
     for (let i=0; i<eligible.length; i+=3) {
       signal?.throwIfAborted();
