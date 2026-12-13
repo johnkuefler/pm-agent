@@ -64,7 +64,7 @@ const { checkpointRetryPlan, retryDelayMs, abandonedCheckpointReport, appendLive
   applyUtteranceDeleteToSession, transcriptStartsWith,
   createMeetingTranscriptHydrator } = require('./src/surfaces/meeting/transcript-checkpoint');
 const { parseRecallTranscriptEvent, parseRecallStatusEvent,
-  appendUniqueUtterance, mergeKeyedTranscriptHistories } = require('./src/surfaces/meeting/recall-events');
+  appendUniqueUtterance, finishPlayback } = require('./src/surfaces/meeting/recall-events');
 const { createRecallTranscriptRecoveryRuntime } = require('./src/surfaces/meeting/recall-recovery');
 const { createRecallWebhookVerificationMiddleware } = require('./src/surfaces/meeting/recall-verification');
 const { createGptLiveMeetingRelay, DEFAULT_MODEL: MEETING_VOICE_MODEL } = require('./src/surfaces/meeting/gpt-live-relay');
@@ -1723,6 +1723,7 @@ app.post('/webhook/status', verifyRecallDashboard, async (req, res) => {
     }
     // Persist the final transcript before cleaning up.
     const session = sessions[bot_id];
+    finishPlayback(session);
     let retainSessionForTranscriptRetry = false;
     if (session?.transcript?.length > 0) {
       const transcriptData = {
@@ -3641,7 +3642,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
   }
   const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
-      collaboration.personal.profile(sourceAttestation),await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS))
+      collaboration.personal.profile(sourceAttestation),await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS),FINANCIAL_PATTERNS)
     ?? (await collaboration.guide(body,sourceAttestation) ? '' : null)
     ?? await privateVideo.inbound(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)

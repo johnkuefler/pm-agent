@@ -34,4 +34,12 @@ function humanSpeaking(session) {
   const active = [...(session.voiceRoster?.values() || [])].filter(p => p.present && p.speaking);
   return active.length > 0 && active.every(p => p.human);
 }
-module.exports = { EVENTS, applyParticipantEvent, humanSpeaking };
+// A staff DM invitation can use participant-filtered audio. Accelerate
+// only a known solo caller. This does not grant any access to records.
+function singleCaller(meeting, roster) {
+  if (!meeting.origin.direct || meeting.origin.calendar || meeting.mode !== 'conversation' ||
+      !roster?.fromAdmission || roster.uncertain) return false;
+  const present = [...roster.values()].filter(p=>p.present);
+  return present.length === 1 && present[0].human === true;
+}
+module.exports = { EVENTS, applyParticipantEvent, humanSpeaking, singleCaller };

@@ -140,3 +140,20 @@ test('conversational catch-ups use sampled brief rules after a client switch',as
   assert.ok(inferredTiming('Meta ad creation and email campaigns are late.'));
   assert.equal(inferredTiming('Late Season Sale email is due December 10.'),false);
 });
+
+test('spoken brief citations omit project codes without losing the original links or changing Slack',async()=>{
+  const sections=['A','B'].map(key=>({...source,key,url:source.url+key,title:'Project 7123456 '+key}));
+  const service=delivery({briefs:{read:async()=>({sections})}});
+  const prior={question:'How are things going?',urls:sections.map(s=>s.url)};
+  const scope={resources:['a','b'],catalog:{a:{type:'teamwork',projectId:'A'},b:{type:'teamwork',projectId:'B'}}};
+  const cite=spoken=>service.respond('What was the source?',client,async()=>({scope}),null,prior,{detail:'overview',citing:true,spoken});
+  const voice=await cite(true);
+  assert.equal(voice.text,'I got that from Teamwork.');
+  assert.equal(voice.sourceMismatch,false);
+  const slack=await cite(false);
+  assert.match(slack.text,/Project 7123456 A and Project 7123456 B/);
+  assert.deepEqual(voice.sources,slack.sources);
+  assert.deepEqual(voice.sources.map(s=>s.url),prior.urls);
+  scope.resources=[];
+  assert.deepEqual((await cite(true)).sources,[]);
+});

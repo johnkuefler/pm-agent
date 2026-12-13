@@ -56,7 +56,7 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
   }
   function deliver(event, audible) {
     if (!current()) return;
-    send(event);
+    send(event, audible);
     review.delivered(event,audible);
     if(event.type==='session.output_transcript.delta')delivered?.(event);
     if (!audible) return;

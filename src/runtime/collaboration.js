@@ -158,13 +158,14 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const users=shared?.resources.some(id=>shared.catalog?.[id]?.type==='meeting') && current?.fromAdmission && !current.uncertain && participants.length
           ? await historyDirectory.audience(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
         return {staff:false,users,scope:scopeNow()};
-      },options.signal,prior,intent);
+      },options.signal,prior,{...intent,spoken:true});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
         route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
     const allowTranscript = id => m.origin.meetingOnly || isDesktop || roster()?.get(String(id))?.human === true;
+    const directCaller = () => require('../surfaces/meeting/participant-audio').singleCaller(m, roster());
     const shared = scopeNow();
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
@@ -183,7 +184,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const timer = setTimeout(() => resumeQuiet(key, until).catch(() => {}), 60000);
         timer.unref?.();
       },
-      bridge: opts => voiceLookup({ ...opts, bot, store, answer:voiceAnswer, financial, scopeNow, canLookup,
+      bridge: opts => voiceLookup({ ...opts, direct: opts.direct || directCaller, bot, store, answer:voiceAnswer, financial, scopeNow, canLookup,
         recap: (q, excerpts, turns, signal) => require('../surfaces/meeting/discussion-answer').answerDiscussion(q, excerpts, turns, signal, financial),
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';

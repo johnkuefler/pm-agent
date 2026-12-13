@@ -5,6 +5,7 @@ const { WebSocket, WebSocketServer } = require('ws');
 
 const { closeVoiceWindow } = require('./recall-events');
 const { createVoiceFloor } = require('./voice-floor');
+const { createPlaybackCaptions } = require('./playback-captions');
 const socialVoice = require('../../runtime/brain/social/voice');
 const { activeSpeaker } = require('./speaker-labels');
 const {agencyDateLabel} = require('../../lib/scheduling');
@@ -181,11 +182,15 @@ function createGptLiveMeetingRelay({
       publish: (state, openRisk) => transport.expression?.level && updateDelivery('For future replies only: previous delivery state = ' + state
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),
     }) : null;
-    const floor = createVoiceFloor({ current, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event), send: event => client.send(JSON.stringify(event)),
+    const captions = createPlaybackCaptions({ session, current });
+    session.flushPlaybackCaptions = captions.flush;
+    const floor = createVoiceFloor({ current, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
+      send: (event, audible) => client.send(JSON.stringify(captions.release(event, audible))),
       resume:fresh=>appraisal?.resume(fresh), pause:final=>appraisal?.pause(final),
       checkingClose:()=>appraisal?.checkingClose(),
       interrupt: () => updateDelivery('Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
       endTurn: (withheld,words,alreadySpeaking) => {
+        captions.flush();
         const social=socialVoice.voiceTurn(appraisal?.decision(),transport.expression?.level,floor.stats);
         if (social.quiet) {
           updateDelivery('Silent control: inputTurn=complete. '+social.hint);
@@ -197,6 +202,7 @@ function createGptLiveMeetingRelay({
             JSON.stringify({inputTurn:'complete',delivery:social.hint}) : '{"inputTurn":"complete"}' }));
       } });
     const resetVoice = () => {
+      captions.flush();
       if (session.voiceClientWs === client) closeVoiceWindow(session);
       floor.reset();
       appraisal?.reset();
@@ -358,6 +364,10 @@ function createGptLiveMeetingRelay({
       let message;
       try { message = JSON.parse(data.toString()); }
       catch { return; }
+      if (message?.type === 'nora.played') {
+        captions.played(message.playbackId);
+        return;
+      }
       if (message?.type === 'nora.avatar.ready' && ['webgl-3d','software-3d','poses','static'].includes(message.renderer)) {
         if (transport.renderer !== message.renderer) logger.log(`Meeting avatar ${message.renderer} for bot ${botId}`);
         transport.renderer = message.renderer;
@@ -416,6 +426,7 @@ function createGptLiveMeetingRelay({
 
     const release = () => {
       floor.finish();
+      if (session.flushPlaybackCaptions === captions.flush) delete session.flushPlaybackCaptions;
       if (session.lateMeetingTranscript === lateTranscript) delete session.lateMeetingTranscript;
       if (session.resetMeetingAppraisal === resetVoice) delete session.resetMeetingAppraisal;
       resetVoice();

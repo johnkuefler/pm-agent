@@ -6,6 +6,38 @@ const {answerKnowledge}=require('../../src/runtime/knowledge-answer');
 const {createMeetingAppraisal}=require('../../src/runtime/brain/meeting-appraisal');
 const {setTimeout:delay}=require('node:timers/promises');
 
+test('a self-contained repeat gets fresh evidence, a dependent question keeps its subject',async()=>{
+  const history=['earlier summary',{question:'What does Oak make?',answer:'Earlier reply',sources:[['wiki','index.md']]}];
+  for (const focus of ['current','last']){
+    const f=fixture();
+    let received;
+    const result=await answerKnowledge({...f.base,history,appraisal:{route:'knowledge',focus},
+      question:focus==='current'?'What does Oak make?':'Where?',post:async(_,body)=>{
+        received=JSON.parse(body.messages[0].content);
+        return {data:{content:[{type:'text',text:JSON.stringify({kind:'unavailable',citations:[],answer:'Unknown.'})}]}};
+      }});
+    assert.deepEqual(received.priorConversation,focus==='current'?[]:[{question:history.at(-1).question}]);
+  }
+});
+
+test('early lookups for participant-filtered staff invitations require a known solo caller',()=>{
+  const {singleCaller}=require('../../src/surfaces/meeting/participant-audio');
+  const m={origin:{direct:true},mode:'conversation'};
+  const roster=new Map([['1',{present:true,human:true}]]);
+  assert.equal(singleCaller(m,roster),false);
+  roster.fromAdmission=true;
+  assert.equal(singleCaller(m,roster),true);
+  for (const patch of [{origin:{direct:false}},{origin:{direct:true,calendar:true}},{mode:'listen'}])
+    assert.equal(singleCaller({...m,...patch},roster),false);
+  roster.set('2',{present:true,human:false});
+  assert.equal(singleCaller(m,roster),false);
+  roster.get('1').present=false;
+  assert.equal(singleCaller(m,roster),false);
+  roster.get('2').human=true;
+  roster.uncertain=true;
+  assert.equal(singleCaller(m,roster),false);
+});
+
 function fixture(){
   const catalog={
     work:{type:'fleet',title:'Latest run',clientName:'Oak'},
@@ -315,4 +347,63 @@ test('a complete direct lookup starts on classification, and resumed speech prev
     assert.equal(calls,1);
     assert.equal(sent.filter(e=>e.type==='session.commentary.append').length,resume?0:1);
   }
+});
+
+test('complete direct briefs, history and grounded follow-ups start on appraisal and only slow reads need progress',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  let decision,finish,direct=true;
+  const reads=[],spoken=[],links=[];
+  const live=voiceLookup({bot:'direct',direct:()=>direct,available:()=>true,scopeNow:()=>({revision:'r'}),
+    logger:{},store:{update:async()=>({changed:true})},appraisal:()=>decision,settleMs:30000,
+    send:e=>{if(e.type==='session.commentary.append')spoken.push(e.content);},
+    references:async sources=>links.push(sources),
+    answer:async({route})=>{
+      reads.push(route);
+      await new Promise(resolve=>{finish=resolve;});
+      return {text:'Verified.',sources:[{resource:'shared',documentId:'record'}]};
+    }});
+  t.after(live.cancel);
+  let start=0;
+  function ask(route,detail='ordinary'){
+    decision={move:'work',focus:route==='followup'?'last':'current',route,detail};
+    live.hear({type:'session.input_transcript.delta',delta:'Can you catch me up?',start_ms:start,end_ms:start+500});
+    start+=4000;
+    live.classified(decision);
+  }
+  ask('followup');await tick(1);
+  ask('brief','unfinished');await tick(1);
+  ask('history');direct=false;await tick(1);
+  assert.deepEqual(reads,[]);
+  direct=true;
+  ask('brief','overview');await tick(1);
+  assert.deepEqual(reads,['brief']);
+  await tick(1700);finish();await tick(0);
+  assert.deepEqual(spoken,['Verified.']);
+  ask('followup','citation');await tick(1);
+  assert.deepEqual(reads,['brief','followup']);
+  await tick(2600);finish();await tick(0);
+  assert.deepEqual(spoken,['Verified.','Let me check that for you.','Verified.']);
+  ask('history');await tick(1);
+  assert.deepEqual(reads,['brief','followup','history']);
+  direct=false;
+  await tick(2600);finish();await tick(0);
+  assert.equal(spoken.length,3);
+  assert.equal(links.length,2);
+});
+
+test('a roundup cites the sources briefly and passes the full authorized titles to chat',async()=>{
+  const f=fixture();
+  f.state.catalog.work.title='FY26 project 9912';
+  f.state.catalog.wiki.title='Long technical title that should not be read aloud';
+  const result=await answerKnowledge({...f.base,spoken:true,roundup:true,
+    question:'Where did you see that?',decision:{route:'followup',detail:'citation'},
+    history:[{roundup:true,sources:[['work','record'],['wiki','release.md']]}],
+    lookup:async(...args)=>{
+      const page=await f.base.lookup(...args);
+      return {...page,title:f.state.catalog[page.resource].title};
+    }});
+  assert.equal(result.text,'I got that from Fleet and the client wiki.');
+  assert.deepEqual(result.sources.map(s=>s.title),[f.state.catalog.work.title,f.state.catalog.wiki.title]);
+  assert.equal(f.messages.length,0);
 });

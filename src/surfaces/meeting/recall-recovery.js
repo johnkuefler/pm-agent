@@ -41,6 +41,7 @@ function createRecallTranscriptRecovery({ listTranscripts, getTranscript, fetchB
           const downloaded = await fetchDownload(artifact.data.download_url);
           const authoritative = recallDownloadToUtterances(downloaded, {
             transcriptId: artifact.id,
+            recordingId: bot.recordings?.find(r => r.media_shortcuts?.transcript === artifact)?.id,
             startedAt: recordingStartedAt(bot),
           });
           if (authoritative.length > Math.max(2, transcript.length * 1.2)) {

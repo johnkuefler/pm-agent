@@ -6,7 +6,8 @@ const { spokenText } = require('../../runtime/knowledge-answer');
 const { resolveSpokenClient } = require('./spoken-clients');
 
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, resolve, financial=()=>false,
-  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500, onSubmitted, appraisal }) {
+  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
+  const isDirect=typeof direct==='function' ? direct : ()=>direct;
   let pending, words = '', lastEnd = -1;
   let timer, turnDelivery, received=0;
   let transcriptRevision;
@@ -71,20 +72,22 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     }
     const prior=historyRevision===transcriptRevision && history.at(-1);
     const local=decision.route==='this_meeting'||decision.route==='local_date'||(decision.route==='followup'&&prior?.discussion);
-    if(local || direct && (['brief','history','knowledge','roundup'].includes(decision.route) ||
+    if(local || isDirect() && (['brief','history','knowledge','roundup'].includes(decision.route) ||
       (decision.route==='followup' && (prior?.roundup||prior?.sources?.length||prior?.briefTurn||prior?.confirmClient))))
-      schedule(local||decision.route==='roundup',decision);
+      schedule(local,decision);
   }
   function schedule(local,decision){
     if(!available())return;
     const revision=transcriptRevision;
-    // The acoustic appraisal already identified a complete, self-contained
-    // request. Start the read now. Voice playback still waits for the floor.
-    const ready=direct && decision.route==='knowledge' && decision.focus==='current' && !preface;
+    // The classifier has already established a complete question or a
+    // follow-up anchored to this audience. Playback still waits for the floor.
+    const sharedRead=!local && decision.route!=='roundup';
+    const ready=sharedRead && !preface && (decision.focus==='current' || decision.route==='followup');
     clearTimeout(timer);
     timer=setTimeout(()=>{
-      if(turnDelivery||decision!==appraisal?.()||!available()||(!local&&!canLookup())||scopeNow()?.revision!==revision)return;
-      run(randomUUID(), {id:null}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
+      if(turnDelivery||decision!==appraisal?.()||!available()||(!local&&!isDirect())||
+        (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
+      run(randomUUID(), {id:null,directOnly:!local}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     },ready?0:Math.max(0,settleMs-(now()-received)));
     timer.unref?.();
   }
@@ -110,7 +113,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const scope = scopeNow();
     const revision=scope?.revision;
     const current = () => available() && pending === controller && scopeNow()?.revision === revision &&
-      (!automatic || automatic===appraisal?.());
+      (!automatic || automatic===appraisal?.()) && (!delivery.directOnly || isDirect());
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => { if (current()) append('session.commentary.append', text); };
     const question = words.trim();
@@ -157,6 +160,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       historyRevision = revision;
       const organization=['agency','onboard'].includes(decision?.move) && !roundup && route!=='followup' && !decision?.sources?.includes('wiki');
       const resolved = isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, history.at(-1),decision);
+      // One-pass reads often finish just after 1.5s. An acknowledgment
+      // queued ahead of a ready answer adds an entire extra spoken turn.
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         say('Let me check that for you.');
@@ -174,7 +179,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (isDiscussion) append('session.thinking.append',
         'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
       if (result.briefTurn) append('session.thinking.append',
-        'The following is the complete audience-checked client answer. Speak its facts once. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
+        'The following is the complete audience-checked client answer. Give the key update once in one or two short sentences. Skip project codes and repeated titles. Preserve the recorded task status and due date. Never add an urgency judgment or turn a task date into a release prediction. A task due today is due today. Stop after the answer. Do not add disclaimers.');
       if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
@@ -204,7 +209,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         status = 'unavailable';
         failure = signal.aborted ? 'deadline' : 'reader';
         history = [...history.slice(-3), { question, sources: [] }];
-        say('I could not verify a current update from the shared meeting sources. Please try asking again.');
+        say('I could not verify that from the records shared with this call. Try asking me in your Slack DM.');
       }
     } finally {
       clearTimeout(progressTimer);

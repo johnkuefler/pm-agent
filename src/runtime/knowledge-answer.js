@@ -2,6 +2,16 @@
 
 const axios = require('axios');
 const spokenText = text => [...text].slice(0,850).join('');
+
+// Full titles and links still go to chat. Reading several project codes aloud
+// can take longer than the answer itself.
+function spokenCitation(records) {
+  const systems={teamwork:'Teamwork',fleet:'Fleet',wiki:'the client wiki',confluence:'Confluence',meeting:'the meeting notes'};
+  const names=records.map(r=>systems[r.type] || 'the shared records');
+  const labels=records.map((r,i)=>r.title+' in '+names[i]);
+  const brief=labels.join(' and ').length<=64 && records.every(r=>r.title && !/\d/.test(r.title));
+  return 'I got that from '+new Intl.ListFormat('en').format([...new Set(brief ? labels : names)])+'.';
+}
 const READ = { name: 'knowledge_read', description: 'Read a bound document, live project status, or an authorized transcript. Use an exact documentId from wikiPages or search. Only read pages that have no citation yet. Use record for a fixed source.',
   input_schema: { type: 'object', properties: { resource: { type: 'string' }, documentId: { type: 'string' } }, required: ['resource','documentId'], additionalProperties: false } };
 const SEARCH = { name: 'knowledge_search', description: 'Find pages in an allowed wiki or Confluence site using one distinctive keyword or short topic. The server reads matches for you. A page with a citation is already a full read. Use it directly when it answers the question.',
@@ -50,7 +60,11 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     allowOperationalHandoff = false;
   }
   const localOnly=social?.localOnly || social?.kind==='recall';
-  if (social?.currentOnly) history = [];
+  // A fresh, self-contained question can repeat a previous one. Include
+  // earlier turns only when needed for reference resolution.
+  const standalone = intent.route === 'knowledge' && intent.focus === 'current' &&
+    !roundup && !organization && !['citation','verify','correction','another'].includes(intent.detail);
+  if (standalone || social?.currentOnly) history = [];
   else if (social?.kind==='recall') history=history.slice(-1).filter(t=>t?.question && !t.sources?.length);
   if (social?.lastOnly) history=history.slice(-1);
   const matches=new Map();
@@ -246,11 +260,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     const sources = recentPages.map(page => references[page.citation - 1]);
     await control?.verify(sources, signal);
     check();
-    const labels = recentPages.map(page => {
-      const resource = scope.catalog[page.resource];
-      return resource.title + ' in ' + ({teamwork:'Teamwork',fleet:'Fleet',wiki:'the client wiki'}[resource.type]);
-    });
-    const text = 'I got that from ' + [...new Set(labels)].join(' and ') + '.';
+    const text = spokenCitation(recentPages.map(page => scope.catalog[page.resource]));
     if (financial(text)) throw new Error('No shareable source title.');
     return {text,sources};
   }
@@ -490,4 +500,4 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   }
   throw new Error('No verified answer within the lookup budget.');
 }
-module.exports = { answerKnowledge, spokenText };
+module.exports = { answerKnowledge, spokenText, spokenCitation };

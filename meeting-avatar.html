@@ -184,7 +184,7 @@
       playbackContext = null;
     }
 
-    function playAudio(base64) {
+    function playAudio(base64, playbackId) {
       if (!base64 || muted) return;
       if (!playbackContext || playbackContext.state === 'closed') {
         playbackContext = new AudioContext({ sampleRate: targetRate });
@@ -211,8 +211,16 @@
       lastSource = source;
       source.start(startAt);
       playbackEnd = startAt + buffer.duration;
+      const socket = relay, attempt = activeAttempt;
       setStatus('Speaking', 'speaking');
       source.onended = () => {
+        // A queued packet can be cancelled before it plays. Only acknowledge a
+        // completed source from this capture, even if a later source is queued.
+        if (playbackId && !muted && activeAttempt === attempt && relay === socket &&
+            socket.readyState === WebSocket.OPEN && source.context === playbackContext &&
+            playbackContext.state === 'running' && playbackContext.currentTime >= startAt + buffer.duration - .006) {
+          socket.send(JSON.stringify({ type: 'nora.played', playbackId }));
+        }
         // Keep speaking through the full delayed sample window. On a slow frame
         // the last syllable can still be in the analyser after the offset alone.
         // Only the last source can finish this phrase. Mute and yield bypass the delay.
@@ -274,7 +282,7 @@
           if (attempt.captured) { clearTimeout(attempt.timer); reconnectAttempt = 0; }
           voiceStatus();
         }
-        if (message.type === 'session.output_audio.delta' && attempt.ready && attempt.captured) playAudio(message.delta);
+        if (message.type === 'session.output_audio.delta' && attempt.ready && attempt.captured) playAudio(message.delta, message.playbackId);
         if (message.type === 'nora.mute') {
           muted = message.muted !== false;
           if (muted) stopPlayback();
