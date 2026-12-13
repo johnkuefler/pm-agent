@@ -174,6 +174,7 @@ function createGptLiveMeetingRelay({
       acoustic:true, settleMs:65,
       onDecision: result => {
         if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
+        bridge?.classified?.(result);
       },
       publish: (state, openRisk) => transport.expression?.level && updateDelivery('For future replies only: previous delivery state = ' + state
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),

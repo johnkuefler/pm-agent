@@ -27,11 +27,13 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   // "Show me how to create a task" inside a video request isn't a write.
   const screened=new WeakSet();
   async function inbound(event,source) {
+    const turn=require('./turn').turn(event);
     if(event?.channel_type!=='im'||event.type!=='message'||event.subtype||event.files?.length||
-      event.thread_ts||!requestSafe(event.text)||!/\b(video|clip|loom|screencast|tutorial|screen recording)\b/i.test(event.text)||
+      event.thread_ts||!requestSafe(event.text)||(turn ? turn.route!=='recording' && turn.kind!=='record' :
+        !/\b(video|clip|loom|screencast|tutorial|screen recording)\b/i.test(event.text))||
       !signedActor(event,source))return null;
     screened.add(source);
-    const decision=await social.plan(event.text,personal.profile(source),[],undefined,true);
+    const decision=turn?.kind==='record'?turn:await social.plan(event.text,personal.profile(source),[],undefined,true);
     if(decision.kind==='record'&&await request(event,source,decision,true))return '';
     return null;
   }

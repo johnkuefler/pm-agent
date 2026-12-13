@@ -25,7 +25,7 @@ const series = /\b(?:every (?:other |two |2 )?(?:weekday|day|week|month|monday|t
 function createStaffScheduling({ db, store, personal, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
   calendar = staffCalendar, serialize, actorFor = signedActor }) {
-  async function run(e, actor, stateKey, text, explicit, style, profile) {
+  async function run(e, actor, stateKey, text, explicit, style, profile,decision) {
     const state = await store.read(stateKey);
     const active = state?.expires > Date.now();
     if (state?.ts && Number(e.ts) <= Number(state.ts)) return '';
@@ -33,9 +33,10 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       || (active && /^(?:same time|actually|every |weekly|monthly|biweekly|daily)/i.test(text)));
     // A fresh task or document request owns its corrections. Do not let a
     // previous calendar proposal take 'actually, move that task' or its next yes.
-    const switched = /\b(?:teamwork|tasks?|wiki|confluence|pdf|client brief|project update)\b/i.test(text);
+    const switched = decision ? decision.route!=='followup' : /\b(?:teamwork|tasks?|wiki|confluence|pdf|client brief|project update)\b/i.test(text);
     const correction = active && !state.pending && revisedWindow(text,state.search);
-    if (!explicit && (switched || !(active && (correction || continuation.test(text) || confirm.test(text) || seriesEdit)))) {
+    const pendingControl=active && (confirm.test(text)||/^(?:no|never mind|nevermind|stop)[.! ]*$/i.test(text));
+    if (!explicit && !pendingControl && (switched || !(active && (decision || correction || continuation.test(text) || seriesEdit)))) {
       if (active) await store.update(stateKey, () => ({ expires: 1 }));
       return null;
     }
@@ -83,7 +84,8 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     }
     let proposed, openingReply, offered, search;
     const priorOffer = active && hash === state.hash && state.offered;
-    const booking = /\b(?:book|reserve|hold|block off|set up)\b|(?:^|\bplease |\byou |\bto )schedule\s/i.test(text);
+    const booking = decision ? decision.route==='calendar_book' :
+      /\b(?:book|reserve|hold|block off|set up)\b|(?:^|\bplease |\byou |\bto )schedule\s/i.test(text);
     const seen = new Set();
     const availability = new Set();
     const freeBusy = { ...api.busyTool, definition: { ...api.busyTool.definition,
@@ -144,16 +146,16 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       'Use only busy intervals for other people. Offer common openings during business hours unless asked otherwise. ' +
       'For changes resolve ambiguity first and use calendar_propose. No change has happened until confirmed. ' +
       'When a busy window is unavailable say whose availability you could not check. Keep replies short.' +
-      (booking ? ' This is a booking request. Check the requested slot, then call calendar_propose to prepare it before asking for confirmation. If a detail is missing, ask for it.' : '') +
+      (booking ? ' Distinguish asking to find time from asking to reserve it. Only for an explicit reservation, check the slot then call calendar_propose before asking for confirmation. Otherwise just return the available time.' : '') +
       (priorOffer && booking ? ' Previously offered opening for this requester: ' + JSON.stringify(priorOffer) : '');
-    const request = { model: model(text), max_tokens: 900, system, tools: tools.map(t => t.definition),
+    const request = { model: model(decision), max_tokens: 900, system, tools: tools.map(t => t.definition),
       messages: history.concat({ role: 'user', content: text }) };
     if (correction && hash === state.hash) await executors[freeBusy.definition.name](correction);
     const response = openingReply ? null : (await loop(request, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY,
       'anthropic-version': '2023-06-01' } }, executors, 8, { deadlineMs: 55000, terminalToolNames: ['calendar_propose'], origin: { kind: 'slack', channel: e.channel, requester: user } })).response;
     let reply = proposed ? proposed.description + '? Reply “yes” to confirm.' :
       openingReply && !booking ? openingReply : response.data.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Which meeting or time should I check?';
-    if (!proposed && booking && !reply.trim().endsWith('?')) reply = openingReply && !offered ? openingReply :
+    if (!proposed && booking && !reply.trim().endsWith('?')) reply = openingReply ? openingReply :
       'I haven’t prepared a booking yet. Which time, title, and guests should I use?';
     if (!financialApproved(user) && financial(reply)) {
       proposed = null;
@@ -167,12 +169,13 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
   async function handle(e, source) {
     if (e.type !== 'message' || e.subtype || e.channel_type !== 'im' || !e.text) return null;
     const text = e.text.trim();
-    const explicit = calendarIntent(text);
+    const decision=require('./turn').turn(e);
+    const explicit = decision ? decision.route.startsWith('calendar_') || /^(?:connect|disconnect) calendar[.! ]*$/i.test(text) : calendarIntent(text);
     const actor = actorFor(e, source);
     if (!actor) return explicit ? 'I could not verify this private calendar request.' : null;
     const key = keyFor('staffschedule', [actor, e.channel, e.thread_ts || '']);
     try {
-      return await serialize(key, () => run(e, actor, key, text, explicit, personal?.style(source) || '',personal?.profile?.(source)));
+      return await serialize(key, () => run(e, actor, key, text, explicit, personal?.style(source) || '',personal?.profile?.(source),decision));
     } catch (err) {
       if (err.message === 'The selected time is now busy.') return 'Someone is busy at that time. Ask me for another opening.';
       if (err.response?.status === 412) return 'That meeting changed in Google. Ask me again so I can check the latest details.';

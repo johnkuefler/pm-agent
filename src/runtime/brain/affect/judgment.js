@@ -3,6 +3,7 @@
 // One vocabulary for Nora's existing voice appraisal and Slack turns. Only
 // validated labels cross into the application. Model text is never a command.
 const care=require('../social/care');
+const routing=require('./routing');
 const events=['routine','unclear','setback','progress','resolved','strain','repair'];
 const moves=['work','chat','celebrate','listen','recall','prioritize','prepare','compose','close','pause'];
 const voiceMoves=[...moves,'agency','onboard'];
@@ -47,10 +48,11 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
       'For information requests, use team_onboarding with work for employee orientation, an agency coming on board or readiness for people joining us. A customer or client kickoff uses lookup_requested. Agency processes, responsibilities and other organizational questions use agency_context. Other external facts require lookup_requested. Social turns require no external facts.',
       care.recording
     ].join(' '));
+  if(!video)Object.assign(properties,routing.schema(voice));
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:90,
-      messages:[{role:'system',content:system},{role:'user',content:JSON.stringify(dialogue)}],
+      messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)},{role:'user',content:JSON.stringify(dialogue)}],
       response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema:{
         type:'object',additionalProperties:false,properties,required:Object.keys(properties)
       }}}})
@@ -60,7 +62,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(choice?.finish_reason!=='stop'||choice.message?.refusal)throw new Error('Incomplete appraisal');
   const value=JSON.parse(choice.message.content);
   if(video)return value?.move==='record'&&Object.keys(value).length===1?{move:'record',focus:'current',workload:'change_requested',subject:'speaker_alone',initiative:false,event:'routine'}:null;
-  if(!valid(value) || (!voice && (!workload.includes(value.workload) || !subject.includes(value.subject))) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
+  if(!valid(value) || !routing.valid(value,voice) || (!voice && (!workload.includes(value.workload) || !subject.includes(value.subject))) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
      (voice && (!Number.isInteger(value.issueIndex)||value.issueIndex< -1||value.issueIndex>=dialogue.recentIssues.length)))
     throw new Error('Invalid appraisal');
   return value;

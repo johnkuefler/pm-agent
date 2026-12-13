@@ -21,7 +21,7 @@ function memory(){
   }};
 }
 
-async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,staff=true}={}){
+async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,staff=true,social}={}){
   const store=memory(),rows=[],cases=scenarios(team),results=[];
   const quality=interactionQuality({store,financial,now:()=>at});
   await store.update(guideKey('T'),()=>({...guide}));
@@ -39,6 +39,8 @@ async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,
       const {attestation}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(at)});
       let called=false,got=[],error=false,lead=0;
       const start=Date.now();
+      const {interpret,turn}=require('../../src/surfaces/slack/turn');
+      if(social)await interpret(body.event,attestation,social,{},prior.map(n=>({role:'assistant',content:guide.sections[n-1].text})));
       const handle=staffGuide({store,access:{staff:async()=>staff,guideMember:async()=>staff},policy:()=>({workspace:'T'}),financial,
         serialize:(_,f)=>f(),now:()=>at,select:async input=>{
           called=true;
@@ -57,7 +59,7 @@ async function replay(guide,team,{select=selectSections,at=guide.startsAt+60000,
         }});
       await handle(body,attestation);
       const ok=!error && JSON.stringify(got)===JSON.stringify(want);
-      results[i]={id:i+1,q,prior,want,got,lead,called,error,ok,ms:Date.now()-start};
+      results[i]={id:i+1,q,prior,want,got,lead,called,error,ok,route:turn(body.event)?.route,ms:Date.now()-start};
     }
   }
   await Promise.all(Array.from({length:6},worker));

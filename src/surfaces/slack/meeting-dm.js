@@ -19,7 +19,7 @@ async function meetingDm(body, attestation, command, post, canCreate) {
   const origin = { inboundTs:e.ts, team: body.team_id, user: e.user, channel: e.channel, direct: true, meetingOnly: true, thread: e.thread_ts };
   if (!meetingDmScope(origin)) return false;
   const status = /^(?:nora[, ]+)?meeting status[?.!]*$/i.test((e.text || '').trim());
-  const intent = meetingIntent(e.text);
+  const intent = meetingIntent(e.text,false,require('./turn').turn(e));
   if (!status && !intent) return false;
   if (!audit(attestation).complete_chain_verified) return true;
   if (status) {

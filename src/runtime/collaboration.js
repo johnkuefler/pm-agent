@@ -96,11 +96,11 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
-    if (await feedback(body,attestation) || await guide(body,attestation) || await briefs.inbound(body,attestation)) return true;
+    if (await feedback(body,attestation) || await briefs.inbound(body,attestation)) return true;
     const event = body.event || {};
     const origin = { team: body.team_id, user: event.user, channel: event.channel, direct: event.channel_type === 'im' };
     if (briefs.enabled() && origin.direct && process.env.NORA_AGENCY_MEETING_ACTORS?.split(',').includes(origin.team+':'+origin.user)
-      && require('../surfaces/slack/meeting-commands').meetingIntent(event.text||'')) {
+      && require('../surfaces/slack/meeting-commands').meetingIntent(event.text||'',false,require('../surfaces/slack/turn').turn(event))) {
       if(!require('./source-attestation').audit(attestation).complete_chain_verified)return true;
       if(!await access.staff([origin.user],origin.team).catch(()=>false)) {
         await post(origin,'I could not verify your agency meeting access.');return true;
@@ -138,7 +138,9 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     async function voiceAnswer(options) {
       if (options.roundup || options.appraisal?.organization) return answer(options);
       const prior=options.history?.at(-1)?.briefTurn;
-      const client=agencyClient(options.question,prior) || (agencyRoom() && continuesBrief(options.question,prior) && agency.client(prior.client));
+      const client=agencyClient(options.question,prior) ||
+        (agencyRoom() && ['brief','history'].includes(options.route) && agency.client(options.question)) ||
+        (agencyRoom() && prior && (options.route==='followup'||continuesBrief(options.question,prior)) && agency.client(prior.client));
       const correction=clientCorrection(options.question,prior);
       const question=correction || (deadlineFollow(options.question) ? "What's due next?" : options.question);
       if(!client)return agencyRequest(options.question) ? {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]} : answer(options);
@@ -149,7 +151,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         const users=shared?.resources.some(id=>shared.catalog?.[id]?.type==='meeting') && current?.fromAdmission && !current.uncertain && participants.length
           ? await historyDirectory.audience(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
         return {staff:false,users,scope:scopeNow()};
-      },options.signal,correction ? undefined : prior);
+      },options.signal,correction ? undefined : prior,{route:options.route});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),question:sourceFollow(question)?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
     const isDesktop = key.startsWith('collab:desktop:');
@@ -252,6 +254,6 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return true;
   }
   return { tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
-    group, social:affect.social, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
+    group, social:affect.social, guide, assist, participation, quality, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

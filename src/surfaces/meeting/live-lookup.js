@@ -7,7 +7,7 @@ const { resolveSpokenClient, requestsDocumentRead, documentPreface, confirmsClie
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, knownBrief = () => false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 1500, onSubmitted, appraisal }) {
   let pending, words = '', lastEnd = -1;
-  let timer, fallback;
+  let timer, fallback, started=false, received=0;
   let transcriptRevision;
   let history = [], historyRevision;
   const seen = new Set();
@@ -34,6 +34,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   }
   function cancel() {
     stopPending();
+    started=false;
     words = '';
     lastEnd = -1;
     transcriptRevision = undefined;
@@ -55,19 +56,34 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     else if (gap > 1300) words += ' ';
     transcriptRevision = revision;
     words = (words + event.delta).slice(-2000);
+    started=false;
+    received=now();
     lastEnd = event.end_ms;
     const confirmation = historyRevision === scopeNow()?.revision && history.at(-1)?.confirmClient && confirmsClient(words);
     const local = aboutCall(words) || localDate(words) || (direct && (needsTopic(words) || roundupTurn(words)));
-    if ((local || (direct && (requestsDocumentRead(words) || briefRequest(words) || confirmation) && canLookup())) && available()) {
-      const revision = scopeNow()?.revision;
-      timer = setTimeout(() => {
-        if (!available() || (!local && !canLookup()) || scopeNow()?.revision !== revision) return;
-        // A provider may acknowledge an explicit request without emitting a delegation.
-        // Unsolicited commentary uses a null delegation ID on the same active media session.
-        run(randomUUID(), { id: null }, true).catch(() => logger.warn?.('Meeting document read unavailable'));
-      }, settleMs);
-      timer.unref?.();
+    if (local || (direct && (requestsDocumentRead(words) || briefRequest(words) || confirmation) && canLookup())) schedule(local);
+  }
+  // A provider acknowledgment need not include a delegation. Reuse the acoustic turn
+  // assessment without holding the floor or starting a second lookup for the same speech.
+  function classified(decision) {
+    if(!direct || !words || started || !available() || decision!==appraisal?.())return;
+    if(['close','pause','listen','celebrate','chat'].includes(decision.move)){
+      clearTimeout(timer);
+      return;
     }
+    const prior=historyRevision===transcriptRevision && history.at(-1);
+    if(['brief','history','knowledge','roundup','this_meeting'].includes(decision.route) ||
+      (decision.route==='followup' && (prior?.roundup||prior?.discussion||prior?.briefTurn)))schedule(decision.route==='this_meeting');
+  }
+  function schedule(local){
+    if(!available())return;
+    const revision=transcriptRevision;
+    clearTimeout(timer);
+    timer=setTimeout(()=>{
+      if(started||!available()||(!local&&!canLookup())||scopeNow()?.revision!==revision)return;
+      run(randomUUID(), {id:null}, true).catch(()=>logger.warn?.('Meeting document read unavailable'));
+    },Math.max(0,settleMs-(now()-received)));
+    timer.unref?.();
   }
   async function delegate(event) {
     const id = event.delegation?.id;
@@ -82,6 +98,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   }
   async function run(id, delivery, automatic = false) {
     stopPending();
+    started=true;
     if (automatic) fallback = delivery;
     const controller = new AbortController();
     pending = controller;
@@ -90,9 +107,14 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => { if (current()) append('session.commentary.append', text); };
     const question = words.trim();
-    const isDiscussion = aboutCall(question);
+    const decision=appraisal?.(), route=decision?.route;
+    const prior=historyRevision===scope?.revision && history.at(-1);
+    const isDiscussion = discussion && recap && (route==='this_meeting' ||
+      (route==='followup' && prior?.discussion) || aboutCall(question));
     const dateAnswer = localDate(question);
-    const roundup = !isDiscussion && !dateAnswer && roundupTurn(question);
+    const roundup = !isDiscussion && !dateAnswer && ((route==='roundup'||(route==='followup'&&prior?.roundup))
+      ? canLookup() && scope?.resources?.some(id=>['teamwork','fleet'].includes(scope.catalog?.[id]?.type))
+      : roundupTurn(question));
     const clarifyTopic = !roundup && !isDiscussion && !dateAnswer && needsTopic(question);
     const allowed = () => Boolean(scopeNow() && (isDiscussion || dateAnswer || clarifyTopic || canLookup()));
     const key = keyFor('lookup', [bot, id]);
@@ -116,7 +138,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (!claimed || signal.aborted || !current() || !allowed()) return;
       if (historyRevision !== scope.revision) history = [];
       historyRevision = scope.revision;
-      const decision=appraisal?.();
       const organization=['agency','onboard'].includes(decision?.move) && !roundup;
       const resolved = isDiscussion || dateAnswer || organization || briefRequest(question) ? {question} : resolveSpokenClient(question, scope, history.at(-1));
       progressTimer = setTimeout(() => {
@@ -131,7 +152,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
-        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true, roundup,
+        : await answer({ question: resolved.question, history, scopeNow, signal, spoken: true, roundup,route,
           ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
@@ -176,6 +197,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
     }
   }
-  return { hear, delegate, cancel };
+  return { hear, delegate, cancel, classified };
 }
 module.exports = { voiceLookup };

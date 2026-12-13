@@ -43,6 +43,11 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
         knowledge, eventTime, revision: current.revision, expires: now() + 3600000 });
       return knowledge;
     }
+    const decision=require('./turn').turn(event);
+    if(decision){
+      const follow=decision.route==='followup' && row?.revision===current.revision && row.knowledge && row.expires>now();
+      return select(Boolean(follow || decision.route==='knowledge' || decision.organization));
+    }
     const operational = /\b(?:put|add|drop|stick)\b.{0,60}\b(?:my|the|our|same) list\b|\b(?:create|rename|reopen|reschedule|assign|reassign)\b|\b(?:add|move|push|bump|update|finish|close|cancel|schedule|complete|mark|leave)\b.{0,35}\b(?:it|one|that|task|back|day|note|done)\b|\b(?:subtasks?|task lists?|inbox|email draft)\b/i;
     const fleetAction = /\b(?:pause|resume|run|restart|wake|dispatch|assign|reconfigure|cancel|disable|enable)\s+(?:the |our |that |an? )?(?:[\w-]+\s+){0,2}agent\b/i.test(text);
     const multipleSources = [/\bfleet\b/i,/\bteamwork\b/i,/\bwikis?\b/i,/\bconfluence\b/i].filter(re=>re.test(text)).length > 1;
@@ -101,14 +106,15 @@ function scopedConversations({ personal, policy, scope, store, answer, command, 
       const id = keyFor('delivery', [origin.team, origin.channel, event.ts]);
       const claim = await store.update(id, prev => prev ? null : { status: 'processing', expires: now() + retention() });
       if (!claim.changed) return;
-      const intent = meetingIntent(text);
+      const decision=require('./turn').turn(event);
+      const intent = meetingIntent(text,false,decision);
       if (intent && (origin.direct || mention || history)) {
         const resources = [...new Set((history?.turns || []).flatMap(turn => turn.sources.map(([resource]) => resource)))];
         await command(origin, event.ts + ':' + origin.channel, { ...intent, resources });
         await store.update(id, v => ({ ...v, status: 'processed' }));
         return;
       }
-      if (!appraisal?.organization && taskIntake && await taskIntake({ origin, scopeNow, text, publish: msg => post(origin, msg) })) {
+      if (!appraisal?.organization && taskIntake && await taskIntake({ origin, scopeNow, text, decision,publish: msg => post(origin, msg) })) {
         await store.update(key, r => ({ ...(r?.revision === current.revision ? r : { turns: [], summary: '' }), revision: current.revision, last: now(), expires: now() + retention() }));
         await store.update(id, v => ({ ...v, status: 'processed' }));
         return;

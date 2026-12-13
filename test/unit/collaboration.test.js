@@ -475,20 +475,33 @@ test('a direct wiki follow-up gets one read with missing, early or late provider
   const fresh = await fixture(t);
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
   for (const mode of ['missing','early','late','muted','group','cancelled']) {
-    const sent = [], store = fresh(); let reads = 0, active = true, finish;
+    const sent = [], storage = fresh(); let reads = 0, active = true, finish, begin, complete;
+    const reading=new Promise(resolve=>{begin=resolve;});
+    const persisted=new Promise(resolve=>{complete=resolve;});
+    const store={...storage,update:async(...args)=>{
+      const row=await storage.update(...args);
+      if(row.changed && row.value.status!=='started')complete();
+      return row;
+    }};
     const answer = new Promise(resolve => { finish = resolve; });
     const live = voiceLookup({ bot:mode,store,direct:mode !== 'group',settleMs:10,scopeNow:()=>({revision:'v'}),
-      available:()=>active, send:e=>sent.push(e),logger:{},answer:async()=>{reads++;return answer;},references:async()=>{} });
+      available:()=>active, send:e=>sent.push(e),logger:{},answer:async()=>{reads++;begin();return answer;},references:async()=>{} });
     live.hear({type:'session.input_transcript.delta',delta:'Look at their wiki.',start_ms:0,end_ms:1100});
     const native = {delegation:{target:'client',id:'native'}};
     if (mode === 'early') void live.delegate(native);
     if (mode === 'muted') active = false;
     if (mode === 'cancelled') live.cancel();
-    await wait(45);
+    // Late delegation means after lookup begins, independent of disk speed.
+    const shouldRead = ['missing','early','late'].includes(mode);
+    let timer;
+    const timeout=shouldRead && new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(mode)),2000);});
+    if(shouldRead)await Promise.race([reading,timeout]);
+    else await wait(45);
     if (mode === 'late') await live.delegate(native);
     finish({text:'Verified wiki answer.',sources:[]});
-    await wait(45);
-    const shouldRead = ['missing','early','late'].includes(mode);
+    if(shouldRead)await Promise.race([persisted,timeout]);
+    else await wait(45);
+    clearTimeout(timer);
     assert.equal(reads,Number(shouldRead),mode);
     const output = sent.filter(e=>e.type === 'session.commentary.append');
     assert.equal(output.length,Number(shouldRead),mode);
