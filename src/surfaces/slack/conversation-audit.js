@@ -84,7 +84,20 @@ function createSlackConversationAudit({ db, databaseReady = () => true, logger =
   return { recordInbound, mark };
 }
 
+// A short confirmation belongs to the proposal the requester just received.
+// Check the shared inbox across workflows without sending its contents to a model.
+async function followsProposal(db,channel,user,proposal,confirmation) {
+  if(!proposal || !confirmation || !(Number(confirmation)>Number(proposal)))return false;
+  try {
+    const [current,prior]=await db.listSlackConversationAudit({channel,user,limit:2});
+    return current?.inbound_ts===confirmation && prior?.inbound_ts===proposal &&
+      prior.handling_status==='delivered' && prior.response_slack_timestamps?.some(ts=>
+        Number(ts)>Number(proposal) && Number(ts)<Number(confirmation))===true;
+  } catch {return false;}
+}
+
 module.exports = {
+  followsProposal,
   MAX_SLACK_AUDIT_TEXT_CHARS,
   slackAuditInteractionId,
   shouldAuditSlackInbound,

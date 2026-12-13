@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node server.js",
     "eval:onboarding": "node test/helpers/guide-replay.js",
+    "eval:journeys": "node test/helpers/guide-journeys.js",
     "test": "node --test --test-concurrency=1 \"test/contract/*.test.js\" \"test/integration/*.test.js\" \"test/unit/*.test.js\"",
     "test:unit": "node --test --test-concurrency=1 \"test/unit/*.test.js\"",
     "deploy:check": "node scripts/check-deploy-readiness.js"

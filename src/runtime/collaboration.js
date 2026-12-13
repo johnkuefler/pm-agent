@@ -67,7 +67,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   }
   registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope });
   require('../surfaces/meeting/desktop-transport').registerDesktop(app, { store, policy, scope, onMute, ...desktop });
-  const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ store, financial, ...taskIntake });
+  const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ db, store, financial, ...taskIntake });
   // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
   const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
   const conversationScope = origin => slackScope(slackPolicy(), origin);
@@ -82,9 +82,10 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return process.env.NORA_FOLLOWUPS_ENABLED === '1' && conversationScope(origin)?.revision;
   }
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
-  const guide = require('../surfaces/slack/staff-guide').staffGuide({store,access,policy:slackPolicy,financial,post,serialize});
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
+  const guide = require('../surfaces/slack/staff-guide').staffGuide({store,access,policy:slackPolicy,financial,post,serialize,
+    style:source=>affect.social.current(personal.profile(source))});
   const participation = require('./brain/social/participation').participation({store,avoidHumor:personal.avoidHumor});
   const prioritize = require('./brain/social/triage').triage({access,twGet,financial,legacyTurn,expression});
   const historyDirectory = require('./brain/history-directory').historyDirectory({store,access,workspace:()=>slackPolicy()?.workspace});

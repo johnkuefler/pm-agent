@@ -64,6 +64,10 @@ function measure(rows, jobs, lookups, voice, at) {
     const related = deferred.get(id);
     const elapsed = time(r.responded_at)-received;
     if (elapsed >= 0) {
+      if(r.response_kind==='scoped_reply' && r.metadata?.quality?.guideReply===true){
+        add('guideTimed');
+        add('guideMs',elapsed);
+      }
       add(related ? 'acks' : 'timed');
       if (elapsed < (related ? 2000 : 3000)) add(related ? 'fastAcks' : 'fast');
     }
