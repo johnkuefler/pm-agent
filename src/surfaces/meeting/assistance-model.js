@@ -12,6 +12,7 @@ function transcriptChunks(transcript, maxChars = 24000) {
   const chunks = [];
   let chunk = [], length = 0;
   transcript.forEach((line, index) => {
+    if (line.is_assistant) return;
     const item = { index, speaker: compact(line.speaker, 150), text: compact(line.text, 10000) };
     const size = JSON.stringify(item).length;
     if (length + size > maxChars && chunk.length) { chunks.push(chunk); chunk = []; length = 0; }
@@ -28,7 +29,7 @@ function validateNotes(value, transcript) {
     const index = Number(item.source_index);
     const source = transcript[index];
     const quote = compact(item.quote, 1200);
-    if (!Number.isInteger(index) || !source || !quote || !compact(source.text, 10000).includes(quote)) return null;
+    if (!Number.isInteger(index) || !source || source.is_assistant || !quote || !compact(source.text, 10000).includes(quote)) return null;
     const owner = compact(item.owner, 150) || null;
     const due = compact(item.due_text, 150) || null;
     const speaker = compact(source.speaker,150);

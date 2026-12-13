@@ -76,6 +76,7 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
     if(matches.length===1) await confirm(matches[0].key,cmd.code,'chatAt',at);
   }
   async function hear(body,row,session) {
+    if (row.is_assistant) return;
     let cmd=spokenCommand(row.text);
     const at=Date.parse(row.spoken_at),bot=body.data?.bot?.id,pid=row.participant_id,recording=row.recording_id;
     if (!bot || !recording || !/^\d+$/.test(String(pid)) || !Number.isFinite(at) || Math.abs(now()-at)>90000) {session.taskStatement=null;return;}
@@ -145,7 +146,7 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
       return;
     }
     if (cmd.kind==='details' && (!fresh || !['preview','clarify'].includes(prior.state))) return;
-    const evidence=(session.transcript||[]).filter(t=>t.start_seconds<=row.start_seconds && t.start_seconds>=row.start_seconds-120)
+    const evidence=(session.transcript||[]).filter(t=>!t.is_assistant && t.start_seconds<=row.start_seconds && t.start_seconds>=row.start_seconds-120)
       .slice(-20).map(t=>discussionLine(t,session.discussionAudience,financial)).filter(Boolean).slice(-12);
     if (cmd.kind==='details') evidence.unshift(...(prior.evidence||[]));
     const bounded=evidence.slice(-18);

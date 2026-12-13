@@ -39,7 +39,7 @@ function createMeetingAssistance(deps) {
   async function finished(botId) {
     if (!initialized) return;
     const doc = await getTranscript(botId);
-    if (!doc?.ended || !doc.transcript?.length) return;
+    if (!doc?.ended || !doc.transcript?.some(line => !line.is_assistant)) return;
     return store.update(botId, r => {
       if (r.deleted) return null;
       const hash = digest(doc.transcript);
@@ -104,7 +104,7 @@ function createMeetingAssistance(deps) {
           const doc = botId ? await getTranscript(botId) : null;
           if (doc?.ended && doc.transcript?.length) packet.sources.push({ kind: 'previous_meeting',
             bot_id: botId, title: item.meta.title, at: item.meta.start,
-            transcript: doc.transcript.map(u => `${u.speaker}: ${u.text}`)
+            transcript: doc.transcript.filter(u => !u.is_assistant).map(u => `${u.speaker}: ${u.text}`)
               .filter(t => !financialContent(t)).join('\n').slice(-12000),
             coverage: 'Most recent 12000 characters from the previous meeting transcript.' });
         }
@@ -124,7 +124,7 @@ function createMeetingAssistance(deps) {
   }
   async function extract(record, signal) {
     const doc = await getTranscript(record.bot_id);
-    if (!doc?.ended || !doc.transcript?.length) return;
+    if (!doc?.ended || !doc.transcript?.some(line => !line.is_assistant)) return;
     const hash = digest(doc.transcript);
     if (record.notes.transcript_hash !== hash) { await finished(record.bot_id); return; }
     const chunks = transcriptChunks(doc.transcript);

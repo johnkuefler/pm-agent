@@ -1,5 +1,15 @@
 # Meeting preparation and draft notes
 
+### Zoom transcripts
+
+Voice-enabled joins request [separate speaker transcription from Recall](https://docs.recall.ai/docs/meeting-agents-include-meeting-agents-in-recordings).
+Recall transcribes the outgoing voice alongside the other participants. Its reserved
+participant ID 2147483647 identifies Nora on both live and recovered transcripts.
+Nora stores her words as labeled text in the same meeting record. They cannot
+initiate tasks or serve as evidence of human commitments. Direct conversations
+disable mixed MP4 recording. No additional audio file or second transcription pass is needed.
+This setting takes effect when a new Recall bot is created.
+
 ## Zoom app invitations in Slack DMs
 
 An administrator can enable auto-join for an individual DM by setting

@@ -85,6 +85,7 @@ test('Recall bot config keeps legacy joins transcription-only without a voice to
     camera: { kind: 'webpage', config: { url: 'https://nora.example.com/voice-agent' } },
   });
   assert.equal(config.recording_config.video_separate_png, undefined);
+  assert.equal(config.recording_config.transcript.diarization, undefined);
   assert.equal(config.recording_config.include_bot_in_recording, undefined);
   const streaming = config.recording_config.transcript.provider.assembly_ai_v3_streaming;
   assert.equal(streaming.speech_model,'universal-streaming-english');
@@ -104,6 +105,7 @@ test('Recall bot config enables the secured GPT-Live webpage for new joins', () 
       url: 'https://nora.example.com/voice-agent?token=secret-token',
     } },
   });
+  assert.equal(config.recording_config.transcript.diarization.use_separate_streams_when_available, true);
   assert.deepEqual(config.recording_config.include_bot_in_recording, { audio: true });
   assert.equal(config.recording_config.video_separate_png, undefined);
   assert.deepEqual(config.recording_config.realtime_endpoints[1], {

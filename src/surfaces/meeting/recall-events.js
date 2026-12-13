@@ -6,6 +6,15 @@ function clean(value) {
   return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
 }
 
+// Recall reserves this participant ID for the meeting agent's outbound audio.
+// A participant display name (even "Nora") is never proof of identity.
+function speakerFields(participant) {
+  if (String(participant.id) === '2147483647') {
+    return { speaker: 'Nora (AI assistant)', is_assistant: true, participant_id: participant.id };
+  }
+  return { speaker: clean(participant.name) || 'Participant' };
+}
+
 function relativeTimestamp(word, edge) {
   const value = word?.[`${edge}_timestamp`]?.relative;
   return Number.isFinite(Number(value)) ? Number(value) : null;
@@ -41,7 +50,7 @@ function parseRecallTranscriptEvent(event = {}, { now = new Date() } = {}) {
   return {
     bot_id: botId || null,
     utterance: {
-      speaker: clean(participant.name) || 'Participant',
+      ...speakerFields(participant),
       text,
       timestamp: new Date(now).toISOString(),
       ...(event.data?.recording?.id && Number.isFinite(words[0]?.start_timestamp?.relative)
@@ -116,7 +125,7 @@ function recallDownloadToUtterances(entries, { transcriptId = '', startedAt = nu
     const at = Number.isFinite(baseMs) && relative != null
       ? new Date(baseMs + (relative * 1000)) : new Date(index);
     return {
-      speaker: clean(participant.name) || 'Participant',
+      ...speakerFields(participant),
       text,
       timestamp: at.toISOString(),
       source: 'recall',
