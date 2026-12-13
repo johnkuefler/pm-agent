@@ -8,7 +8,6 @@ const {agencyCalendar}=require('../../lib/scheduling');
 const {readableSection}=require('../../runtime/brain/agency-delivery');
 const {meetingClient}=require('../../runtime/brain/agency-brief');
 const {hash}=require('../../runtime/source-attestation');
-const {isPrep}=require('../../runtime/brain/social/briefs');
 const follow=require('./prep-follow-through');
 const str={type:'string'},index={type:'integer'};
 const labels={meeting:'Previous meeting',teamwork:'Teamwork',fleet:'Fleet',wiki:'Client wiki',confluence:'Confluence',web:'Public page'};
@@ -19,11 +18,7 @@ const grant=c=>hash([c.id,c.name,c.projects,c.agents,c.vaults]);
 const textOnly=q=>q.replace(/<https?:\/\/[^>]+>/gi,'').replace(publicLink,'').trim();
 function request(text,forced=false){
   if(!text||text.length>1800||unsafe.test(text)||!textOnly(text))return null;
-  const q=textOnly(text);
-  if(!forced&&!isPrep(q))return null;
-  if(/^(?:what|when|why|how|did|were)\b/i.test(q)&&!/^what (?:are|should) (?:the |my )?talking points/i.test(q))return null;
-  if(!forced&&!/\b(?:get (?:me|us) ready|prep(?:are)?|talking points)\b/i.test(q))return null;
-  if(/\b(?:cancel|reschedule|book|send|invite|email|post|upload|delete|create a task|assign|schedule a)\b/i.test(q))return null;
+  if(!forced)return null;
   return {prep:true,question:text};
 }
 function clientFor(q,clients){

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {createHmac} = require('node:crypto');
 const {verifySlackRequest} = require('../../src/runtime/source-attestation');
 const {workingMemory} = require('../../src/surfaces/slack/working-memory');
-const {agencyDelivery,taskFollow,taskPointers} = require('../../src/runtime/brain/agency-delivery');
+const {agencyDelivery,briefIntent,taskPointers} = require('../../src/runtime/brain/agency-delivery');
 const {interactionQuality,reportKey,assess} = require('../../src/runtime/interaction-quality');
 
 function memory() {
@@ -84,11 +84,10 @@ test('Slack and voice follow-ups reread only the selected project and task, chec
   const delivery=agencyDelivery({briefs,financial:()=>false});
   const staff=async()=>({staff:true});
   const denied=async()=>({staff:false});
-  const ask=(q,audience=staff)=>delivery.respond(q,client,audience,undefined,prior);
+  const ask=(q,audience=staff)=>delivery.respond(q,client,audience,undefined,prior,{detail:'owner'});
   assert.equal((await ask('Who owns that?')).clarify,true);
-  assert.ok(taskFollow('The second one.'));
-  assert.ok(taskFollow("When's that due?"));
-  assert.equal(taskFollow('Move it to Monday'),false);
+  assert.ok(briefIntent({route:'followup',detail:'due'},prior).asking);
+  assert.equal(briefIntent({route:'task_work'},prior).asking,false);
   const answer=await ask('The second one.');
   assert.match(answer.text,/Bea/);
   assert.doesNotMatch(answer.text,/Pat/);
@@ -99,13 +98,13 @@ test('Slack and voice follow-ups reread only the selected project and task, chec
 });
 
 test('a named client correction keeps the deadline question but drops the previous task and audience',async t=>{
-  const {clientCorrection}=require('../../src/runtime/brain/agency-delivery');
+
   const {inferredTiming}=require('../../src/runtime/brain/agency-summary');
   assert.equal(inferredTiming('Active work as of 12 December 2026.'),true);
   assert.equal(inferredTiming('Due 12 December 2026.'),false);
-  assert.equal(clientCorrection('I meant Bravo'),null);
-  assert.equal(clientCorrection('Nora, actually, I meant Bravo.',{question:'What’s due next for Alpha?'}),"What's due next?");
-  assert.equal(clientCorrection('I meant move the task to Bravo',{question:'What’s due next for Alpha?'}),null);
+  assert.equal(briefIntent({route:'followup',detail:'correction'}).asking,false);
+  assert.equal(briefIntent({route:'followup',detail:'correction'},{detail:'deadline'}).detail,'deadline');
+  assert.equal(briefIntent({route:'task_work'},{detail:'deadline'}).asking,false);
   for(const flag of ['NORA_AGENCY_BRIEFS','NORA_KNOWLEDGE_ENABLED']){
     const old=process.env[flag];
     t.after(()=>{if(old===undefined)delete process.env[flag];else process.env[flag]=old;});
@@ -118,12 +117,14 @@ test('a named client correction keeps the deadline question but drops the previo
     post:async(_,text)=>{replies.push(text);return {ok:true};},
     briefs:{warm:async()=>{},client:q=>['Alpha','Bravo'].map((name,i)=>({name,id:String(i+1)})).find(c=>q.includes(c.name)),
       read:async id=>({sections:[{type:'teamwork',key:id,title:'Project',url:'https://example.test/app/projects/'+id}]}),
-      currentSections:async(pages,client,signal,q,pointer)=>{
+      currentSections:async(pages,client,signal,q,pointer,detail)=>{
         assert.equal(pointer,null);
-        if(client.name==='Bravo')assert.equal(q,"What's due next?");
+        assert.equal(detail,'deadline');
         return pages.map(p=>({...p,nextDue:{id:client.id,name:client.name+' review',date:'2026-12-14'}}));
       }}});
-  const ask=async q=>{const {body,attestation}=signed(q);assert.ok(await service.inbound(body,attestation));return replies.at(-1);};
+  const ask=async q=>{const {body,attestation}=signed(q);
+    await require('../helpers/appraised')(body.event,replies.length?'followup':'brief',replies.length?'correction':'deadline');
+    assert.ok(await service.inbound(body,attestation));return replies.at(-1);};
   assert.match(await ask('What’s due next for Alpha?'),/Alpha review is due/);
   const second=await ask('Actually, I meant Bravo');
   assert.match(second,/Bravo review is due.*tasks\/2/s);

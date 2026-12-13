@@ -7,7 +7,7 @@ const {zoomAccount,agencyHistory}=require('../../src/runtime/brain/agency-histor
 const {agencyAccess}=require('../../src/runtime/brain/agency-access');
 const {agencyDocuments}=require('../../src/runtime/brain/agency-documents');
 const {accountKey}=require('../../src/runtime/brain/agency-access');
-const {historyQuestion}=require('../../src/runtime/brain/agency-delivery');
+const {briefIntent}=require('../../src/runtime/brain/agency-delivery');
 const client={id:'a',name:'Client A'};
 const source={type:'teamwork',key:'12',title:'Work',url:'https://example.org/work',text:'Page ready.',at:10};
 test('a permitted Confluence page stays readable between hourly refreshes and expires at two hours',async()=>{
@@ -27,13 +27,13 @@ function delivery(overrides={}) {
   return agencyDelivery({briefs:{read:async()=>value},history:{linked:async()=>false},financial:()=>false,...overrides});
 }
 test('a verified staff DM can receive the brief and its source',async()=>{
-  const r=await delivery().respond('current brief',client,async()=>({staff:true,users:['staff']}));
+  const r=await delivery().respond('current brief',client,async()=>({staff:true,users:['staff']}),null,null,{detail:'overview'});
   assert.equal(r.text,'Page ready.');
   assert.equal(r.sources[0].url,source.url);
 });
 test('a newly unauthorized audience cannot receive the cached synthesis or its source names',async()=>{
   let count=0;
-  const r=await delivery().respond('current brief',client,async()=>({staff:++count===1,users:[]}));
+  const r=await delivery().respond('current brief',client,async()=>({staff:++count===1,users:[]}),null,null,{detail:'overview'});
   assert.match(r.text,/this audience/);assert.deepEqual(r.sources,[]);
 });
 test('meeting source grants require the exact project, agent or vault',()=>{
@@ -57,8 +57,7 @@ test('public channels and Slack Connect channels cannot inherit staff DM grants'
   }
 });
 test('natural requests for a named previous meeting enter private history handling',()=>{
-  for(const q of ['What did we decide in the last Martin Dingman meeting?', 'What was decided on the previous client call?'])
-    assert.equal(historyQuestion(q),true);
+  assert.equal(briefIntent({route:'history'}).asking,true);
 });
 test('an older meeting is available to both linked attendees and withheld from a third person',async()=>{
   const accounts=['zoom-a','zoom-b'];
@@ -78,13 +77,13 @@ test('an older meeting is available to both linked attendees and withheld from a
 
 test('short client names resolve uniquely and unnamed follow-ups do not capture a different client',()=>{
   const {matchClient}=require('../../src/runtime/brain/agency-brief');
-  const {deadlineFollow,sourceFollow}=require('../../src/runtime/brain/agency-delivery');
+
   const kc={id:'kc',aliases:['Catholic Charities of KC']};
   assert.equal(matchClient('Catch me up on Catholic Charities.',[kc]),kc);
   assert.equal(matchClient('Catholic Charities',[kc,{id:'fl',aliases:['Catholic Charities of FL']}]),null);
-  assert.equal(deadlineFollow("what's do next?"),true);
-  assert.equal(deadlineFollow("What's due next for a different client?"),false);
-  assert.equal(sourceFollow('Where did you see that?'),true);
+  assert.equal(briefIntent({route:'followup',detail:'deadline'},kc).continuing,true);
+  assert.equal(briefIntent({route:'brief',detail:'deadline'},kc).continuing,false);
+  assert.equal(briefIntent({route:'followup',detail:'citation'},kc).citing,true);
 });
 test('deadline citations point to the visible tasks tied for next and revoke with the audience',async()=>{
   const tasks=['11','12','13'].map((id,i)=>({id,name:'Work '+id,date:i===2?'2026-12-12':'2026-12-10'}));
@@ -93,10 +92,10 @@ test('deadline citations point to the visible tasks tied for next and revoke wit
   const scope={resources:['p'],catalog:{p:{type:'teamwork',projectId:'12'}}};
   const audience=async()=>({scope});
   const question="What's due next?";
-  const result=await service.respond(question,client,audience);
+  const result=await service.respond(question,client,audience,null,null,{detail:'deadline'});
   const urls=result.sources.map(s=>s.url);
   assert.deepEqual(urls,['https://example.org/app/tasks/11','https://example.org/app/tasks/12']);
-  const cite=()=>service.respond('Where did you see that?',client,audience,undefined,{question,urls});
+  const cite=()=>service.respond('Where did you see that?',client,audience,undefined,{question,urls},{detail:'deadline',citing:true});
   assert.deepEqual((await cite()).sources,result.sources);
   pages[0].upcoming=tasks.slice(1);
   assert.deepEqual((await cite()).sources.map(s=>s.url),urls.slice(1));
@@ -111,7 +110,7 @@ test('conversational catch-ups use sampled brief rules after a client switch',as
       questions.push(question);return {text:'A task is active.',refs:[0]};
     }});
   for(const q of ['Catch me up on Catholic Charities.','How about Miller’s Professional Imaging? Catch me up.'])
-    await svc.respond(q,client,async()=>({staff:true,users:['user']}));
+    await svc.respond(q,client,async()=>({staff:true,users:['user']}),null,null,{detail:'overview'});
   assert.deepEqual(questions,[undefined,undefined]);
   const {ranksDeadline,claimsSampleTotal}=require('../../src/runtime/brain/agency-summary');
   assert.ok(ranksDeadline('The next immediate task is due December 18.'));

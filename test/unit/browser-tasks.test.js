@@ -56,7 +56,7 @@ function fixture(intent='priority'){
     const source=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(now())}).attestation;
     return [event,source];
   }
-  const send=(...args)=>browser.handle(...sign(...args));
+  const send=async(...args)=>{const [e,proof]=sign(...args);return browser.handle(await require('../helpers/appraised')(e,'browser'),proof);};
   async function propose(){
     await send(intent==='form'?submit:request);
     const result=await browser.execute(jobs[0]);

@@ -19,14 +19,15 @@ function setup(t){
     style:()=>({level:state.level??4,plain:state.plain}),
     post:async(o,msg)=>{sent.push(msg);return {ok:true,ts:'123'};},serialize:(_,f)=>f(),now:()=>state.now,
     select:async input=>{calls.push(input);return state.select(input);}});
-  state.run=(fields={},tamper={})=>{
+  state.run=async(fields={},tamper={},route='general')=>{
     const timestamp=String(Math.floor(state.now/1000));
     const body={team_id:'T',event_id:'evt',event:{type:'message',channel_type:'im',channel:'D1',user:'U1',ts:String(state.now/1000),
       text:'When does the studio start?',...fields}};
     const rawBody=JSON.stringify(body);
     const signature='v0='+createHmac('sha256','test').update('v0:'+timestamp+':'+rawBody).digest('hex');
     const {attestation}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test',now:new Date(state.now)});
-    return handle({...body,event:{...body.event,...tamper}},attestation);
+    const event=await require('../helpers/appraised')({...body.event,...tamper},route);
+    return handle({...body,event},attestation);
   };
   return state;
 }
@@ -43,8 +44,10 @@ test('both server and signed event time must be after release, including delayed
 test('staff guide skips channels, forged events, unrelated work, revoked identities and other people’s follow-ups',async t=>{
   const f=setup(t);
   for(const change of [{channel_type:'mpim'},{channel_type:'channel'},{bot_id:'B'},{channel:'C1'},
-    {text:'financial studio question'},{text:'Send my calendar for the studio'},{text:'Schedule a studio meeting'},
+    {text:'financial studio question'},
     {subtype:'message_changed'}])assert.equal(await f.run(change),false);
+  assert.equal(await f.run({text:'Send my calendar for the studio'},{},'calendar_read'),false);
+  assert.equal(await f.run({text:'Schedule a studio meeting'},{},'calendar_book'),false);
   assert.equal(await f.run({},{text:'new studio'}),false);
   f.staff=false;assert.equal(await f.run(),false);
   f.cfg.actors.U1={dmChannel:'D1',actions:['readOnboarding'],revoked:true};

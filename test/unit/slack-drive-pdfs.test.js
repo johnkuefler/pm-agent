@@ -114,5 +114,6 @@ test('Google upload retries a committed file and verifies the actual bytes, fold
 test('a signed PDF upload request without the file asks for the attachment',async()=>{
   const request=signed('Please upload the client status PDF to Drive.','one');
   const service=slackDrive({});
+  await require('../helpers/appraised')(request.event,'filing');
   assert.match(await service.followup(request.event,request.source),/Attach the PDF/);
 });

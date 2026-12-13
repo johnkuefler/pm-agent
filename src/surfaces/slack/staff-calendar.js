@@ -4,23 +4,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { calendarOpenings, revisedWindow } = require('../../integrations/calendar-openings');
 const { signedActor } = require('./drive-pdfs');
 const { staffCalendar } = require('../../integrations/staff-calendar');
-const { isCalendarEdit } = require('./conversation-policy');
-
-function calendarIntent(text) {
-  if (/\b(?:teamwork|tasks?|to-?do|editorial calendar|content calendar)\b/i.test(text)) return false;
-  const ownAgenda = /\b(?:my (?:google )?calendar|my schedule|on (?:the|my) calendar|(?:connect|disconnect) calendar|calendar (?:for|today|tomorrow|next|this)|what meetings (?:do i have|are on)|my day (?:look )?like|do i have (?:any |a )?(?:meetings?|calls?)|when(?:'s| is) my next (?:meeting|call))\b/i;
-  const findTime = /\b(?:find (?:us |me )?(?:a |some )?(?:time|slot)|free time|when (?:am i|are .{1,55}?) (?:both |all )?(?:free|available)|when can (?:we|i) meet|(?:am i|is .{1,30}) (?:free|available) (?:on|at|today|tomorrow)|availability\b.{0,35}\b(?:meet|next week|tomorrow|calendar))\b/i;
-  const changeMeeting = /\b(?:book|cancel|move|reschedule|schedule|set up|push back)\b.{0,100}\b(?:meetings?|sync|calls?|appointment|check-in|standup|catch-up|kickoff|1:1|minutes? with|time with)\b/i;
-  // A duration can stand in for "a slot". Require a scheduling cue so requests for timed media stay in chat.
-  const durationRequest = /\b(?:find\s+(?:(?:me|us)\s+)?|(?:got|have you got|do (?:i|we|you) have)\s+)(?:\d+\s*(?:mins?|minutes?|hrs?|hours?)|(?:an?|half an|one)\s+hour)\b(?:\s+for (?:me|us)\b)?/i.exec(text);
-  const schedulingCue = /^(?:\s+(?:free|open|available)\b)?\s+(?:today|tomorrow|this|next|on|at|before|after|between|with|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|^\s+(?:free|open|available)\s*[?!.]*\s*$/i;
-  const findDuration = durationRequest && schedulingCue.test(text.slice(durationRequest.index + durationRequest[0].length));
-  const holdSlot = /\b(?:hold|reserve|block(?: off)?|book)\s+(?:(?:me|us)\s+)?(?:that|the|this|a)\s+(?:time|slot|opening)\b/i;
-  return isCalendarEdit(text) || ownAgenda.test(text) || findTime.test(text) || findDuration || changeMeeting.test(text) || holdSlot.test(text);
-}
-const continuation = /^(?:(?:yes|no|never mind|nevermind|stop|now move|now cancel|actually|book|cancel|move|make it|reschedule|that|the (?:first|second|third|last)|what about|how about|instead|with |tomorrow|next |monday|tuesday|wednesday|thursday|friday|\d{1,2}(?::|\s?[ap]m))\b|[^ ]+@[^ ]+\.[^ ]+)/i;
 const confirm = /^(?:yes(?: please)?|confirm(?: calendar)?|go ahead|do it|looks good|book it|please do)[.! ]*$/i;
-const series = /\b(?:every (?:other |two |2 )?(?:weekday|day|week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?|biweekly|weekly|monthly|daily|recurring)\b/i;
 
 function createStaffScheduling({ db, store, personal, access, redirect, model, loop, financial, financialApproved,
   auth = require('../../integrations/requester-calendar-auth').calendarAuth({ store, redirect }),
@@ -29,14 +13,10 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     const state = await store.read(stateKey);
     const active = state?.expires > Date.now();
     if (state?.ts && Number(e.ts) <= Number(state.ts)) return '';
-    const seriesEdit = series.test(text) && (/\b(?:book|schedule|hold|create|move|reschedule|cancel|make it|repeat)\b/i.test(text)
-      || (active && /^(?:same time|actually|every |weekly|monthly|biweekly|daily)/i.test(text)));
-    // A fresh task or document request owns its corrections. Do not let a
-    // previous calendar proposal take 'actually, move that task' or its next yes.
-    const switched = decision ? decision.route!=='followup' : /\b(?:teamwork|tasks?|wiki|confluence|pdf|client brief|project update)\b/i.test(text);
+    const seriesEdit = decision?.detail==='series';
     const correction = active && !state.pending && revisedWindow(text,state.search);
     const pendingControl=active && (confirm.test(text)||/^(?:no|never mind|nevermind|stop)[.! ]*$/i.test(text));
-    if (!explicit && !pendingControl && (switched || !(active && (decision || correction || continuation.test(text) || seriesEdit)))) {
+    if (!explicit && !pendingControl && !(active && decision?.route==='followup')) {
       if (active) await store.update(stateKey, () => ({ expires: 1 }));
       return null;
     }
@@ -62,7 +42,7 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       return pending ? 'Okay, I left the meeting as it was.' : 'Okay.';
     }
     // The calendar writer supports one occurrence. Never turn a requested series into a single booking.
-    if (seriesEdit && !/\b(?:just|only) (?:this|that|one|the next) (?:occurrence|meeting|event|instance)\b/i.test(text)) {
+    if (seriesEdit) {
       await session({});
       return 'I can schedule or change one occurrence at a time. For the whole series, use Google Calendar. Which date should I use if you only want one meeting?';
     }
@@ -84,8 +64,7 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     }
     let proposed, openingReply, offered, search;
     const priorOffer = active && hash === state.hash && state.offered;
-    const booking = decision ? decision.route==='calendar_book' :
-      /\b(?:book|reserve|hold|block off|set up)\b|(?:^|\bplease |\byou |\bto )schedule\s/i.test(text);
+    const booking = decision?.route==='calendar_book';
     const seen = new Set();
     const availability = new Set();
     const freeBusy = { ...api.busyTool, definition: { ...api.busyTool.definition,
@@ -170,7 +149,7 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     if (e.type !== 'message' || e.subtype || e.channel_type !== 'im' || !e.text) return null;
     const text = e.text.trim();
     const decision=require('./turn').turn(e);
-    const explicit = decision ? decision.route.startsWith('calendar_') || /^(?:connect|disconnect) calendar[.! ]*$/i.test(text) : calendarIntent(text);
+    const explicit = decision?.route?.startsWith('calendar_') || /^(?:connect|disconnect) calendar[.! ]*$/i.test(text);
     const actor = actorFor(e, source);
     if (!actor) return explicit ? 'I could not verify this private calendar request.' : null;
     const key = keyFor('staffschedule', [actor, e.channel, e.thread_ts || '']);
@@ -184,4 +163,4 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
   }
   return { handle, callback: auth.callback };
 }
-module.exports = { createStaffScheduling, calendarIntent };
+module.exports = { createStaffScheduling };

@@ -7,9 +7,8 @@ const {fetchSlackChannelHistory,shareVideoDraft}=require('./web-api');
 const connectionId='native-nora-video', toolName='private_video_draft';
 const isVideo=job=>job.connection_id===connectionId && job.tool_name===toolName;
 const fallback='I couldn’t verify a private recording. Send me a new DM with who it’s for and what you want them to hear.';
-const media=/\b(videos?|clips?|loom|screencasts?|tutorials?|screen recordings?)\b/i;
-function capability(text){
-  if(!media.test(text))return '';
+function capability(decision){
+  if(!['recording','video_help'].includes(decision?.route))return '';
   return '\nCurrent Slack capability, separate from your inline tools. You CAN record narrated tutorials as a playable video in a verified staff DM. You can demonstrate supported Teamwork workflows with sample data, record isolated browser exercises, or illustrate documented steps. For an ability question answer briefly in present tense, correct any earlier denial and stop. No prior job status, suggested topic or offer to repeat work. Respect requests for text only. Only report an actual delivery with a verified receipt.';
 }
 function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
@@ -20,8 +19,7 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
     if(safe(text))return true;
     if(typeof text!=='string'||text.length>1600||financial(text))return false;
     const page=require('./tutorial/studio').destination(text);
-    return !!page&&page.text!==text&&safe(page.text)&&
-      /\b(video|clip|loom|screencast|tutorial|screen recording)\b/i.test(page.text.replace('the public page at '+page.product,''));
+    return !!page&&page.text!==text&&safe(page.text)&&!!page.text.replace("the public page at "+page.product,"").trim();
   };
   // Run the same appraisal before the workflows being demonstrated.
   // "Show me how to create a task" inside a video request isn't a write.
@@ -29,11 +27,10 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
   async function inbound(event,source) {
     const turn=require('./turn').turn(event);
     if(event?.channel_type!=='im'||event.type!=='message'||event.subtype||event.files?.length||
-      event.thread_ts||!requestSafe(event.text)||(turn ? turn.route!=='recording' && turn.kind!=='record' :
-        !/\b(video|clip|loom|screencast|tutorial|screen recording)\b/i.test(event.text))||
+      event.thread_ts||!requestSafe(event.text)||(turn?.route!=='recording' && turn?.kind!=='record')||
       !signedActor(event,source))return null;
     screened.add(source);
-    const decision=turn?.kind==='record'?turn:await social.plan(event.text,personal.profile(source),[],undefined,true);
+    const decision=await social.plan(event.text,personal.profile(source),[],undefined,true);
     if(decision.kind==='record'&&await request(event,source,decision,true))return '';
     return null;
   }
@@ -76,9 +73,10 @@ function videoNotes({store,bind,authorized,queue,post,financial,clock=Date.now,
       if(!safe(text)&&!['public','supplied'].includes(plan.intent))return {message:fallback};
       if(['slack','teamwork','supplied','guide','public'].includes(plan.intent)){
         producingTutorial=true;
-        const live=plan.intent==='teamwork'||plan.intent==='public'&&plan.screen==='project'&&/\bteamwork\b/i.test(text);
-        const footage=/\b(?:screen recording|record (?:your|the) (?:screen|browser)|real footage)\b/i.test(text);
-        const workspace=!live&&(plan.intent==='public'||plan.intent==='supplied'&&footage)&&/\bteamwork\b/i.test(text)&&!/\bmobile\b/i.test(text);
+        const live=plan.intent==='teamwork'||plan.intent==='public'&&plan.screen==='project';
+        const footage=plan.footage===true;
+        const workspace=!live&&(plan.intent==='public'||plan.intent==='supplied'&&footage)&&
+          ['assignments','workspace','comments','project'].includes(plan.screen);
         const assignments=(live||workspace)&&['assignments','comments'].includes(plan.screen);
         let lesson;
         if(source&&['public','supplied'].includes(plan.intent)){

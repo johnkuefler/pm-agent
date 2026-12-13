@@ -6,7 +6,8 @@ const express = require('express');
 
 function meetingIntent(input, slash = false, decision) {
   const text = String(input || '').trim().replace(/^nora[,\s]+/i, '').replace(/[’]/g, "'");
-  if(!slash && decision){
+  if(!slash){
+    if(!decision)return null;
     const links=text.match(/https?:\/\/[^\s<>|]+/gi)||[];
     if(decision.route==='meet_now' && !links.length)return {mode:'conversation'};
     if(!['join_now','take_notes'].includes(decision.route) || links.length!==1)return null;
@@ -14,14 +15,12 @@ function meetingIntent(input, slash = false, decision) {
     return link?{url:link.url,mode:decision.route==='take_notes'?'listen':'conversation'}:null;
   }
   if (slash && /^meet(?:\s|$)/i.test(text)) return { topic: text.slice(4).trim(), mode: 'conversation' };
-  const join = slash ? /^join\s+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?(?:\s+(--listen))?$/i.exec(text)
-    : /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(join(?: this| the)?(?: zoom| call| meeting)*(?: so we can talk)?|take notes (?:on|for)(?: this| the)?(?: zoom| call| meeting)*)[?:,\s]+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?[.!]?$/i.exec(text);
+  const join = /^join\s+<?(https:\/\/[^>\s|]+)(?:\|[^>]+)?>?(?:\s+(--listen))?$/i.exec(text);
   if (join) {
-    const link = zoomLink(slash ? join[1] : join[2]);
+    const link = zoomLink(join[1]);
     if (!link) return null;
-    return { url: link.url, mode: (slash ? join[2] : /^take notes/i.test(join[1])) ? 'listen' : 'conversation' };
+    return { url: link.url, mode: join[2] ? 'listen' : 'conversation' };
   }
-  if (!slash && /^(?:let's talk(?: through (?:it|this))?|can we hop on a call|(?:please )?start a zoom(?: so we can talk)?)[?.!]*$/i.test(text)) return { mode: 'conversation' };
   return null;
 }
 const escape = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

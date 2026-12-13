@@ -7,13 +7,17 @@ function turn(key){return turns.get(key);}
 async function interpret(event,source,social,profile,history=[]) {
   if(event.type!=='message'||event.subtype||event.files?.length||event.file_ids?.length||!event.text ||
     !signedActor(event,source)||source.source_snapshot.event.thread_ts!==(event.thread_ts||null))return;
-  const result=await social.plan(event.text,profile,history);
-  if(!result.route)return;
+  await classify(event,source,social,event.text,profile,history);
+}
+async function classify(event,source,social,text,profile,history) {
+  const result=await social.plan(text,profile,history);
+  if(!result?.route)return;
   if(['meet_now','join_now','take_notes'].includes(result.route)){
-    result.route=await invitation(event,result).catch(()=>'general');
+    result.route=await invitation({text},result).catch(()=>'general');
   }
   turns.set(event,result);
-  turns.set(source,result);
+  if(source)turns.set(source,result);
+  return result;
 }
 async function invitation(event,decision,post=fetch) {
   // Starting a call has an immediate side effect. Recheck the request independently
@@ -34,4 +38,4 @@ async function invitation(event,decision,post=fetch) {
   const confirmed=routes[JSON.parse(c.message.content).intent];
   return confirmed===decision.route || confirmed==='calendar_book'?confirmed:'general';
 }
-module.exports={interpret,turn,invitation};
+module.exports={interpret,turn,invitation,classify};

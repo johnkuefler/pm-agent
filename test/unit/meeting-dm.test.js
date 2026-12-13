@@ -18,6 +18,8 @@ test('a signed meeting-only DM can join with no source grants and unrelated DMs 
   const { attestation } = verifySlackRequest({ body, rawBody, timestamp, signingSecret, signature, now: new Date(Number(timestamp)*1000) });
   const calls = [];
   const cmd = (...args) => calls.push(args);
+  t.mock.method(global,'fetch',async()=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:'{"intent":"participate"}'}}]})}));
+  await require('../helpers/appraised')(body.event,'join_now');
   assert.equal(await meetingDm(body, null, cmd), true);
   assert.equal(calls.length, 0);
   assert.equal(await meetingDm(body, attestation, cmd), true);

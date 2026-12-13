@@ -156,7 +156,7 @@ test('both application answer paths re-read risky citations at each active setti
   for (const spoken of [false,true]) for (let level=0;level<=10;level++) {
     let reads=0, sensitive=false;
     const scope={...shared,catalog:{doc:{type:'confluence',pageId:'12',title:'Approval guide'}}};
-    const run=()=>answerKnowledge({spoken,question:'According to Confluence, can we ship?',scopeNow:()=>scope,
+    const run=()=>answerKnowledge({spoken,decision:{sources:['confluence']},question:'According to Confluence, can we ship?',scopeNow:()=>scope,
       affect:createAffectLayer(options(level,[])),financial:s=>s.includes('restricted detail'),
       lookup:async()=>{reads++;return {...source,source:'confluence'};},
       post:async()=>({data:{content:[{type:'text',text:JSON.stringify({kind:'fact',citations:[1],

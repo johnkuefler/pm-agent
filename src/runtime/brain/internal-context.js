@@ -17,8 +17,6 @@ function questionTerms(text) {
     .filter(w=>!filler.has(w) && (!stop.has(w)||w==='client')).map(w=>w.length>4?w.replace(/s$/,''):w);
 }
 const bindingKey = resource => keyFor('contextindex',resource);
-const sourceNames = {wiki:/\bwikis?\b/i,confluence:/\b(?:confluence|agency process|agency sop)\b/i,
-  fleet:/\b(?:fleet|agent runs?)\b/i,teamwork:/\b(?:teamwork|(?:(?:current|open|next|assigned) )?tasks?|milestones?)\b/i,meeting:/\b(?:meeting records?|meeting transcript|last meeting)\b/i};
 function configured() {
   const bindings = new Map();
   for (const variable of variables) {
@@ -68,9 +66,9 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
       await Promise.all(entries.slice(i,i+3).map(([key,r])=>refresh(key,r,signal)));
     }
   }
-  function find(scope,question,resources=scope?.resources || [],prior='') {
+  function find(scope,question,resources=scope?.resources || [],prior='',decision={}) {
     if (!scope) return [];
-    const requested=Object.keys(sourceNames).filter(k=>sourceNames[k].test(question));
+    const requested=decision.sources || [];
     const text=question.toLowerCase();
     const terms=questionTerms(question).filter(w=>w!=='client');
     const words=terms.length ? new Set(terms) : tokens(question);
@@ -78,7 +76,7 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
     const scoped=resources.filter(id=>scope.resources.includes(id));
     const clientName=r=>(r.clientName || r.vault?.replaceAll('-',' ') || '').toLowerCase();
     const named=scoped.map(id=>clientName(scope.catalog[id])).filter(n=>n && text.includes(n));
-    const follow=/^(?:and |what about|why|which|what did they|how about|who handles)/i.test(text);
+    const follow=decision.route==='followup';
     for (const id of scoped) {
       const r=scope.catalog[id], name=clientName(r);
       if ((requested.length && !requested.includes(r.type)) || (name && named.length && !named.includes(name))) continue;
@@ -112,4 +110,4 @@ function internalContext({store, directory, bindings=configured, now=Date.now, l
   }
   return {tick,find};
 }
-module.exports={internalContext,bindingKey,sourceNames,questionTerms};
+module.exports={internalContext,bindingKey,questionTerms};

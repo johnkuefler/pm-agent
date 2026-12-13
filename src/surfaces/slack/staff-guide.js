@@ -56,10 +56,9 @@ function staffGuide({store,access,policy,financial,post,serialize,now=Date.now,s
       e?.type!=='message'||e.subtype||e.files?.length||e.file_ids?.length||!/^D[A-Z0-9]+$/.test(e.channel)||
       signedActor(e,source)!==team+'/'+e.user||source.source_snapshot.event.thread_ts!==(e.thread_ts||null))return false;
     const q=e.text?.trim();
-    if(!q||q.length>1200||financial(q)||/https?:\/\/|password|passcode|api key|secret|token|@/i.test(q)||
-      (!require('./turn').turn(e) && require('./staff-calendar').calendarIntent(q)))return false;
+    if(!q||q.length>1200||financial(q)||/https?:\/\/|password|passcode|api key|secret|token|@/i.test(q))return false;
     const route=require('./turn').turn(e)?.route;
-    if(route && !['orientation','general','followup','knowledge','brief','task_work','calendar_read','browser'].includes(route))return false;
+    if(route && !['orientation','general','followup','knowledge','brief','task_work','browser'].includes(route))return false;
     const origin={team,user:e.user,channel:e.channel,thread:e.thread_ts,direct:true,inboundTs:e.ts};
     const stamp=Number(e.ts)*1000;
     const live=g=>g && Number.isSafeInteger(g.version) && Number.isSafeInteger(g.startsAt) &&

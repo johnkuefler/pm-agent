@@ -2,12 +2,6 @@
 
 const axios = require('axios');
 
-function asksDiscussion(question, followup = false) {
-  if (/\b(?:previous|last|yesterday.s)\s+(?:call|meeting)|\b(?:wiki|confluence|teamwork|fleet)\b/i.test(question)) return false;
-  if (/\b(?:while .{0,24}muted|(?:in|during|from|on) (?:this|our current) (?:call|meeting|discussion)|(?:(?:what )?did|what have) we (?:(?:just|actually|already) )?(?:agree|discuss|decide)|who (?:offered|volunteered|just said)|what (?:was|got) (?:decided|agreed) (?:here|just now))\b/i.test(question)) return true;
-  return followup && /^(?:and |so |but |wait[, ]+|who |why\b|what about|did we|was (?:that|it)|when |what did|which )/i.test(question.trim());
-}
-
 async function answerDiscussion(question, excerpts, history, signal, financial, post = axios.post) {
   const missing = { text: "I don't have enough discussion from the current audience to verify that.", sources: [] };
   if (!excerpts) return missing;
@@ -20,4 +14,4 @@ async function answerDiscussion(question, excerpts, history, signal, financial, 
   return text && !financial(text) ? {text,sources:[]} : missing;
 }
 
-module.exports = { asksDiscussion, answerDiscussion };
+module.exports = { answerDiscussion };

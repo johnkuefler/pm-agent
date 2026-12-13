@@ -76,7 +76,7 @@ test('a shared project alone does not permit Zoom listeners to read private meet
   const scope={resources:['p'],catalog:{p:{type:'teamwork',projectId:'11'}}};
   const service=agencyDelivery({financial,briefs:{read:async()=>({sections:[{type:'teamwork',key:'11'}],meetings:[{id:'m'}]})},
     history:{linked:async()=>true,pages:async()=>assert.fail('private lookup')}});
-  const r=await service.respond('what did we decide in the last meeting?',client,async()=>({scope,staff:false,users:['U1']}));
+  const r=await service.respond('what did we decide in the last meeting?',client,async()=>({scope,staff:false,users:['U1']}),null,null,{route:'history'});
   assert.equal(r.sources.length,0);
 });
 test('partial summaries retry with backoff, replace the fallback and resume hourly refresh',async t=>{
@@ -118,7 +118,7 @@ function fixture(){
     }});
   const service=assignments({prep,agency,store:memory(),financial,enabled:()=>true,authorized:async()=>true,
     bind:async o=>({...o,team:'T1',request_ts:event.ts}),history:async()=>[event],queue:async j=>jobs.push({...j,connection_id:j.connectionId,tool_name:j.toolName})});
-  return Object.assign(f,{jobs,rpc,event,service,send:()=>service.handle(event,source)});
+  return Object.assign(f,{jobs,rpc,event,service,send:async()=>service.handle(await require('../helpers/appraised')(event,'brief','prepare'),source)});
 }
 test('one signed DM produces one multi-source briefing, no private context sent to browser, rights rechecked on delivery',async()=>{
   const f=fixture();await Promise.all([f.send(),f.send()]);assert.equal(f.jobs.length,1);
@@ -144,7 +144,7 @@ test('fallback cites the meeting date without exposing an operator-only API link
   assert.doesNotMatch(result.text,/example.org\/meeting/);
 });
 test('staff can ask naturally without accidentally invoking a write, calendar or other task',()=>{
-  for(const s of ['Get me ready for tomorrow’s Creative Candles meeting','Prep me for Creative Candles','Talking points for Creative Candles'])assert.ok(request(s));
+  for(const s of ['Get me ready for tomorrow’s Creative Candles meeting','Prep me for Creative Candles','Talking points for Creative Candles'])assert.ok(request(s,true));
   for(const s of ['yes','book my meeting','send meeting prep to Alex','upload a file before my meeting','read my password'])assert.equal(request(s),null);
 });
 test('prep binds live owners and dates to task links, skips quiet runs, reads past front matter and checks access again',async t=>{

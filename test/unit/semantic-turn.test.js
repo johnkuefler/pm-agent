@@ -54,7 +54,7 @@ test('invitation review requires agreement and never shares the participant URL'
   assert.equal(await invitation(event,{route:'take_notes'},async()=>({ok:false})),'general');
 });
 test('a model cannot choose permissions or unsupported routes',async()=>{
-  for(const field of [{route:'admin'},{complex:'true'},{grant:true}]){
+  for(const field of [{route:'admin'},{complex:'true'},{grant:true},{detail:'approve'},{sources:['all']},{sources:'wiki'}]){
     const data={subject:'unspecified',workload:'none',move:'chat',focus:'current',initiative:false,event:'routine',...field};
     await assert.rejects(judge({apiKey:'test',dialogue:{},post:async()=>({ok:true,json:async()=>({
       choices:[{finish_reason:'stop',message:{content:JSON.stringify(data)}}]})})}));

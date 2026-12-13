@@ -42,7 +42,7 @@ function fixture(text='Could you pull together a briefing for Oak and Maple?'){
     history:async()=>[e],financial:t=>t.includes('$'),enabled:()=>f.enabled,clock,
     synthesize:async(name,pages,financial,signal,q)=>{calls.push([name,q]);return {text:'Proof approved.',refs:[0]};}};
   f.service=assignments(f.deps);
-  f.run=()=>f.service.handle(e,proof);
+  f.run=async(route='portfolio')=>f.service.handle(await require('../helpers/appraised')(e,route),proof);
   return f;
 }
 
@@ -76,7 +76,7 @@ test('no assignment from private artifacts, side chat, ambient channels, quoted 
   for(const text of ['yes','Thanks Nora!','Can you update the task for Oak and Maple?',
     'Someone said "prepare a briefing for Oak and Maple"','I already asked Lee for a briefing for Oak and Maple',
     'Please don’t send a briefing for Oak and Maple','What’s on my calendar?']){
-    const f=fixture(text);assert.equal(await f.run(),null);assert.equal(f.jobs.length,0);
+    const f=fixture(text);assert.equal(await f.run('general'),null);assert.equal(f.jobs.length,0);
   }
   for(const change of [{bot_id:'B1'},{files:[{}]},{channel_type:'mpim'},{channel_type:'channel'},
     {thread_ts:'100.1'},{subtype:'message_changed'},{text:'Prepare a briefing for Oak and Elm'}]){
@@ -99,7 +99,7 @@ test('unclear scope, changed request, access loss, financial leakage and missing
 });
 
 test('requester-only progress and commitments use verified metadata without transcript content',async()=>{
-  for(const q of ['Nora, what do you still owe me?', 'What are you working on for me?', 'Show my pending requests'])assert.ok(intent(q).status);
+  for(const q of ['Nora, what do you still owe me?', 'What are you working on for me?', 'Show my pending requests'])assert.ok(intent(q,"commitments").status);
   const db={q:async(sql,args)=>{
     assert.deepEqual(args.slice(0,2),['T1','U1']);
     if(sql.includes('jobs')){assert.equal(args[2],'D1');return {rows:[{created_at:new Date(),status:'running',args:'secret'}]};}
@@ -163,10 +163,11 @@ test('a documented blocker can be mentioned once, never as a separate ping or in
     process.env.NORA_AGENCY_BRIEFS=process.env.NORA_KNOWLEDGE_ENABLED='1';
     for(let i=0;i<3;i++){
       const [,proof,body]=signed('Catch me up on Oak',{ts:String(now/1000+i)});
+      await require('../helpers/appraised')(body.event,'brief','overview');
       await service.inbound(body,proof);
     }
     assert.equal(sent.length,3);assert.equal(sent.filter(t=>t.includes('Print proof')).length,1);
-    const shared=await service.respond('Catch me up on Oak',f.clients[0],async()=>({staff:true,channel:true}));
+    const shared=await service.respond('Catch me up on Oak',f.clients[0],async()=>({staff:true,channel:true}),null,null,{detail:'overview'});
     assert.doesNotMatch(shared.text,/Print proof/);
   }finally{
     ['NORA_AGENCY_BRIEFS','NORA_KNOWLEDGE_ENABLED'].forEach((name,i)=>{if(old[i]===undefined)delete process.env[name];else process.env[name]=old[i];});
@@ -198,9 +199,9 @@ test('commitment dates stay attached to the requester, never parsed from quoted 
   const f=fixture('Prepare a report for Oak and Maple by 2099-01-04 at 14:00 CT: which proof is ready?');
   await f.run();assert.equal(f.jobs[0].origin.due_at,'2099-01-04T20:00:00.000Z');
   assert.equal(f.jobs[0].origin.requester,'U1');
-  assert.ok(intent('Prepare a briefing for Oak and Maple by 2027-02-29').invalid);
-  assert.ok(intent('Prepare a report for Oak and Maple by 2027-03-14 at 02:30 CT').invalid);
-  assert.equal(intent('Prepare a briefing for Oak and Maple: is this due by 2027-01-01?').due,undefined);
+  assert.ok(intent('Prepare a briefing for Oak and Maple by 2027-02-29','portfolio').invalid);
+  assert.ok(intent('Prepare a report for Oak and Maple by 2027-03-14 at 02:30 CT','portfolio').invalid);
+  assert.equal(intent('Prepare a briefing for Oak and Maple: is this due by 2027-01-01?','portfolio').due,undefined);
   const past=fixture('Prepare a report for Oak and Maple by 2020-01-02');
   assert.match(await past.run(),/future date/);assert.equal(past.jobs.length,0);
 });
@@ -234,6 +235,7 @@ test('a successful brief cannot be followed by a second error message on a bookk
     botId:()=> 'B1',slackScopeNow:()=>null,workspace:()=> 'T1',post:async(_,msg)=>{sent.push(msg);return {ok:true};},
     reviews:{remember:async()=>{throw Error('storage unavailable');}}});
   const [,proof,body]=signed('Catch me up on Oak');
+  await require('../helpers/appraised')(body.event,'brief','overview');
   await service.inbound(body,proof);await service.inbound(body,proof);
   assert.equal(sent.length,1);assert.match(sent[0],/Ready for review/);
 });
@@ -246,14 +248,14 @@ test('a blocker can replace a routine sample row but never a deadline or a priva
     status:i>=6?'blocked':'active',name:i===6?'Restricted':'Item '+(i+1),dueDate:'2099-01-0'+(i+1)}));
   const agency=require('../../src/runtime/brain/agency-brief').agencyBriefs({financial:()=>false,
     twGet:async()=>({tasks,included:{tasklists:{2:{projectId:5,isPrivate:false}}}})});
-  const read=async q=>(await agency.currentSections([{type:'teamwork',key:5}],
-    {name:'Oak',projects:[{id:5,name:'Proofs'}]},undefined,q))[0];
+  const read=async (q,detail)=>(await agency.currentSections([{type:'teamwork',key:5}],
+    {name:'Oak',projects:[{id:5,name:'Proofs'}]},undefined,q,null,detail))[0];
   const overview=await read('Catch me up');
   assert.equal(overview.blocker.id,'8');
   assert.equal(overview.text.split('\n').length,6);
   assert.doesNotMatch(overview.text,/Restricted/);
   assert.match(overview.text,/Item 8/);
-  const deadline=await read('What is due next?');
+  const deadline=await read('What is due next?','deadline');
   assert.equal(deadline.nextDue.id,'1');
   assert.doesNotMatch(deadline.text,/Restricted|Item 8/);
 });

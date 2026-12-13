@@ -51,7 +51,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(!video)Object.assign(properties,routing.schema(voice));
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:90,
+    body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:150,
       messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)},{role:'user',content:JSON.stringify(dialogue)}],
       response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema:{
         type:'object',additionalProperties:false,properties,required:Object.keys(properties)

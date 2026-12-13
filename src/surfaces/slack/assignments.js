@@ -12,13 +12,13 @@ const {isBrief,isMove,isBrowser}=require('./job-outcome');
 const {isVideo}=require('./video-note');
 const {fetchSlackChannelHistory}=require('./web-api');
 
-function intent(text) {
+function intent(text,route) {
   if(typeof text!=='string' || text.length>1200)return null;
   const q=text.trim().replace(/^(?:hey )?nora[ ,]+/i,'').replace(/[?.! ]+$/,'');
-  if(/^(?:what (?:are you (?:working on|doing|tracking) for me|do you (?:still )?owe me|did you promise me)|what['’]?s (?:still )?pending (?:with you|for me)|(?:show|list|check) my (?:nora )?(?:assignments|background jobs|pending requests))$/i.test(q))return {status:true};
-  const request=/^(?:(?:can|could|would) you )?(?:please )?(?:(?:put together|prepare|pull together|give me|build|run|make|create) )?(?:a |my |an? )?(?:(?:background|portfolio|cross-client|client|combined|risk|project|status) )*(brief(?:ing)?|update|report|rundown|roundup) (?:on|for|across) (.+)$/i.exec(q);
-  if(!request)return null;
-  const [clients,...rest]=request[2].split(/:(?!\d\d)/);
+  if(route==='commitments')return {status:true};
+  if(route!=='portfolio')return null;
+  // Parse the optional deadline and focus only after semantic routing.
+  const [clients,...rest]=q.split(/:(?!\d\d)/);
   const question=rest.join(':').trim();
   if(question.length>500 || /[<>@]|https?:|password|token|secret|passcode/i.test(question))return null;
   const deadline=/ by (\d{4}-\d\d-\d\d)(?: (?:at )?(\d\d?):(\d\d)(?: CT)?)?$/i.exec(clients);
@@ -31,9 +31,7 @@ function intent(text) {
     if(local.hour!==+h || local.minute!==+m)return {invalid:true};
     due=at.toISOString();
   }
-  const names=clients.slice(0,deadline?.index).trim().split(/\s*(?:,\s*(?:and\s+)?|\s+and\s+|\s+\+\s+)\s*/i);
-  if(names.length<2 && !/\b(?:background|portfolio|cross-client)\b/i.test(q))return null;
-  return {names,due,question:question || (/\brisk\b/i.test(q)?'Which concrete blockers are documented? Name the evidence. Do not infer a risk from a deadline.':'')};
+  return {clients:clients.slice(0,deadline?.index).trim(),due,question};
 }
 
 function describe(row) {
@@ -70,7 +68,9 @@ async function statusFor(db,o) {
 function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabled,synthesize=summarize,history=fetchSlackChannelHistory,clock=Date.now}) {
   async function handle(e,source,forced=false) {
     if(e.type!=='message'||e.channel_type!=='im'||e.subtype||e.files?.length||e.thread_ts||!e.text||!/^D[A-Z0-9]+$/.test(e.channel))return null;
-    const request=prep&&preparation.request(e.text,forced)||(!forced&&intent(e.text));
+    const decision=require('./turn').turn(e);
+    const request=prep&&preparation.request(e.text,forced || decision?.kind==='prepare' || decision?.detail==='prepare') ||
+      (!forced&&intent(e.text,decision?.route));
     if(!request || !signedActor(e,source) || financial(e.text))return null;
     try {
       const o=await bind({kind:'slack',channel:e.channel,requester:e.user,thread_ts:null},source);
@@ -83,7 +83,6 @@ function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabl
       }
       if(request.invalid || (request.due && Date.parse(request.due)<=clock()))return 'Please give me a future date in YYYY-MM-DD format. You can add a 24-hour Central time.';
       if(!enabled())return 'Client briefings are unavailable right now.';
-      if(request.names?.length>5)return 'Which five clients should I start with?';
       await agency.warm();
       const directory=agency.clients();
       if(request.prep){
@@ -93,10 +92,12 @@ function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabl
           args:{ids:[client.id],digest:hash(e.text),prep:true}});
         return 'I’ll check the project and any meeting notes I can verify for you, then send one brief here.';
       }
-      const exact=name=>directory.filter(c=>c.aliases.some(alias=>norm(alias)===norm(name)));
-      const whole=exact(request.names.join(' and '));
-      const clients=whole.length ? [whole] : request.names.map(exact);
-      if(clients.some(list=>list.length!==1))return 'I couldn’t match every client. Please use the full client names separated by commas.';
+      const names=request.clients.split(/\s*(?:,\s*(?:and\s+)?|\s+and\s+|\s+\+\s+)\s*/i);
+      const matches=(name,first)=>directory.filter(c=>c.aliases.some(alias=>norm(alias) &&
+        (norm(name)===norm(alias) || first && norm(name).endsWith(' '+norm(alias)))));
+      const clients=names.map((name,i)=>matches(name,i===0));
+      if(names.length>5)return 'Which five clients should I start with?';
+      if(clients.some(list=>list.length!==1))return 'I could not match every client. Please use their full names.';
       const ids=[...new Set(clients.map(([c])=>c.id))];
       await queue({connectionId:'native-nora-brief',toolName:'portfolio_brief',label:'client briefing',origin:{...o,due_at:request.due},
         args:{ids,digest:hash(e.text)}});
@@ -109,7 +110,7 @@ function assignments({db,store,prep,bind,authorized,agency,queue,financial,enabl
     if(!enabled() || !/^\d+\.\d+$/.test(o.request_ts) || !/^D[A-Z0-9]+$/.test(o.channel) || o.thread_ts!==null || !args?.ids?.length || args.ids.length>5 ||
       Math.abs(clock()-Number(o.request_ts)*1000)>3600000 || !await authorized(o))return false;
     const m=(await history(o.channel,o.request_ts,1))?.[0];
-    return m?.ts===o.request_ts && !m.edited && !m.subtype && !m.bot_id && m.user===o.requester && hash(m.text)===args.digest && !m.app_id && !m.thread_ts && !m.files?.length && !financial(m.text) && (args.prep?preparation.request(m.text,true):intent(m.text));
+    return m?.ts===o.request_ts && !m.edited && !m.subtype && !m.bot_id && m.user===o.requester && hash(m.text)===args.digest && !m.app_id && !m.thread_ts && !m.files?.length && !financial(m.text) && (args.prep?preparation.request(m.text,true):intent(m.text,'portfolio'));
   }
 
   async function execute(job) {

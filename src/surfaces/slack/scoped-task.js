@@ -11,7 +11,7 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     const key = keyFor('taskdraft', [origin.team, origin.channel, origin.thread || '', origin.user]);
     const saved = await store.read(key);
     const draft = saved?.expires > Date.now() && saved.revision === scope?.revision ? saved : null;
-    const explicit = decision ? decision.route==='new_task' : /\b(?:create|add|make|assign|open)\b.{0,50}\btask\b/i.test(text);
+    const explicit = decision?.route==='new_task';
     if (!scope?.actions.includes('task') || (!explicit && !draft)) return false;
     const current = () => scopeNow()?.revision === scope.revision;
     const reply = async msg => { if (current() && !financial(msg)) await publish(msg); };
@@ -40,7 +40,7 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
       await stop();
       return false;
     }
-    if (draft && !explicit && (decision ? decision.route!=='followup' : text.includes('?'))) { await stop(); return false; }
+    if (draft && !explicit && decision?.route!=='followup') { await stop(); return false; }
     const projects = scope.resources.map(r => scope.catalog[r]).filter(r => r.type === 'teamwork');
     if (!projects.length) { await reply('This conversation has no authorized Teamwork project.'); return true; }
     const requests = [...(!explicit && draft ? draft.requests : []), text].slice(-5);
