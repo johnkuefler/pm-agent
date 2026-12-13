@@ -1,7 +1,37 @@
 // ===== Settings and meeting operations =====
 
     async function loadAdmin() {
-      await Promise.all([loadConnections(), loadMcpConnections(), loadFinancialApproved(), loadEmotion()]);
+      await Promise.all([loadConnections(), loadMcpConnections(), loadFinancialApproved(), loadEmotion(), modelSettings()]);
+    }
+
+    async function modelSettings(change) {
+      const box = document.getElementById('model-choices');
+      const save = document.getElementById('model-save'), undo = document.getElementById('model-undo');
+      const status = document.getElementById('model-status');
+      const labels={reasoning:'Complex work',conversation:'Everyday conversation',fast:'Quick answers and evaluations',
+        slack:'Slack interpretation',voice:'Zoom interpretation',background:'News and video requests',
+        screen:'Screen reading',planning:'Browser planning',guide:'Onboarding answers',guideScreen:'Onboarding screening'};
+      save.disabled = undo.disabled = true;
+      try {
+        const res = await operatorApi('/admin/brain/models',change ? {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)} : {});
+        if(!res.ok)throw Error();
+        const {version,assignments,choices,previous}=await res.json();
+        box.replaceChildren();
+        for(const [key,ids] of Object.entries(choices)){
+          const label=document.createElement('label'), select=document.createElement('select');
+          label.textContent=labels[key]||key;
+          select.name=key;
+          select.style.cssText='display:block;width:100%;margin-top:4px;padding:6px';
+          for(const id of ids)select.add(new Option(id,id,false,id===assignments[key]));
+          label.append(select);
+          box.append(label);
+        }
+        save.onclick=()=>modelSettings({version,assignments:Object.fromEntries([...box.querySelectorAll('select')].map(s=>[s.name,s.value]))});
+        undo.onclick=()=>modelSettings({version,undo:true});
+        save.disabled=false;
+        undo.disabled=!previous;
+        status.textContent=change?'Saved. Other instances will refresh within 30 seconds.':'';
+      } catch {status.textContent='Could not verify settings. Reopen Settings to reload.';}
     }
 
     async function emotionSetting(save) {

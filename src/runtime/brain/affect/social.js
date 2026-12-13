@@ -5,7 +5,7 @@ const {profiles}=require('../emotion');
 
 // This is a consumer of Nora's existing affect map. It owns no temperature,
 // personal score, provider session, message history, tool or delivery channel.
-function socialControl({expression,policy,financial=()=>false,assess=judge,timeoutMs=1600}) {
+function socialControl({expression,policy,financial=()=>false,assess=judge,timeoutMs=2600}) {
   function current(profile={}) {
     const control=expression?.() || profiles[0];
     const rules=policy();

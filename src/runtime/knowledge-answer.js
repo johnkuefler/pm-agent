@@ -257,7 +257,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   for (let step = 0; step < 4; step++) {
     check();
     const { data } = await post('https://api.anthropic.com/v1/messages', {
-      model: !note && (roundup || indexed.length) && recentPages.length && !productRanking ? 'claude-haiku-4-5-20251001' : 'claude-sonnet-4-6', max_tokens: spoken ? 380 : 650, system, messages, output_config: { format:responseFormat },
+      ...require('./models').claude(!note && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation'), max_tokens: spoken ? 380 : 650, system, messages, output_config: { format:responseFormat },
       ...(!note && !(onboarding && indexed.length && !wantsConfluence) && step < (organization ? 1 : 3) && catalog.length && needsTools && !control?.cooldown() ? { tools: [READ, SEARCH] } : {}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();

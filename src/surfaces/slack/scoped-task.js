@@ -45,7 +45,7 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     if (!projects.length) { await reply('This conversation has no authorized Teamwork project.'); return true; }
     const requests = [...(!explicit && draft ? draft.requests : []), text].slice(-5);
     // The model can draft fields. Only a later signed turn from the same actor can run the native write.
-    const response = await post('https://api.anthropic.com/v1/messages', { model: 'claude-sonnet-4-6', max_tokens: 500,
+    const response = await post('https://api.anthropic.com/v1/messages', { ...require('../../runtime/models').claude('conversation'), max_tokens: 500,
       system: 'Parse an explicitly requested task. Use only supplied facts. Return JSON {project_id,tasklist_id,name,assignee_ids,start_date,due_date,estimate_minutes,question}. Use null for missing fields. Select a project/list only from the supplied bindings. An empty assignee list means the requester. If a named assignee has no supplied ID ask for it. Do not invent dates or estimates.',
       messages: [{ role: 'user', content: JSON.stringify({ requests, projects: projects.map(r => ({ name: r.title, project_id: r.projectId, lists: r.tasklists || {} })) }) }],
     }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 10000 });

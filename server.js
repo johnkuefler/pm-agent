@@ -123,6 +123,7 @@ const requestPerformance = createRequestPerformanceMonitor();
 const processResources = createProcessResourceMonitor();
 const LOCAL_DATA_DIR = process.env.NORA_DATA_DIR ? path.resolve(process.env.NORA_DATA_DIR) : __dirname;
 const emotionControl = require('./src/runtime/brain/emotion').createEmotionControl({db, directory:LOCAL_DATA_DIR});
+const modelControl = require('./src/runtime/models').control({db,directory:LOCAL_DATA_DIR});
 const PROCESS_EPOCH_ID = crypto.randomUUID();
 const DRIVE_ARTIFACT_UPLOADS_PATH = path.join(LOCAL_DATA_DIR, 'drive-artifact-uploads.json');
 const operationStore = createOperationStore({
@@ -905,6 +906,7 @@ function cachedSystem(stable, tail = '') {
 }
 
 require('./src/routes/brain-emotion').registerEmotionRoutes(app, {control:emotionControl, requireAuth, requireOperatorAuth});
+app.use('/admin/brain/models',requireAuth,requireOperatorAuth,require('./src/routes/models')(modelControl));
 app.get('/prompt', (req, res) => {
   if (req.query.json === '1') {
     const p = (_dbReady && _cache.persona) || { content: loadPrompt(), updated_at: null, updated_by: 'seed (file)' };
@@ -4108,8 +4110,6 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     latencyStages.tool_setup_ms = toolSetupFinishedAt - toolSetupStartedAt;
 
     const reqBody = {
-      // Fast conversational/status turns are retrieval-and-expression tasks, not deep planning.
-      // Sonnet keeps those human-speed; Opus remains the default for substantive PM work.
       model: slackResponseModel(text),
       max_tokens: attachLiveTools ? 6000 : 600,
       system: cachedSystem(slackStable, tail),
@@ -5164,7 +5164,7 @@ async function runNativeHourlyTask(task, {
     prior_verified_write_receipts: executionHistory.succeeded_writes,
   };
   const reqBody = {
-    model: 'claude-opus-4-8',
+    model: require('./src/runtime/models').model('reasoning'),
     max_tokens: 6000,
     system: [
       'You are Nora executing exactly one explicitly queued operational task in an unattended Railway run.',
@@ -6654,7 +6654,7 @@ async function start(options = {}) {
     // Bring Postgres up (migrate + hydrate) BEFORE accepting requests, so no handler ever
     // reads a half-hydrated cache. DB failure preserves the existing JSON fallback.
     await initPersistence();
-    await emotionControl.start();
+    await Promise.all([emotionControl.start(),modelControl.start()]);
     if (background) await publicAiNews.hydrate().catch(() => console.warn('Public news cache unavailable at startup'));
     await new Promise((resolve, reject) => {
       const onError = (err) => { server.off('listening', onListening); reject(err); };
@@ -6681,6 +6681,7 @@ async function start(options = {}) {
 
 async function stop() {
   emotionControl.stop();
+  modelControl.stop();
   setServiceReadiness('draining');
   meetingVoiceRelay.close();
   // Optional inference is safe to preempt, but it must reach its finally/release boundary before
