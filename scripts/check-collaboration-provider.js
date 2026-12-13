@@ -85,7 +85,7 @@ async function main() {
   const reviewer=reviewers[require('node:crypto').randomInt(reviewers.length)];
   const semantic=process.argv.includes('--semantic');
   const {scopeNow,lookup}=pilot(site,report,reviewer,semantic);
-  const internalContext=semantic && await require('../test/helpers/semantic-memory').pilotContext(scopeNow().catalog.docs,lookup,report);
+  const internalContext=semantic ? await require('../test/helpers/semantic-memory').pilotContext(scopeNow().catalog.docs,lookup,report) : undefined;
   const observe=observeReply(report,reviewer);
   let endOfQuestion, started=false, connection;
   const answer = async opts => {
