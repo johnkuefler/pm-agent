@@ -73,6 +73,24 @@ test('a wiki follow-up ignores unrelated indexed hits and refreshes only its app
     assert.equal(reply.sources[0].documentId,'brand.md');
   }
 });
+test('a recall of the preceding wiki detail refreshes evidence and keeps the human-only recall path separate',async()=>{
+  const scope={revision:'1',resources:['w'],catalog:{w:wiki}};
+  const history=[{question:'What makes them special?',answer:'Earlier claim of 20 layers',sources:[['w','brand.md']]}];
+  for(const currentOnly of [true,false]){
+    const appraisal={kind:'recall',route:'followup',focus:currentOnly?'current':'last',currentOnly,lastOnly:!currentOnly};
+    const result=await answerKnowledge({scopeNow:()=>scope,history,appraisal,financial:()=>false,
+      question:currentOnly?'I said six, what did I say?':'How many layers again?',
+      lookup:async(_,args)=>({...args,title:'Product',content:'Five layers.'}),
+      post:async(_,body)=>{
+        const input=JSON.parse(body.messages[0].content);
+        assert.equal(input.recentPages.length,currentOnly?0:1);
+        assert.doesNotMatch(body.messages[0].content,/Earlier claim/);
+        const reply=currentOnly?{kind:'clarification',answer:'Six.',citations:[]}:{kind:'fact',answer:'Five.',citations:[1]};
+        return {data:{content:[{type:'text',text:JSON.stringify(reply)}]}};
+      }});
+    assert.equal(result.sources.length,currentOnly?0:1);
+  }
+});
 test('Fleet validates client and agent, excludes costs and restricted runs, checks grants again at delivery',async()=>{
   let current={revision:'v1',resources:['f'],catalog:{f:fleet}},change=false;
   let detail={slug:'acme-web',client:'Acme'},history={slug:'acme-web',runs:[{summary:'Completed seasonal audit',tokenCostCents:12345},{summary:'PRIVATE'}]};
