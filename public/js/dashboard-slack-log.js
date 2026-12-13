@@ -94,9 +94,13 @@ function renderInteractionQuality(report) {
     line('Similar restricted replies',ratio(w.scopedRepeat,w.scopedPair)),
     line('Onboarding gaps',ratio(w.guideGap,w.guideReply)),
     line('Possible spoken changes',ratio(w.lookupDiverged,w.lookupCompared)),
+    line('Zoom incomplete answers',ratio(w.zoomMissed,w.zoomCompletionRated)),
+    line('Zoom follow-ups without progress',ratio(w.zoomNoProgress,w.zoomFollowupsRated)),
     line('Zoom starts under 1.5s',ratio(w.onsetFast,w.onsetSamples)),line('Lookups submitted',ratio(w.submitted,w.lookups)));
   const warnings = [
     Date.now()-report.at>900000 && 'Review is over 15 minutes old.',
+    zoom.review?.capped && 'Zoom review covers the latest 50 two-sided calls.',
+    ['disabled','unavailable'].includes(zoom.review?.status) && 'Zoom answer review unavailable this pass.',
     capped && 'Sampling limit reached. Some records may be missing.',
     ['disabled','unavailable'].includes(report.reviewer) && 'Text review unavailable this pass.',
   ].filter(Boolean).join(' ');
@@ -135,12 +139,21 @@ function renderInteractionQuality(report) {
       line('Checked locally',ratio(d.scopedChecked,d.scopedReplies)),
       line('Similar successive replies',ratio(d.scopedRepeat,d.scopedPair)),
       line('Possible source gaps',ratio(d.sourceConcern,d.sourceCompared)))+
+    group('Zoom · conversation review',
+      line('Calls with replies / still waiting',n(zoom.review?.calls)+' / '+n(zoom.review?.waitingCalls)),
+      line('Exchanges reviewed',n(d.zoomReviewed)),
+      line('Incomplete answers',ratio(d.zoomMissed,d.zoomCompletionRated)),
+      line('Stopped short',n(d.zoomStoppedShort)),
+      line('Promises without a result in turn',n(d.zoomPromiseOnly)),
+      line('Follow-ups without progress',ratio(d.zoomNoProgress,d.zoomFollowupsRated)),
+      line('Possible contradictions',n(d.zoomContradiction)),
+      line('Tone or unsolicited offers',n(d.zoomTone)))+
     group('Zoom · audible replies',
       line('With captions',ratio(d.captioned,d.onsetSamples)),
       line('Similar successive replies',ratio(d.captionRepeats,d.captionPairs)),
       line('Possible changes after lookup',ratio(d.lookupDiverged,d.lookupCompared)),
       line('Possible source gaps',ratio(d.voiceSourceConcerns,d.voiceSources)))+
-    '</div><p>Only assessable pairs count. Local checks flag wording, numbers and possible contradictions. A paraphrase can trigger a flag. The relay compares captions with the supplied answer after audio starts. It cannot verify what participants heard. Feedback comes from explicit private reports.</p></details>'+
+    '</div><p>Open a completed call under Transcripts to inspect flagged replies. Ratings cover eligible spoken pairs only. A promise may be resolved later. Unknown outcomes are excluded from rates. Local checks flag wording, numbers and possible contradictions. A paraphrase can trigger a flag. The relay compares captions with the supplied answer after audio starts. It cannot verify what participants heard. Feedback comes from explicit private reports.</p></details>'+
     '<details><summary>Slack text review · '+ratio(d.reviewed,d.replies)+' replies assessed</summary>'+
     '<p>Use the Outcome filter to inspect flagged replies. These model judgments need human review. Unknown includes insufficient evidence and inapplicable questions.</p>'+
     '<div class="quality-columns">'+group('Flags / assessed · unknown',...Object.entries(reviewLabels).map(([key,label])=>{

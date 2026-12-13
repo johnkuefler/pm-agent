@@ -74,11 +74,14 @@ function parseRecallStatusEvent(event = {}, { now = new Date() } = {}) {
   return { bot_id: botId, code, updated_at: new Date(updatedAt).toISOString() };
 }
 
-function appendUniqueUtterance(transcript, utterance) {
+function appendUniqueUtterance(transcript, utterance, session) {
   if (!Array.isArray(transcript) || !utterance?.text) return false;
   if (utterance.source_id && transcript.some(item => item?.source_id === utterance.source_id)) {
     return false;
   }
+  // A late line from before unmute must not become the question for a greeting.
+  if (session) utterance.voice_window = !session.muted && session.voiceClientWs &&
+    Date.parse(utterance.spoken_at) >= session.voiceStartedAt ? session.voiceStartedAt : null;
   transcript.push(utterance);
   return true;
 }

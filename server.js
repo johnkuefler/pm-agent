@@ -1682,7 +1682,7 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
     } catch (error) {
       console.error(`Transcript resume failed for ${botId}; persistence will retry:`, error.message);
     }
-    if (!appendUniqueUtterance(session.transcript, parsed.utterance)) return;
+    if (!appendUniqueUtterance(session.transcript, parsed.utterance, session)) return;
     scheduleTranscriptCheckpoint(botId, session.transcript);
     if (parsed.utterance.is_assistant) return;
     session.lastRecallLineAt = Date.now();
@@ -6396,7 +6396,7 @@ app.get('/transcripts/:botId', requireAuth, async (req, res) => {
   try {
     const data = await getTranscriptDoc(req.params.botId);
     if (!data) return res.status(404).json({ error: 'transcript not found' });
-    res.json(await meetingAssistance.decorate(data));
+    res.json(await collaboration.quality.annotate(await meetingAssistance.decorate(data)));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
