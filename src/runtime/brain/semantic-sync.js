@@ -77,7 +77,7 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
         version=doc.revision+':'+fingerprint(page);
       }catch(error){
         if(error.code!=='NORA_INDEX_SKIP')throw error;
-        version=doc.revision+':skipped';
+        version=doc.revision+':'+(error.reason||'empty');
       }
     }
     signal?.throwIfAborted();
@@ -100,7 +100,7 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
       const old=prior.get(id);
       const changed=d.type==='meeting' ? d.changed>old?.checkedAt :
         d.revision && !old?.version?.startsWith(d.revision+':');
-      if(old?.version && !changed) {
+      if(old?.version && !changed && !old.version.endsWith(':skipped')) {
         if(old.checkedAt>stamp-HOUR)continue;
         if(d.type==='meeting' || d.revision) {touch.push(old);continue;}
       }
@@ -110,7 +110,8 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
       due.get(d.type).push(d);
     }
     const groups=[...due.values()];
-    for(const g of groups)g.sort((a,b)=>(retry[hash(token(a))]?.next||0)-(retry[hash(token(b))]?.next||0));
+    if(Object.keys(retry).length)for(const g of groups)
+      g.sort((a,b)=>(retry[hash(token(a))]?.next||0)-(retry[hash(token(b))]?.next||0));
     const queue=[];
     // A cold Confluence import must not delay all the other sources.
     for(let i=0;groups.some(g=>i<g.length);i++)for(const g of groups)if(g[i])queue.push(g[i]);

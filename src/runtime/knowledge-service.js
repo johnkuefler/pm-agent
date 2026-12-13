@@ -49,7 +49,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       updated = page.edited_at || page.updated_at;
       url = r.link.replace('{path}', path.split('/').map(encodeURIComponent).join('/'));
       partial = Boolean(page.edit_is_stale);
-      if(full && partial)throw Object.assign(new Error('Stale wiki revision'),{code:'NORA_INDEX_SKIP'});
+      if(full && partial)throw Object.assign(new Error('Stale wiki revision'),{code:'NORA_INDEX_SKIP',reason:'stale'});
     } else if (r.type === 'confluence' && r.entireSite === true && r.transport === 'mcp') {
       if (!/^\d+$/.test(documentId) || !r.cloudId) throw new Error('Invalid Confluence page');
       const page = await mcp.page({ ...r, pageId: documentId }, signal);
@@ -167,10 +167,16 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     return result;
   }
   // Only the sync and the scoped read above may request the extended body.
-  // Reject a restricted record before chunking, including material past 8k.
+  // The extended window can include restricted appendices beyond the
+  // normal live read. In that case consider only the original 8k response,
+  // subject to the same whole-response gate, including titles and URLs.
   lookup.indexPage=async (r,id,signal)=>{
-    const page=await read(r,id,signal,true);
-    if(financial(JSON.stringify(page)))throw Object.assign(new Error('Restricted record'),{code:'NORA_INDEX_SKIP'});
+    let page=await read(r,id,signal,true);
+    if(financial(JSON.stringify(page))) {
+      if(['wiki','confluence'].includes(r.type) && page.content.length>8000)
+        page={...page,partial:true,content:compact(page.content)};
+      if(financial(JSON.stringify(page)))throw Object.assign(new Error('Restricted record'),{code:'NORA_INDEX_SKIP',reason:'restricted'});
+    }
     if(r.type==='teamwork'||r.type==='fleet'){
       const {tasks=[],milestones=[],runs=[],...meta}=JSON.parse(page.content);
       page.content=[JSON.stringify(meta),...tasks.map(t=>'Task '+JSON.stringify(t)),
