@@ -87,11 +87,12 @@ function agencyHistory({db,store,financial,directory}) {
       const topics=(key,label)=>(notes?.[key]||[]).filter(d=>d?.text && d.quote?.trim() &&
         transcript.transcript[d.source_index]?.text?.includes(d.quote) && !financial(d.quote) && !financial(d.text))
         .slice(0,2).map(d=>label+': '+d.text.slice(0,165));
+      const discussion=transcript.transcript.filter(t=>!t.is_assistant);
       const lines=prep && notes ? [...topics('decisions','Decision'),...topics('open_questions','Question'),
         ...topics('risks','Risk'),...topics('todos','Follow-up'),notes.summary] :
-        drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...transcript.transcript.slice(-15).map(t=>t.text)] :
+        drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...discussion.slice(-15).map(t=>t.text)] :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
-        transcript.transcript.slice(-30).map(t=>t.text);
+        discussion.slice(-30).map(t=>t.text);
       const text=lines.filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(title))found.push({type:'meeting',key:m.id,title,
         ...(prep&&{revision,followUps,receipts}),

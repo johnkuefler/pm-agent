@@ -45,7 +45,7 @@ function createMeetingTranscriptHydrator({ getTranscript, persistedCounts }) {
           || [...retained, ...current];
       }
       persistedCounts.set(botId, retained.length);
-      const recent = session.transcript.slice(-20);
+      const recent = session.transcript.filter(item => !item.is_assistant).slice(-20);
       session.buffer = recent.map(item => `${item.speaker || 'Participant'}: ${item.text || ''}`);
       session.transcriptHydrated = true;
       return session;

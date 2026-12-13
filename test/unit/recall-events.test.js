@@ -44,6 +44,37 @@ test('Recall transcript replays and revisions retain one stable source identity'
   assert.equal(transcript.length, 1);
 });
 
+test('outgoing Recall speech survives replay, download and restart without becoming a request', async () => {
+  const { createMeetingTranscriptHydrator } = require('../../src/surfaces/meeting/transcript-checkpoint');
+  const { transcriptChunks, validateNotes } = require('../../src/surfaces/meeting/assistance-model');
+  const { discussionLine } = require('../../src/surfaces/meeting/live-discussion');
+  const event = transcriptEvent('I will create a task');
+  event.data.recording = { id: 'rec' };
+  event.data.data.participant = { id: 2147483647, name: null };
+  const reply = parseRecallTranscriptEvent(event).utterance;
+  assert.equal(reply.speaker, 'Nora (AI assistant)');
+  assert.equal(reply.is_assistant, true);
+  const [recovered] = recallDownloadToUtterances([event.data.data], { transcriptId: 'transcript-1' });
+  assert.equal(recovered.is_assistant, true);
+  assert.equal(recovered.speaker, reply.speaker);
+  const transcript = [reply];
+  assert.equal(appendUniqueUtterance(transcript, recovered), false);
+  event.data.data.participant = { id: '2147483647', name: 'Agent' };
+  assert.equal(parseRecallTranscriptEvent(event).utterance.is_assistant, true);
+  assert.equal(discussionLine({ ...reply, speaker: 'Agent' }, { recording: 'rec', since: 0 }, () => false), '');
+  event.data.data.participant = { id: 23, name: 'Nora' };
+  const human = parseRecallTranscriptEvent(event).utterance;
+  assert.equal(human.is_assistant, undefined);
+  assert.equal(appendUniqueUtterance(transcript, human), true);
+  const session = {};
+  await createMeetingTranscriptHydrator({ getTranscript: async () => ({ transcript }), persistedCounts: new Map() })('bot-1', session);
+  assert.deepEqual(session.transcript, transcript);
+  assert.deepEqual(session.buffer, ['Nora: I will create a task']);
+  assert.deepEqual(transcriptChunks(transcript).flat().map(row => row.index), [1]);
+  const todos = [0, 1].map(source_index => ({ source_index, quote: reply.text, text: 'Create task' }));
+  assert.deepEqual(validateNotes({ summary: '', todos }, transcript).todos.map(item => item.source_index), [1]);
+});
+
 test('current and legacy Recall completion events both parse', () => {
   const modern = parseRecallStatusEvent({
     event: 'bot.done',

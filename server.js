@@ -1143,6 +1143,7 @@ function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
     },
     recording_config: {
       transcript: {
+        ...(sessionToken ? { diarization: { use_separate_streams_when_available: true } } : {}),
         provider: { assembly_ai_v3_streaming: { speech_model:'universal-streaming-english',
           keyterms_prompt:['layout','page layout','mockup','wireframe','creative brief','landing page','Teamwork','Confluence'] } }
       },
@@ -1674,7 +1675,6 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
     if (!parsed?.bot_id) return;
     const botId = parsed.bot_id;
     const { speaker, text } = parsed.utterance;
-    console.log(`[${speaker}]: ${text}`);
     if (!sessions[botId]) sessions[botId] = newSession();
     const session = sessions[botId];
     try {
@@ -1683,10 +1683,11 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
       console.error(`Transcript resume failed for ${botId}; persistence will retry:`, error.message);
     }
     if (!appendUniqueUtterance(session.transcript, parsed.utterance)) return;
+    scheduleTranscriptCheckpoint(botId, session.transcript);
+    if (parsed.utterance.is_assistant) return;
     session.lastRecallLineAt = Date.now();
     session.buffer.push(`${speaker}: ${text}`);
     if (session.buffer.length > 20) session.buffer.shift();
-    scheduleTranscriptCheckpoint(botId, session.transcript);
     session.lateMeetingTranscript?.(parsed.utterance);
     if (req.recallVerified) await collaboration.spokenTasks.hear(req.body, parsed.utterance, session);
   } catch (error) {
