@@ -14,7 +14,6 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     const active = state?.expires > Date.now();
     if (state?.ts && Number(e.ts) <= Number(state.ts)) return '';
     const seriesEdit = decision?.detail==='series';
-    const correction = active && !state.pending && revisedWindow(text,state.search);
     const pendingControl=active && (confirm.test(text)||/^(?:no|never mind|nevermind|stop)[.! ]*$/i.test(text));
     if (!explicit && !pendingControl && !(active && decision?.route==='followup')) {
       if (active) await store.update(stateKey, () => ({ expires: 1 }));
@@ -27,6 +26,12 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
     const pending = active && hash === state.hash && state.pending;
     const restricted = value => !financialApproved(user) && financial(value);
     const restrictedReply = 'That calendar result includes restricted financial information. Try a narrower request.';
+    // Receipts cannot authorize another proposal. A bare reply can continue
+    // only the same account's pending action or verified opening.
+    const reuse = active && hash === state.hash && !(state.turns || []).some(turn => restricted(turn.content));
+    const priorOffer = reuse && state.offered;
+    if (confirm.test(text) && !pending && !priorOffer) return null;
+    const correction = reuse && !pending && revisedWindow(text,state.search);
     if (/^disconnect calendar[.! ]*$/i.test(text)) {
       await auth.disconnect(actor, hash);
       await session({});
@@ -48,8 +53,7 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       await session({});
       return 'I can schedule or change one occurrence at a time. For the whole series, use Google Calendar. Which date should I use if you only want one meeting?';
     }
-    const api = calendar({ token, interactionRef: pending && confirm.test(text) ? pending.interactionRef : actor + '/' + e.ts });
-    if (confirm.test(text) && !pending && !state?.turns?.length) return null;
+    const api = calendar({ token, accountHash:hash, interactionRef: pending && confirm.test(text) ? pending.interactionRef : actor + '/' + e.ts });
     if (pending && confirm.test(text)) {
       if(db && !await require('./conversation-audit').followsProposal(db,e.channel,user,state.ts,e.ts)){
         await session({});
@@ -61,14 +65,16 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       if (restricted(pending.description)) return 'I left the calendar unchanged because access to those details is restricted.';
       const result = await api.commit(pending);
       const receipt = ({ book: 'Booked', move: 'Moved', cancel: 'Canceled' }[pending.action]) + pending.description.slice(pending.action.length)
+        + (pending.action==='book' && pending.addMeet && !result.meeting_url ? ' Google has not confirmed a Meet link yet.' : '')
         + (result.html_link && pending.action !== 'cancel' ? ' <' + result.html_link + '|Open in Google Calendar>' : '');
       if (restricted(receipt)) return 'The calendar change is complete. The details are restricted.';
       await session({ turns: [{ role: 'user', content: text }, { role: 'assistant', content: receipt }] });
       return receipt;
     }
     let proposed, openingReply, offered, search;
-    const priorOffer = active && hash === state.hash && state.offered;
-    const booking = decision?.route==='calendar_book';
+    // A revised search already returns a verified opening. It must not
+    // require a model response or prepare a booking from a date alone.
+    const booking = decision?.route==='calendar_book' && !correction;
     const seen = new Set();
     const availability = new Set();
     const freeBusy = { ...api.busyTool, definition: { ...api.busyTool.definition,
@@ -76,7 +82,8 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       input_schema: { ...api.busyTool.definition.input_schema, properties: {
         ...api.busyTool.definition.input_schema.properties,
         duration_minutes: { type:'integer', minimum:1, maximum:1440, description:'Requested meeting length. Defaults to 30.' },
-        include_outside_business_hours: { type:'boolean', description:'True when the requester asks for evening, weekend or a specific time outside business hours.' },
+        include_weekends: { type:'boolean', description:'Include requested weekend dates during normal working hours.' },
+        include_outside_business_hours: { type:'boolean', description:'True when the requester explicitly asks for times outside normal hours.' },
       } } } };
     const tools = [api.listTool, freeBusy, {
       definition: { name: 'calendar_find_teammate', description: 'Look up a named staff guest before checking availability or preparing an invitation.',
@@ -114,13 +121,13 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
         offered = slots.length ? { ...slots[0], guests: search.attendee_emails, ...(two && {alternative:slots[1]}) } : undefined;
         const who = ['you', ...(input.attendee_emails || [])].join(' and ');
         openingReply = slots.length ? 'I found ' + duration + ' minutes free for ' + who + ' on ' + slots[0].label + '.' :
-          'I found no shared ' + duration + '-minute opening for ' + who + ' in that window.';
+          'I couldn’t find a ' + duration + '-minute opening' + (input.attendee_emails?.length ? ' for ' + who : '') + ' in that window.';
         if(two)openingReply+=' Another option is '+slots[1].label+'.';
         return { calendars_checked: who, entire_window_free: allFree, duration_minutes:duration, openings:slots };
       }
       return result;
     }]));
-    const history = active && hash === state.hash ? state.turns || [] : [];
+    const history = reuse ? state.turns || [] : [];
     const system = style + ' You are Nora scheduling in a private Slack DM. Today and now: ' +
       new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'long',
         month:'long', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit' }) +
@@ -133,7 +140,7 @@ function createStaffScheduling({ db, store, personal, access, redirect, model, l
       (priorOffer && booking ? ' Previously offered opening for this requester: ' + JSON.stringify(priorOffer) : '');
     const request = { model: model(decision), max_tokens: 900, system, tools: tools.map(t => t.definition),
       messages: history.concat({ role: 'user', content: text }) };
-    if (correction && hash === state.hash) await executors[freeBusy.definition.name](correction);
+    if (correction) await executors[freeBusy.definition.name](correction);
     const response = openingReply ? null : (await loop(request, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY,
       'anthropic-version': '2023-06-01' } }, executors, 8, { deadlineMs: 55000, terminalToolNames: ['calendar_propose'], origin: { kind: 'slack', channel: e.channel, requester: user } })).response;
     let reply = proposed ? proposed.description + '? Reply “yes” to confirm.' :

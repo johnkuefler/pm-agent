@@ -32,17 +32,17 @@ function fixture(intent='priority'){
     get:async path=>path.includes('people')?{people:[{id:'8',permissions:{'view-tasks-and-milestones':state.read,'edit-all-tasks':state.write}}]}:{task},
     queue:async o=>jobs.push({...o,connection_id:o.connectionId,tool_name:o.toolName}),
     ask:async(_,d)=>{
-      prompts.push(d);
+      prompts.push(d);state.onPlan?.(d);
       if(d.forms)return {index:0,values:state.values};
       if(d.choices&&!d.visited)return {index:state.index??1};
       if(d.choices&&state.stop)return {answer:state.answer,next:-1,sources:[0]};
-      if(d.choices)return {answer:state.answer,next:d.visited.length===1?1:-1,sources:[0,1]};
+      if(d.choices)return {answer:state.answer,next:d.visited.length===1?(state.index??1):-1,sources:[0,1]};
       return {intent,to:'low'};
     },
-    bridge:{ready:()=>true,run:async fn=>fn(async c=>{
+    bridge:{ready:()=>!state.busy,run:async fn=>fn(async c=>{
       calls.push(c);
       if(c.op==='open')return {grant:state.grant,options:['Open sample task']};
-      if(c.op==='act')return {view:'task'};
+      if(c.op==='act')return {view:'task',options:[]};
       if(c.op==='trainingPriority'){if(state.fail)throw Error('lost');task.priority=c.to;return {accepted:true};}
       if(c.op==='submitForm')return {accepted:true,status:202};
       if(c.op==='webNext'&&state.fail)throw Error('Site unavailable');
@@ -225,4 +225,54 @@ test('unknown links and attempted Slack mentions cannot be returned as evidence'
     assert.equal(f.calls.length,index===1?2:1);
     assert.doesNotMatch(result.text,/channel|click here/);
   }
+});
+
+test('a delayed plan must not open the browser after the requester loses access',async()=>{
+  for(const [requestText,permission] of [['What does LimeLight Learn look like?','read'],['Read <https://example.org/>','staff']]){
+    const f=fixture('read');
+    await f.send(requestText);
+    f.state.onPlan=()=>{f.state[permission]=false;};
+    const result=await f.browser.execute(f.jobs[0]);
+    assert.deepEqual(f.calls,[]);
+    assert.equal(result.proposal,undefined);
+  }
+});
+test('a signed-in follow-up requires current project access at each browser step',async()=>{
+  for(const revoke of [true,false]){
+    const f=fixture('read');
+    await f.send('Can you open the sample task in Teamwork training?');
+    f.state.onPlan=d=>{if(d.visited&&revoke)f.state.read=false;};
+    f.state.index=0;
+    const result=await f.browser.execute(f.jobs[0]);
+    assert.deepEqual(f.calls.map(c=>c.op),revoke?['open']:['open','act']);
+    assert.equal(result.text.includes('/app/tasks/41936171'),!revoke);
+  }
+});
+test('editing or deleting the approval while a receipt is queued suppresses private delivery',async()=>{
+  for(const intent of ['priority','form']){
+    const f=fixture(intent);
+    await f.send(await f.propose());
+    if(intent==='form'){
+      const [row]=await f.browser.list();
+      await f.browser.decide({...row,action:'approve'});
+    }
+    const job=f.jobs[1],result=await f.browser.execute(job);
+    assert.equal(f.calls.filter(c=>c.approved).length,1);
+    assert.equal(await f.browser.validate({...job,result}),true);
+    f.messages.at(-1).edited={};
+    assert.equal(await f.browser.validate({...job,result}),false);
+    f.messages.pop();
+    assert.equal(await f.browser.validate({...job,result}),false);
+  }
+});
+
+test('a busy worker leaves a confirmed action unsent and cancellation prevents a late retry',async()=>{
+  const f=fixture(),approval=await f.propose();
+  await f.send(approval);
+  f.state.busy=true;
+  assert.match((await f.browser.execute(f.jobs[1])).text,/busy or offline/);
+  await f.send(approval.replace('Approve','Cancel'));
+  f.state.busy=false;
+  await f.browser.execute(f.jobs[1]);
+  assert.deepEqual(f.calls.map(c=>c.op),['open']);
 });

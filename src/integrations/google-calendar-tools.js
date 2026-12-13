@@ -48,9 +48,14 @@ function sameDateTime(actual, expected) {
   return Number.isFinite(actualTime) && actualTime === expectedTime;
 }
 
-function hasRequestedAttendees(actual = [], requested = []) {
-  const present = new Set(actual.map(item => String(item.email || '').toLowerCase()));
-  return requested.every(email => present.has(email));
+function guestsMatch(event, requested) {
+  if (event.attendeesOmitted || !Array.isArray(event.attendees ?? [])) return false;
+  const remaining = new Set(requested);
+  for (const row of event.attendees || []) {
+    if (row?.self === true || row?.organizer === true) continue;
+    if (!remaining.delete(String(row?.email || '').trim().toLowerCase())) return false;
+  }
+  return remaining.size === 0;
 }
 
 function createdEventMatches(actual, expected, attendeeEmails) {
@@ -59,7 +64,7 @@ function createdEventMatches(actual, expected, attendeeEmails) {
     && actual?.summary === expected.summary
     && sameDateTime(actual?.start?.dateTime, expected.start.dateTime)
     && sameDateTime(actual?.end?.dateTime, expected.end.dateTime)
-    && hasRequestedAttendees(actual?.attendees, attendeeEmails);
+    && guestsMatch(actual, attendeeEmails);
 }
 
 function updatedEventMatches(actual, eventId, patch) {
@@ -69,13 +74,7 @@ function updatedEventMatches(actual, eventId, patch) {
   if (patch.location !== undefined && (actual.location || '') !== patch.location) return false;
   if (patch.start && !sameDateTime(actual.start?.dateTime, patch.start.dateTime)) return false;
   if (patch.end && !sameDateTime(actual.end?.dateTime, patch.end.dateTime)) return false;
-  if (patch.attendees) {
-    const actualEmails = (actual.attendees || []).map(item => String(item.email || '').toLowerCase()).sort();
-    const expectedEmails = patch.attendees.map(item => item.email).sort();
-    if (actualEmails.length !== expectedEmails.length
-      || actualEmails.some((email, index) => email !== expectedEmails[index])) return false;
-  }
-  return true;
+  return !patch.attendees || guestsMatch(actual, patch.attendees.map(item => item.email));
 }
 
 function deterministicEventId(interactionRef, input) {
@@ -150,7 +149,8 @@ function createGoogleCalendarTools({ getAccessToken, http, interactionRef = '', 
             items: ids.map(id => ({ id })) },
         });
         const calendars = Object.fromEntries(Object.entries(data?.calendars || {}).map(([id, value]) => [id, {
-          busy: value.busy || [], errors: value.errors || [],
+          // Missing intervals are unknown. An explicit empty array means free.
+          busy: value?.busy, errors: value?.errors || [],
         }]));
         return { time_min: start, time_max: end, calendars };
       },
@@ -245,4 +245,4 @@ function createGoogleCalendarTools({ getAccessToken, http, interactionRef = '', 
   ];
 }
 
-module.exports = { WRITE_TOOL_NAMES, compactEvent, deterministicEventId, createGoogleCalendarTools };
+module.exports = { WRITE_TOOL_NAMES, guestsMatch, compactEvent, deterministicEventId, createGoogleCalendarTools };

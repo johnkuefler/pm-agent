@@ -317,7 +317,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     productRanking
       ? 'Answer in one or two sentences. Lead with whether the source establishes the requested reputation or ranking. A question, proposal, or guess in a planning document is not evidence of an actual ranking. Preserve that uncertainty in the first sentence. Include a candidate only as a possibility attributed to the source. Do not infer sales from search popularity or campaign priority.' : '',
     matches.size ? 'Answer the precise question in a single sentence when possible. An excerpt cut from a current page supports the facts it states. Mention limitations only if they affect the answer.' : '',
-    indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet for agent activity, Teamwork for owners and dates, and documents for process or history. Attribute each part. For current status report the newest record without unrelated older events or elapsed-time calculations. A detail unavailable in this view may still exist. Identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
+    indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet for agent activity, Teamwork for owners and dates, and documents for process or history. Attribute each part. For the latest run, answer from the newest timestamp alone, even if its summary is missing. Report status and available outcome only. Do not infer adjacency, substitute an older run or calculate elapsed time. Include other runs only for explicit history or comparison. A detail unavailable in this view may still exist. Identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : style || '',
     social?.hint || '',
@@ -325,7 +325,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     spoken ? '' : expression?.().instruction || '',
     wantsWiki || wantsMeeting ? 'Resolve the client and subject from prior questions. The server has already opened every entry in recentPages for this question. If the answer is there, give it immediately. Cite its citation number. Never narrate a read, promise more research, or claim coverage of the whole vault. A wiki summary is not a direct meeting transcript. Say when you cannot verify a more recent decision. Never substitute a task report.' : '',
     'Today in America/Chicago is ' + agencyCalendar().today + '. Interpret relative source dates against the dated entry. If documentation omits the requested fact, identify that gap and stop. Never suggest a likely owner or department unless asked for a recommendation.',
-    spoken && !roundup ? 'Answer the latest question in up to three spoken sentences. Use and cite relevant records read this turn.' : '',
+    spoken && !roundup ? 'Answer the latest question in up to two spoken sentences. Use and cite relevant records read this turn. If the subject has no supporting record, return kind unavailable with empty citations. Never name an unrelated client, list other accessible records or promise a future search. Use clarification only to ask for a genuinely missing detail.' : '',
     wantsConfluence ? 'Answer each part from Confluence pages read this turn. Previous answers about availability can be stale. Distinguish a general role responsibility from an assignment for this specific step. When the owner is unspecified, say so and stop there. Do not propose a likely owner. Cite the page.' : '',
     'You are Nora, the agency PM assistant. Answer naturally, including greetings and short follow-ups.',
     allowOperationalHandoff && !(indexed.length && crossSource) ? 'Nora also has existing Teamwork tools in this Slack DM. For a request about actual tasks, their state, or changing them, return kind teamwork and no citations to route the original message there. This document reader cannot determine whether Nora has Teamwork access. Never claim that a task was or was not changed from document search.' : '',
@@ -414,6 +414,11 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       }
       if (ids.some(id => !Number.isInteger(id) || !references[id - 1])) throw new Error('Unverified citation.');
       if (!ids.length && !['clarification','advice','unavailable','greeting'].includes(result.kind)) throw new Error('A factual answer needs a source.');
+      // The request ends here. An unavailable result cannot schedule work or
+      // use a different client's catalog as evidence for a spoken answer.
+      if (spoken && !organization && result.kind === 'unavailable' && !ids.length) {
+        return {text:'I couldn’t verify that from the records shared with this call. Try asking me in your Slack DM.',sources:[]};
+      }
       const citedText = ids.map(id => evidence[id - 1]).join('\n');
       const quotes = [...result.answer.matchAll(/["“]([^"”\n]{4,})["”]/g)].map(match => normalize(match[1]));
       const unsupported = ids.length && (quotes.some(quote => !citedText.includes(quote))

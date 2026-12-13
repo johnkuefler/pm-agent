@@ -10,15 +10,24 @@ function validate(s) {
   return s;
 }
 async function rehearse(rpc,space,decide,deadline,show=()=>{},scenario) {
-  const send=async cmd=>{deadline.throwIfAborted();return validate(await rpc(cmd));};
-  const open=async phase=>{
+  const send=async cmd=>{
+    deadline.throwIfAborted();
+    const result=await rpc(cmd);
+    deadline.throwIfAborted();
+    return validate(result);
+  };
+  const matches=(a,b)=>a.view===b.view&&JSON.stringify(a.options)===JSON.stringify(b.options)&&
+    JSON.stringify(a.example)===JSON.stringify(b.example);
+  const open=async (phase,expected)=>{
     show(phase,0);
     const first=await send({op:'open',space,...(scenario?{scenario}:{})});
+    if(expected&&!matches(first,expected))throw Error('Rehearsal changed');
     show(phase,0,space==='workspace'?'Teamwork navigation':'Training project',first);
     return first;
   };
   const actions=[],seen=new Set(),limit=['workspace','assignments'].includes(space)?9:6;
-  let state=await open('rehearsal');
+  const initial=await open('rehearsal');
+  let state=initial;
   while(actions.length<=limit){
     const label=await decide(state,actions.map(a=>a.label));
     if(label==='finish'&&actions.length)break;
@@ -33,14 +42,14 @@ async function rehearse(rpc,space,decide,deadline,show=()=>{},scenario) {
     if(after.pointer?.terminal)break;
   }
   return {actions,async record(){
-    let current=await open('recording');
+    let current=await open('recording',initial);
     const clips=[];
-    for(const {label,view,options,example} of actions){
+    for(const action of actions){
+      const {label,example}=action;
       if(!current.options.includes(label))throw Error('Training control changed');
       show('recording',clips.length+1,label,current,current.positions?.[label]);
       const next=await send({op:'act',label,capture:true});
-      if(next.view!==view||JSON.stringify(next.options)!==JSON.stringify(options)||!next.frames.length||
-        JSON.stringify(next.example)!==JSON.stringify(example)||
+      if(!matches(next,action)||!next.frames.length||
         !Number.isFinite(next.pointer?.x)||!Number.isFinite(next.pointer?.y))throw Error('Rehearsal changed');
       clips.push({label,pointer:next.pointer,frames:[current.still,...next.frames,next.still],
         ...(example?{example,positions:next.positions}:{}),...(current.example?{before:current.example.view}:{})});

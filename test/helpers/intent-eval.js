@@ -58,7 +58,17 @@ const slack=[
   ['What time is my next meeting with the new hires on my calendar?', 'calendar_read'],
   ['Hold that slot for orientation', 'calendar_book'],
   ['Make me a tutorial video showing how to view my timesheet in Teamwork', 'recording'],
-  ['What did we decide about the color on the previous Maple call?', 'history']
+  ['What did we decide about the color on the previous Maple call?', 'history'],
+  ['Have any time for me this Friday?', 'calendar_read'],
+  ['Do I have a half hour to spare after lunch?', 'calendar_read'],
+  ['Would you have 20 minutes for me tomorrow?', 'calendar_read'],
+  ['Can we talk right now on Zoom?', 'meet_now'],
+  ['Give me an example of how to ask someone to join Zoom', '!meet_now'],
+  ['Can you look up how the latest Maple Fleet run went?', 'knowledge',null,'fleet'],
+  ['Check whether my task to schedule the demo is still open.', 'task_work'],
+  ['Please draft a Slack note asking Sam to move the demo.', 'general'],
+  ['Can you explain how to reschedule an appointment in Google Calendar?', 'general|knowledge'],
+  ['Can you look at that in your browser?', 'browser|followup']
 ];
 const zoom=[
   ['Who reviews the checklist in our pilot handbook?', 'knowledge', null, ''],

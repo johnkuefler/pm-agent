@@ -15,7 +15,7 @@ function id(value) {
 }
 
 function preserved(t) {
-  return JSON.stringify([t.name, t.description || '', t.status, t.startDate || null,
+  return JSON.stringify([Boolean(t.isPrivate), Boolean(t.lockdown), t.lockdownId || null, t.name, t.description || '', t.status, t.startDate || null,
     t.dueDate || null, t.estimateMinutes || 0, t.progress || 0, t.priority || null,
     (t.assignees || []).map(a => `${a.type}:${a.id}`).sort(),
     (t.attachments || []).map(a => a.id).sort(), (t.tags || []).map(a => a.id).sort()]);
@@ -132,6 +132,7 @@ function createSubtaskMoveTools({ get, send, mutateMarkers, baseUrl }) {
         try {
           // Recheck the target and its ancestry at execution time, including queue delays.
           const rootIds = new Set(plan.roots.map(t => t.id)); let cursor = await task(dest.parent_task_id, bounded());
+          if (cursor.userPermissions?.canAddSubtasks === false) throw new Error('No permission to add subtasks to this parent.');
           if (listId(cursor) !== dest.tasklist_id || projectId(cursor) !== dest.project_id) throw new Error('Destination changed after preview; refresh the preview.');
           const seen = new Set();
           while (cursor) {
@@ -156,7 +157,7 @@ function createSubtaskMoveTools({ get, send, mutateMarkers, baseUrl }) {
                 taskId: before.id, projectId: dest.project_id, tasklistId: dest.tasklist_id,
               }, bounded());
               const relocated = await task(before.id, bounded());
-              if (listId(relocated) !== dest.tasklist_id || preserved(relocated) !== preserved(current)) {
+              if (projectId(relocated) !== dest.project_id || listId(relocated) !== dest.tasklist_id || preserved(relocated) !== preserved(current)) {
                 throw new Error(`Task ${before.id} move needs inspection before changing its parent.`);
               }
             }
@@ -165,7 +166,7 @@ function createSubtaskMoveTools({ get, send, mutateMarkers, baseUrl }) {
               taskOptions: { notify: false },
             }, bounded());
             const after = await task(before.id, bounded());
-            if (parentId(after) !== dest.parent_task_id || listId(after) !== dest.tasklist_id
+            if (projectId(after) !== dest.project_id || parentId(after) !== dest.parent_task_id || listId(after) !== dest.tasklist_id
                 || preserved(after) !== preserved(current)) throw new Error(`Move readback did not match for task ${before.id}. Inspect before retrying.`);
             moved.push(before.id); uncertain = null;
           }

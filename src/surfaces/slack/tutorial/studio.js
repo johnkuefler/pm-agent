@@ -33,6 +33,7 @@ async function practice({rpc,source,safe,current,ask=inspect,signal}){
   const send=async cmd=>{
     signal.throwIfAborted();
     const s=await rpc(cmd);
+    signal.throwIfAborted();
     if(!s?.revision||!s.still?.startsWith('/9j/')||s.still.length>400000||!Array.isArray(s.controls))throw Error('Invalid browser image');
     return s;
   };

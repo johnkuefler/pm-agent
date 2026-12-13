@@ -6,6 +6,12 @@ const {launch}=require('./session');
 function connections(store,login=signIn,start=launch){
   let pending;
   const now=()=>new Date().toISOString();
+  // A worker can reconnect while the prior socket is still awaiting login.
+  // Only the account that started that operation may receive its result.
+  const current=item=>{
+    const saved=store.read().teamwork;
+    return saved?.enabled&&saved.grant===item.grant;
+  };
   const update=fields=>{
     const entries=store.read();
     if(!entries.teamwork)throw Error('Missing connection');
@@ -29,10 +35,15 @@ function connections(store,login=signIn,start=launch){
       if(!challenge||challenge.until<Date.now())throw Error('Expired');
       pending=null;
     }else await reset();
+    if(!current(item))throw Error('Connection changed');
     // A failed automatic renewal stops further attempts until an operator
     // intervenes. Never let a stream of DMs repeatedly submit a bad login.
     update({session:null,state:'expired',lastAttempt:Date.now()});
     const result=code?await challenge.verify(code):await login(item);
+    if(!current(item)){
+      await result.close?.().catch(()=>{});
+      throw Error('Connection changed');
+    }
     if(result.verify){
       pending={...result,until:Date.now()+120000};
       update({state:'challenge'});
@@ -48,12 +59,15 @@ function connections(store,login=signIn,start=launch){
     const attempt=async session=>{
       const w=await start(space,session,scenario);
       try{
+        if(!current(item))throw Error('Connection changed');
         const first=await w.perform({op:'open'});
+        if(!current(item))throw Error('Connection changed');
         update({state:'connected'});
         return {worker:w,first};
       }catch(e){
         const expired=w.signedOut();
         await w.close().catch(()=>{});
+        if(!current(item))throw Error('Connection changed');
         if(expired)return null;
         update({state:'unavailable'});
         throw e;

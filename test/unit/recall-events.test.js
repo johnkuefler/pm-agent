@@ -75,6 +75,20 @@ test('outgoing Recall speech survives replay, download and restart without becom
   assert.deepEqual(validateNotes({ summary: '', todos }, transcript).todos.map(item => item.source_index), [1]);
 });
 
+test('two different text-only finals keep separate identities across retries and download', () => {
+  const transcript = [];
+  const event = transcriptEvent();
+  const entries=['Yes', 'No', 'No'].map(text=>({participant:{id:2147483647},text}));
+  for (const entry of entries) {
+    event.data.data=entry;
+    appendUniqueUtterance(transcript,parseRecallTranscriptEvent(event).utterance);
+  }
+  const downloaded=recallDownloadToUtterances(entries,{transcriptId:'transcript-1'});
+  assert.equal(downloaded.length,3);
+  for(const row of downloaded) assert.equal(appendUniqueUtterance(transcript,row),false);
+  assert.deepEqual(transcript.map(row=>[row.text,row.is_assistant]),[['Yes',true],['No',true]]);
+});
+
 test('current and legacy Recall completion events both parse', () => {
   const modern = parseRecallStatusEvent({
     event: 'bot.done',

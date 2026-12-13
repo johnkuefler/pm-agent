@@ -65,7 +65,8 @@ function browserBridge(server,key=process.env.NORA_BROWSER_PUBLIC_KEY) {
       if(!socket||leased)throw Error('No available browser');
       leased=true;
       let live=true;
-      try{return await fn(socket.rpc,(...args)=>{
+      const rpc=cmd=>live&&socket===active?socket.rpc(cmd):Promise.reject(Error('Browser lease expired'));
+      try{return await fn(rpc,(...args)=>{
         if(live&&socket===active)preview.show(...args);
       });}
       finally{

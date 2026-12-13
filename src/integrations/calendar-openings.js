@@ -3,7 +3,7 @@
 const MINUTE = 60000;
 
 function calendarOpenings(result, { duration_minutes = 30, time_zone = 'America/Chicago',
-  include_outside_business_hours = false }, now = Date.now(), ranking) {
+  include_outside_business_hours = false, include_weekends = false }, now = Date.now(), ranking) {
   const duration = Number(duration_minutes);
   const from = Date.parse(result.time_min), until = Date.parse(result.time_max);
   if (!Number.isInteger(duration) || duration < 1 || duration > 1440 ||
@@ -18,7 +18,7 @@ function calendarOpenings(result, { duration_minutes = 30, time_zone = 'America/
     hour:'numeric', minute:'2-digit', timeZoneName:'short' });
   const workTime = t => {
     const parts = Object.fromEntries(clock.formatToParts(t).map(p => [p.type,p.value]));
-    return !['Sat','Sun'].includes(parts.weekday) && Number(parts.hour) >= 9 && Number(parts.hour) < 17;
+    return (include_weekends || !['Sat','Sun'].includes(parts.weekday)) && Number(parts.hour) >= 9 && Number(parts.hour) < 17;
   };
   const slots = [];
   const step = 5 * MINUTE;
@@ -51,7 +51,10 @@ function revisedWindow(text, search, now = new Date()) {
   const priorEnd = getDatePartsInTz(new Date(search.time_max), zone);
   const period = match[2]?.toLowerCase();
   if (!period && (priorStart.day !== priorEnd.day || priorStart.month !== priorEnd.month)) return null;
-  return {...search, time_min:period ? at(period === 'morning' ? 9 : 12) : at(priorStart.hour,priorStart.minute),
+  const targetDay=(currentDay+offset)%7;
+  // Include a requested weekend day without widening normal hours to midnight.
+  const {include_weekends, ...window} = search;
+  return {...window, ...([0,6].includes(targetDay) && {include_weekends:true}), time_min:period ? at(period === 'morning' ? 9 : 12) : at(priorStart.hour,priorStart.minute),
     time_max:period ? at(period === 'morning' ? 12 : 17) : at(priorEnd.hour,priorEnd.minute)};
 }
 
