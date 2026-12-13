@@ -518,8 +518,14 @@ test('a spoken roundup rereads shared records for both follow-ups and forgets th
   let scope = {revision:'first',catalog,resources:['shared']};
   const spoken = [], reads = [], turns = [];
   let finishTurn;
-  const live = voiceLookup({bot:'roundup',store,direct:true,scopeNow:()=>scope,settleMs:5,available:()=>true,
-    send:e=>{if(e.type==='session.commentary.append') spoken.push(e.content);}, references:async()=>{},logger:{info:()=>finishTurn?.()},
+  // The lookup logs before its final receipt is persisted. Wait for that write before teardown.
+  const receipts = {...store, update:async (...args)=>{
+    const result=await store.update(...args);
+    if(result.changed && result.value.status!=='started')finishTurn?.();
+    return result;
+  }};
+  const live = voiceLookup({bot:'roundup',store:receipts,direct:true,scopeNow:()=>scope,settleMs:5,available:()=>true,
+    send:e=>{if(e.type==='session.commentary.append') spoken.push(e.content);}, references:async()=>{},logger:{},
     answer: opts => answerKnowledge({...opts,financial:()=>false,
       lookup:async (_s,args)=>{reads.push(args.resource);return {...args,title:'Shared work',url:'https://example.com/shared',content:'Review due Friday. Casey owns it.'};},
       post:async (_u,body)=>{
