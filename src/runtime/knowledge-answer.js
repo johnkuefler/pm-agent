@@ -99,7 +99,8 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     ? [...new Set(previous.sources.map(([id])=>id))] : [];
   const wantsWiki=priorVaults.length>0 || (!crossSource && askedTypes.includes('wiki'));
   const wantsConfluence=previousConfluence || (!crossSource && askedTypes.includes('confluence'));
-  const wantsMeeting=spoken && !crossSource && askedTypes.includes('meeting');
+  const historyOnly=intent.route==='history' && !askedTypes.length;
+  const wantsMeeting=!crossSource && (historyOnly || askedTypes.includes('meeting'));
   const requestedType=wantsConfluence?'confluence':wantsWiki?'wiki':null;
   const internalQuestion=askedTypes.length>0
     || scope.resources.some(id=>{ const name=scope.catalog[id]?.clientName || scope.catalog[id]?.vault?.replaceAll('-',' '); return name && normalize(question).includes(normalize(name)); });
@@ -112,7 +113,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   }) : [];
   const resources = organization ? scope.resources.filter(id=>scope.catalog[id].type==='confluence' || scope.catalog[id].organization===true) :
     newsHit || localOnly ? [] : namedWikis.length ? namedWikis : priorVaults.length ? priorVaults : scope.resources.filter(id => requestedType ? scope.catalog[id].type === requestedType :
-    !wantsMeeting || ['wiki','meeting'].includes(scope.catalog[id].type));
+    !wantsMeeting || scope.catalog[id].type==='meeting' || (scope.catalog[id].type==='wiki' && !historyOnly));
   if (!resources.length && wantsConfluence) return { text: spoken ? 'There are no Confluence pages shared with this call.' : 'There are no Confluence pages shared with this conversation.', sources: [] };
   if (!resources.length && (wantsWiki || wantsMeeting)) return { text: wantsWiki
     ? (spoken ? 'This call has no shared client wiki. I can check in your Slack DM if you have access there.' : 'There is no client wiki shared with this conversation.')
@@ -182,7 +183,11 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   }
   const operations = roundup ? ['teamwork','fleet'].flatMap(type => resources.filter(id => scope.catalog[id].type === type)
     .slice(0,3).map(id => [id,'record'])) : [];
-  const selected = [...productPages,...fixedPages,...briefs,...priorIds,...operations,...indexed,...projectIds].filter(pair=>Array.isArray(pair) && resources.includes(pair[0]));
+  // Only records explicitly shared with this audience appear in the
+  // catalog. The private archive is exclusively handled by agencyHistory.
+  const sharedCalls=wantsMeeting ? resources.filter(id=>scope.catalog[id].type==='meeting')
+    .slice(0,3).map(id=>[id,'record']) : [];
+  const selected = [...productPages,...fixedPages,...sharedCalls,...briefs,...priorIds,...operations,...indexed,...projectIds].filter(pair=>Array.isArray(pair) && resources.includes(pair[0]));
   const unique = [...new Map(selected.map(pair=>[JSON.stringify(pair),pair])).values()].slice(0,9);
   const refreshed = await Promise.allSettled(unique
     .map(([resource, documentId]) => lookup(scopeNow, { resource, documentId }, signal)));

@@ -420,6 +420,11 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     }
   }
 
+  // Automatic transport recovery is separate from operator sign-in. The
+  // SDK can re-enter OAuth discovery after a failed event stream long after
+  // the initial read timed out. Bound recovery across all clients for the
+  // same dedicated connector, before the next token exchange or write.
+  const recovering=new Map();
   function requestOptions(connection, callbackUrl) {
     const secrets = secretsFor(connection); const headers = {};
     let authProvider;
@@ -427,6 +432,15 @@ function createMcpManager({ loadConnections, saveConnections, encryptionSecret, 
     if (connection.auth_type === 'custom_headers') Object.assign(headers, sanitizeHeaders(secrets.headers));
     if (connection.auth_type === 'oauth' || connection.auth_type === 'client_credentials') authProvider = makeOAuthProvider(connection, callbackUrl || secrets.oauth_callback ||
       ((process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOMAIN && 'https://'+process.env.RAILWAY_PUBLIC_DOMAIN) || 'http://localhost:3000').replace(/\/$/,'')+'/admin/mcp/oauth/callback'));
+    if(connection.auth_type==='oauth' && (connection.knowledge_source || dedicated(connection.id))) {
+      const discover=authProvider.discoveryState;
+      authProvider.discoveryState=async()=>{
+        const stamp=clock().getTime();
+        if(recovering.get(connection.id)>stamp)throw new Error('Knowledge connection recovery cooling down');
+        recovering.set(connection.id,stamp+30000);
+        return discover();
+      };
+    }
     return { headers, authProvider };
   }
 

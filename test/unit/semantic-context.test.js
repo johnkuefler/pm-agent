@@ -155,3 +155,16 @@ test('a long site page with repeated template text places the relevant paragraph
       assert.ok(p.content.includes(name));
     }
   });
+
+test('history classification without source labels cannot substitute unrelated project hits',async()=>{
+  const catalog={one:record,call:{type:'meeting',botId:'shared'}};
+  for(const spoken of [true,false]){
+    const result=await answerKnowledge({spoken,question:'What color did we choose for Maple?',financial,
+      decision:{route:'history',sources:[]},scopeNow:()=>({catalog,resources:['one','call'],revision:'1'}),
+      lookup:async(_,args)=>{assert.equal(args.resource,'call');return {...args,title:'Maple',content:'The choice was cobalt.'};},
+      post:async()=>({data:{content:[{type:'text',text:JSON.stringify({answer:'Cobalt.',kind:'fact',citations:[1]})}]}})});
+    assert.equal(result.sources[0].resource,'call');
+    const denied=await answerKnowledge({spoken,question:q,financial,decision:{route:'history'},scopeNow:()=>scope,lookup:assert.fail});
+    assert.deepEqual(denied.sources,[]);
+  }
+});
