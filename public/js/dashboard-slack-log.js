@@ -92,6 +92,7 @@ function renderInteractionQuality(report) {
     line('Accuracy / permission flags',n(w.inaccurate)+' / '+n(w.permissionConcerns)),
     line('Follow-ups without progress',ratio(w.noProgress,w.followupsRated)),
     line('Similar restricted replies',ratio(w.scopedRepeat,w.scopedPair)),
+    line('Onboarding gaps',ratio(w.guideGap,w.guideReply)),
     line('Possible spoken changes',ratio(w.lookupDiverged,w.lookupCompared)),
     line('Zoom starts under 1.5s',ratio(w.onsetFast,w.onsetSamples)),line('Lookups submitted',ratio(w.submitted,w.lookups)));
   const warnings = [
@@ -127,6 +128,9 @@ function renderInteractionQuality(report) {
       line('Reported helpful',n(report.feedback?.helped)),
       line('Reported rework / repaired',n(report.feedback?.harm)+' / '+n(report.feedback?.repaired)))+
     group('Slack · restricted replies',
+      line('Onboarding replies',n(d.guideReply)),
+      line('In active onboarding conversations',n(d.guideFollowup)),
+      line('Guide missing an answer',ratio(d.guideGap,d.guideReply)),
       line('Checked locally',ratio(d.scopedChecked,d.scopedReplies)),
       line('Similar successive replies',ratio(d.scopedRepeat,d.scopedPair)),
       line('Possible source gaps',ratio(d.sourceConcern,d.sourceCompared)))+

@@ -77,6 +77,8 @@ function scopedChecks(financial,now=Date.now) {
   };
 }
 
+const scopedKeys=['scopedChecked','scopedPair','scopedRepeat','sourceCompared','sourceConcern',
+  'guideReply','guideFollowup','guideGap'];
 const voiceKeys=['captioned','captionPairs','captionRepeats','lookupCompared','lookupDiverged','voiceSources','voiceSourceConcerns'];
 function voiceChecks(stats) {
   let active=false, audio=false, caption='', target, prior;
@@ -118,4 +120,4 @@ function voiceChecks(stats) {
         caption+=event.delta.slice(0,1601);
     }};
 }
-module.exports={sourceCheck,scopedChecks,voiceChecks,voiceKeys};
+module.exports={sourceCheck,scopedChecks,voiceChecks,voiceKeys,scopedKeys};

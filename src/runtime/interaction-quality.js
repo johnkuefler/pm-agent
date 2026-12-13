@@ -5,11 +5,11 @@ const axios = require('axios');
 const reportKey = keyFor('quality','daily');
 const day = 86400000;
 const social = require('./brain/social/quality');
-const {scopedChecks,voiceKeys}=require('./reply-checks');
+const {scopedChecks,voiceKeys,scopedKeys}=require('./reply-checks');
 const { evaluate, audioKeys } = require('./interaction-evaluation');
 const flagsAllowed = ['clarification','long','restricted','uncertain','linked','conflictFlagged','closing',
   'appraised','correction','celebration','blockedClaim','supportOpportunity','extraOffer','restatement','priorReference','socialOnly',
-  'scopedChecked','scopedPair','scopedRepeat','sourceCompared','sourceConcern'];
+  ...scopedKeys];
 function evidence(q={}) {
   const fields = Object.fromEntries(flagsAllowed.filter(k=>typeof q?.[k]==='boolean').map(k=>[k,q[k]]));
   if (Number.isSafeInteger(q?.verifiedTasks) && q.verifiedTasks>=0) fields.verifiedTasks=q.verifiedTasks;
@@ -130,7 +130,9 @@ function report(rows, lookups, voice) {
 function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
   const checkScoped=scopedChecks(financial,now);
   function scoped(origin,message,delivered,observation) {
-    return {...signals('',message),...(delivered && checkScoped(origin,message,observation))};
+    const guide=delivered && observation?.guideReply===true;
+    return {...signals('',message),...(delivered && checkScoped(origin,message,observation)),
+      ...(guide && {guideReply:true,guideFollowup:observation.guideFollowup===true,guideGap:observation.guideGap===true})};
   }
   function reviewable(r) {
     return ['message','thread_reply'].includes(r.response_kind) && r.handling_status==='delivered'

@@ -1,7 +1,7 @@
 'use strict';
 
 const { keyFor } = require('./collaboration-store');
-const {voiceKeys}=require('./reply-checks');
+const {voiceKeys,scopedKeys}=require('./reply-checks');
 const hour = 3600000;
 const historyKey = keyFor('quality','hours');
 const audioKeys = ['onsetSamples','onsetFast','lookupSubmissions','lookupAudio'];
@@ -48,7 +48,7 @@ function measure(rows, jobs, lookups, voice, at) {
     add('replies');
     if (r.response_kind==='scoped_reply') {
       add('scopedReplies');
-      for (const key of ['scopedChecked','scopedPair','scopedRepeat','sourceCompared','sourceConcern'])
+      for (const key of scopedKeys)
         if(r.metadata?.quality?.[key]===true)add(key);
     }
     const id = request(r.channel_id,r.user_id,r.inbound_ts);

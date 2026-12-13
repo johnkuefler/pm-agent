@@ -43,7 +43,7 @@ test('staff guide skips channels, forged events, unrelated work, revoked identit
   const f=setup(t);
   for(const change of [{channel_type:'mpim'},{channel_type:'channel'},{bot_id:'B'},{channel:'C1'},
     {text:'financial studio question'},{text:'Send my calendar for the studio'},{text:'Schedule a studio meeting'},
-    {text:'not a question'},{subtype:'message_changed'}])assert.equal(await f.run(change),false);
+    {subtype:'message_changed'}])assert.equal(await f.run(change),false);
   assert.equal(await f.run({},{text:'new studio'}),false);
   f.staff=false;assert.equal(await f.run(),false);
   f.cfg.actors.U1={dmChannel:'D1',actions:['readOnboarding'],revoked:true};
@@ -51,11 +51,53 @@ test('staff guide skips channels, forged events, unrelated work, revoked identit
   assert.equal(f.calls.length,0);
   f.cfg.actors.U1.revoked=false;
   await f.run();f.now+=1000;
+  f.select=({previous})=>previous.length?[1]:[];
   for(const change of [{user:'U2'},{channel:'D2'},{thread_ts:'22'}])assert.equal(await f.run({...change,text:'When?'}),false);
   assert.equal(await f.run({text:'When?'}),true);
   assert.deepEqual(f.calls.at(-1).previous,['First day']);
   f.now+=3600001;
   assert.equal(await f.run({text:'When?'}),false);
+});
+test('authorized DMs are understood without trigger terms and hand off unrelated work',async t=>{
+  const f=setup(t);
+  delete f.guide.terms;
+  f.select=()=>[];
+  assert.equal(await f.run({text:'not a question'}),false);
+  assert.equal(f.calls.length,1);
+  f.select=()=>[1];
+  assert.equal(await f.run({text:'Where do I begin?'}),true);
+  assert.deepEqual(f.sent,['First day is Monday.']);
+  assert.deepEqual(f.calls.at(-1).passages,f.sent);
+});
+test('multi-turn DM uses only prior approved evidence and never crosses a revision',async t=>{
+  const f=setup(t);
+  f.guide.sections.push({title:'Travel',text:'Take the shuttle.'});
+  f.select=()=>[1,2];
+  await f.run();
+  f.now+=1000;
+  f.select=input=>{
+    assert.deepEqual(input.previous,['First day','Travel']);
+    return [2];
+  };
+  await f.run({text:'how do I get there?'});
+  assert.deepEqual(f.sent,['First day is Monday.\n\nTake the shuttle.','Take the shuttle.']);
+  f.now+=1000;
+  f.guide.version++;
+  f.select=()=>[];
+  await f.run({text:'when?'});
+  assert.deepEqual(f.calls.at(-1).previous,[]);
+  assert.equal(f.sent.length,2);
+});
+test('a missing detail cannot be supplied by model text or an unrelated passage',async t=>{
+  const f=setup(t);
+  f.select=async input=>selectSections(input,async(_,opts)=>{
+    const first=JSON.parse(opts.body).response_format.json_schema.name==='route';
+    const value=first?{route:'possible'}:{request:'unanswered_employee_question',primary:1,second:0,extra:'invented'};
+    return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(value)}}]})};
+  });
+  await f.run({text:'what is the parking policy?'});
+  assert.match(f.sent[0],/onboarding guide/);
+  assert.doesNotMatch(f.sent[0],/Monday|invented/);
 });
 test('recheck staff and publication immediately before posting, reject unsupported selections and financial content',async t=>{
   for(const mode of ['revoke','revision','disabled','expired','invalid','financial','empty']){
@@ -75,9 +117,34 @@ test('recheck staff and publication immediately before posting, reject unsupport
 test('the classifier can only select sections for an onboarding question',async()=>{
   for(const request of ['client_delivery','other','perform_action','onboarding_question']){
     const result=await selectSections({question:'join?',headings:['Welcome']},async(_,opts)=>{
-      assert.equal(JSON.parse(opts.body).store,false);
-      return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({request,sections:[1]})}}]})};
+      const body=JSON.parse(opts.body);
+      assert.equal(body.store,false);
+      if(body.response_format.json_schema.name==='route'){
+        assert.equal(JSON.parse(body.messages[1].content).guide,undefined);
+        return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:'{"route":"possible"}'}}]})};
+      }
+      return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify({request,primary:1,second:0})}}]})};
     });
     assert.deepEqual(result,request==='onboarding_question'?[1]:[]);
   }
+});
+test('whole onboarding pack stays private before release and for unverified accounts',async t=>{
+  const {guide}=setup(t);
+  const {replay}=require('../helpers/guide-replay');
+  const never=()=>{throw Error('Unapproved access');};
+  for(const controls of [{at:start-1000},{staff:false}]){
+    const {summary,results}=await replay(guide,'Studio',{...controls,select:never});
+    assert.ok(results.length>100);
+    assert.equal(summary.calls,0);
+    assert.deepEqual(summary.daily,{});
+  }
+});
+test('model selections stay within the approved guide and evaluation exports only counts',async t=>{
+  const {guide}=setup(t);
+  const {replay}=require('../helpers/guide-replay');
+  const {summary}=await replay(guide,'Studio',{select:async ({previous})=>previous.length?'gap':[1]});
+  assert.ok(summary.daily.guideReply>100);
+  assert.ok(summary.daily.guideGap>0);
+  assert.equal(summary.daily.guideGap,summary.daily.guideFollowup);
+  assert.doesNotMatch(JSON.stringify(summary),/monday|studio|D1|U1/i);
 });
