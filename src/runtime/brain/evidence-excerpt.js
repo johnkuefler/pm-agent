@@ -2,7 +2,7 @@
 
 // Rank actual passages only. Never promote a generated summary or a search snippet to evidence.
 function excerpt(page, question) {
-  if (page.content.length <= 2400) return page;
+  if (page.source === 'fleet' || page.content.length <= 2400) return page;
   let lines = page.content.split(/\n+|(?<=[.!?])\s+/);
   if (page.source === 'teamwork') {
     try {

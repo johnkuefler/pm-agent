@@ -2,7 +2,7 @@
 
 const axios = require('axios');
 const {locked,sharedTask}=require('../integrations/teamwork-visibility');
-const { knowledgeMcp } = require('../integrations/knowledge-mcp');
+const { knowledgeMcp, fleetRuns } = require('../integrations/knowledge-mcp');
 
 function httpsLink(value) {
   const url = new URL(value);
@@ -100,11 +100,11 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       partial = Boolean(tasks.meta?.page?.hasMore || milestones.meta?.page?.hasMore);
     } else if (r.type === 'fleet') {
       const history = await mcp.fleet(r, signal);
-      const runs = history.runs.map(row => ({ status:row.status, started:row.startedAt, finished:row.finishedAt,
-        summary:compact(row.summary,900) })).filter(row=>!financial(JSON.stringify(row)));
+      const runs = fleetRuns(history,financial).map(row => ({ status:row.status, started:row.startedAt, finished:row.finishedAt,
+        summary:row.summary || null, ...(!row.summary && {detail:'Summary unavailable in this view'}) }));
       updated = runs[0]?.finished || runs[0]?.started;
       content = JSON.stringify({agent:r.agentSlug,client:r.clientName,runs});
-      partial = history.truncated || runs.length !== history.runs.length;
+      partial = history.truncated || runs.length !== history.runs.length || runs.some(run=>!run.summary);
     } else if (r.type === 'meeting') {
       if (!/^[a-zA-Z0-9_-]{1,100}$/.test(r.botId)) throw new Error('Invalid meeting');
       const doc = await transcript(r.botId);

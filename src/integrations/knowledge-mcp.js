@@ -96,7 +96,7 @@ function knowledgeMcp(call) {
           cql: 'type = page AND id = ' + pageId, limit: 1, expand: 'content.body.storage,content.space,content.version' }, signal);
         const content = result.results?.[0]?.content;
         if (result.results?.length !== 1 || content?.type !== 'page' || String(content.id) !== pageId
-          || content.status !== 'current' || !content.space?.id || !content.body?.storage?.value) {
+          || content.status !== 'current' || !content.space?.id || typeof content.body?.storage?.value !== 'string') {
           throw new Error('Confluence did not return the requested current page body');
         }
         page = { ...content, spaceId: String(content.space.id), version: { createdAt: content.version?.when } };
@@ -107,4 +107,16 @@ function knowledgeMcp(call) {
   };
 }
 
-module.exports = { knowledgeMcp, decode };
+// Fleet returns newest first. Withholding a summary must never promote a
+// previous run to "latest". Only project the public fields of the bound
+// agent, never costs, errors or other raw run data.
+function fleetRuns(history,financial) {
+  return history.runs.slice(0,5).map(({status,startedAt,finishedAt,summary})=>{
+    const metadata={status,startedAt,finishedAt};
+    if(financial(JSON.stringify(metadata)))throw new Error('Fleet status unavailable');
+    const text=typeof summary==='string' && !financial(summary) ? summary.slice(0,900) : '';
+    return {...metadata,summary:financial(JSON.stringify({...metadata,summary:text}))?'':text};
+  });
+}
+
+module.exports = { knowledgeMcp, decode, fleetRuns };

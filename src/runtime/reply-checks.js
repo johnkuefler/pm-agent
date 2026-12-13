@@ -40,6 +40,16 @@ function comparisonTerms(text,reference=false) {
     return ' ';
   };
   const prose=visible(text)
+    .replace(/\b(\d{1,2}:\d\d)(?=\s*(?:to|[-\u2013])\s*\d{1,2}:\d\d\s*utc\b)/g,'$1 utc')
+    // Compare one UTC instant at the precision stated. Never combine hours
+    // and minutes from two different runs or count them as quantities.
+    .replace(/(?:\b|(?<=\d)t)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(\.\d+)?)?(?:z|\s*utc)\b/g,(_,hour,minute,second,fraction)=>{
+      const time='@utc/'+Number(hour)+':'+minute;
+      if(reference || !second)values.add(time);
+      if(second && (reference || !fraction))values.add(time+':'+second);
+      if(fraction)values.add(time+':'+second+fraction);
+      return ' ';
+    })
     .replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/g,(s,y,m,d)=>date(s,m,d,y))
     .replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g,(s,m,d,y)=>date(s,m,d,y))
     .replace(/\b([a-z]{3,9})\.? +(\d{1,2})(?:st|nd|rd|th)?\b(?:,? +(\d{4})\b)?/g,(s,m,d,y)=>date(s,m,d,y))

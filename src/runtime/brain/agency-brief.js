@@ -1,6 +1,6 @@
 'use strict';
 
-const { decode } = require('../../integrations/knowledge-mcp');
+const { decode, fleetRuns } = require('../../integrations/knowledge-mcp');
 const { keyFor } = require('../collaboration-store');
 const { directory, norm } = require('./agency-directory');
 const { fingerprint, scheduledSummary, selected, ranksDeadline, claimsSampleTotal } = require('./agency-summary');
@@ -111,10 +111,10 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   async function fleet(r,a,signal,prep=false) {
     const result=await invoke('fleet','list_agent_runs',{slug:a.slug,limit:5},signal);
     if (result.slug!==a.slug || !Array.isArray(result.runs)) throw new Error('Fleet agent changed');
-    const runs=result.runs.filter(run=>safe(run.summary)).slice(0,2);
+    const runs=fleetRuns(result,financial).slice(0,2);
     if(prep)return runs.filter(run=>!/\b(?:quiet run|nothing to (?:act on|do)|no (?:new |actionable )?work|no[- ]op)\b/i.test(run.summary))
       .map(run=>({type:'fleet',key:a.slug,title:r.name+' / '+a.slug,url:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs',
-        text:clean(run.summary).slice(0,650),at:now(),updated:run.finishedAt||run.startedAt}));
+        text:clean(run.summary).slice(0,650) || clean(run.status),at:now(),updated:run.finishedAt||run.startedAt}));
     const text=runs.map(run=>[run.finishedAt||run.startedAt,run.status,clean(run.summary).slice(0,650)].filter(Boolean).join(' | ')).join('\n');
     return {type:'fleet',key:a.slug,title:r.name+' / '+a.slug,url:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs',text:text||'No recent shareable run summary.',at:now()};
   }
@@ -264,7 +264,14 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
       return {sections,missing:[...missing]};
     },
     async currentSections(sections,client,signal,question,pointer,detail) {
-      return Promise.all(sections.map(s=>s.type==='teamwork' ? project(client.projects.find(p=>p.id===s.key),signal,detail==='deadline',pointer ? norm(pointer.title) : targetTaskName(question,client)) : s));
+      return Promise.all(sections.map(async s=>{
+        if(s.type==='teamwork')return project(client.projects.find(p=>p.id===s.key),signal,detail==='deadline',pointer ? norm(pointer.title) : targetTaskName(question,client));
+        if(s.type!=='fleet' || detail==='overview')return s;
+        const agent=client.agents.find(a=>a.slug===s.key);
+        if(!agent)return null;
+        try{return await fleet(client,agent,signal);}
+        catch{signal?.throwIfAborted();return null;}
+      })).then(rows=>rows.filter(Boolean));
     },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},

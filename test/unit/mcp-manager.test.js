@@ -31,11 +31,15 @@ test('scoped Confluence reads use the full expanded page with the granted read a
   content.space.id = '9';
   await assert.rejects(read(), /outside binding/);
   content.space.id = '7';
+  // A current page can have an explicit empty body. Skip it on sync
+  // without treating a missing body or denied expansion as empty.
+  content.body.storage.value='';
+  await assert.rejects(read(),{code:'NORA_INDEX_SKIP'});
   delete content.body;
   await assert.rejects(read(), /current page body/);
   tokens.scope = 'search:confluence';
   await assert.rejects(read(), /not allowed/);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
 });
 
 function fixture(overrides = {}) {

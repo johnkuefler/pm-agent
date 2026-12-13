@@ -57,8 +57,11 @@ function passages(text,title,financial) {
 function passageRead(page,hit) {
   if(!hit || !Number.isInteger(hit.start) || !Number.isInteger(hit.end) || !hit.version?.endsWith(':'+fingerprint(page)) ||
      hit.start<0 || hit.end>page.content.length || hit.start>=hit.end)return null;
+  // Fleet is already bounded to five runs. Always keep the chronology
+  // even if the closest match was an older run.
+  if(page.source==='fleet')return page;
   let lo=Math.max(0,hit.start-700), hi=Math.min(page.content.length,hit.end+900);
-  if(page.source==='teamwork'||page.source==='fleet'){
+  if(page.source==='teamwork'){
     // Keep owners, dates and statuses attached to their original records.
     lo=page.content.lastIndexOf('\n',lo-1)+1;
     const next=page.content.indexOf('\n',hi);
