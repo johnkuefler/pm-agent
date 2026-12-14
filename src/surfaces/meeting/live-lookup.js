@@ -10,10 +10,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
   let pending, words = '', lastEnd = -1;
   let timer, turnDelivery, received=0;
-  let transcriptRevision;
+  let transcriptRevision, awaitingWords=false;
   let history = [], historyRevision;
   const seen = new Set();
   let spoken='', spokenRevision, preface, freshReply=true, previous;
+  const hasReply=revision=>!freshReply && spokenRevision===revision && spoken.trim();
   function delivered(event){
     if(!available() || typeof event.delta!=='string')return;
     const revision=scopeNow()?.revision;
@@ -35,6 +36,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   }
   function cancel() {
     stopPending();
+    awaitingWords=true;
     words = '';
     lastEnd = -1;
     transcriptRevision = undefined;
@@ -49,6 +51,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   function resume() {
     // Acoustic interruption precedes the next words, sometimes by a full
     // second. Cancel unsent work now, retaining the last submitted exchange.
+    awaitingWords=true;
     clearTimeout(timer);
     if(turnDelivery?.submitted)pending?.abort();
     else stopPending();
@@ -62,10 +65,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       else if (words && !words.endsWith(' ')) words+=' ';
       return;
     }
+    awaitingWords=false;
     const revision = scopeNow()?.revision;
     // The voice model can answer without a lookup. Pair its reply with the
     // actual question before another caption or acknowledgment replaces it.
-    if(!freshReply && spoken.trim() && spokenRevision===revision && transcriptRevision===revision){
+    if(hasReply(revision) && transcriptRevision===revision){
       previous={revision,question:words.trim(),reply:spoken,native:!turnDelivery?.submitted};
     }
     stopPending();
@@ -91,7 +95,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
   // A provider acknowledgment need not include a delegation. Reuse the acoustic turn
   // assessment without holding the floor or starting a second lookup for the same speech.
   function classified(decision) {
-    if(!words || !available() || decision!==appraisal?.())return;
+    if(awaitingWords || !words || !available() || decision!==appraisal?.())return;
     preface=decision.detail==='preface';
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
     if(['close','pause','listen','celebrate','chat','recall'].includes(decision.move)){
@@ -123,6 +127,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const id = event.delegation?.id;
     if (!id || event.delegation.target !== 'client' || !available() || seen.has(id)) return;
     seen.add(id);
+    // A second provider ID can arrive between interruption and the next
+    // real caption. Consume it without reopening the cancelled question.
+    if(awaitingWords)return;
     // The provider can issue another id for the same speech while a read is
     // running. Only new input should restart it or repeat a delivered answer.
     if (turnDelivery) {
@@ -195,6 +202,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       const elapsed=Math.max(0,now()-received);
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
+        // The provider can acknowledge a turn before its read finishes.
+        if(hasReply(revision))return;
         say('Let me check that for you.');
       }, Math.min(progressMs,Math.max(750,progressMs-elapsed)));
       progressTimer.unref?.();
