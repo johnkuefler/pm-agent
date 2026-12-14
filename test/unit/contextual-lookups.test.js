@@ -91,6 +91,44 @@ test('native speech replaces optional progress only for that turn, keeping the a
   assert.deepEqual(sent,['The curator.','Let me check that for you.','The curator.']);
   assert.equal(links.length,2);
 });
+test('silence cannot replace a live check and delayed captions can still complete the utterance', async()=>{
+  let finish;
+  const sent=[];
+  const live=voiceLookup({bot:'gap',available:()=>true,scopeNow:()=>({revision:'r'}),logger:{},
+    store:{update:async()=>({changed:true})},send:event=>sent.push(event.content),
+    answer:()=>new Promise(resolve=>{finish=resolve;})});
+  live.resume();
+  live.hear({type:'session.input_transcript.delta',delta:'Who reviews?',start_ms:0,end_ms:500});
+  const read=live.delegate({delegation:{id:'a',target:'client'}});
+  await new Promise(setImmediate);
+  assert.equal(live.acceptsCaption({start_ms:510}),true);
+  assert.equal(live.acceptsCaption({start_ms:2600}),false);
+  finish({text:'The curator.',sources:[]});
+  await read;
+  assert.equal(sent.at(-1),'The curator.');
+  assert.equal(live.acceptsCaption({start_ms:2800}),false);
+  live.resume();
+  assert.equal(live.acceptsCaption({start_ms:3000}),true);
+  live.cancel();
+});
+test('quick transcript checks skip progress even after routing, slow ones still acknowledge once',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  for(const ms of [1100,3000]){
+    const sent=[];
+    const live=voiceLookup({bot:'discussion',direct:true,scopeNow:()=>({revision:'r'}),available:()=>true,
+      store:{update:async()=>({changed:true})},appraisal:()=>({route:'this_meeting'}),logger:{},
+      send:e=>{if(e.type==='session.commentary.append')sent.push(e.content);},
+      discussion:()=>'Pat spoke.',recap:async()=>{await new Promise(resolve=>setTimeout(resolve,ms));
+        return {text:'Pat.',sources:[]};}});
+    live.hear({type:'session.input_transcript.delta',delta:'Who spoke?',start_ms:0,end_ms:500});
+    await tick(1800);
+    const read=live.delegate({delegation:{id:'check',target:'client'}});
+    await tick(0);await tick(ms);await read;
+    assert.deepEqual(sent,ms===1100?['Pat.']:['Let me check that for you.','Pat.']);
+    live.cancel();
+  }
+});
 test('the final pause credits elapsed caption stability and a late correction resets it',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const calls=[];
