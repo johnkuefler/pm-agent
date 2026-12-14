@@ -63,6 +63,7 @@ for(const provider of [true,false])test('a prepared answer waits for the final A
   await tick();
   assert.equal(state.checks.length,1);
   assert.deepEqual(state.lines,[]);
+  bridge.hear({type:'session.input_transcript.delta',delta:'?',start_ms:5500,end_ms:5501});
   const event={delegation:{id:'voice',target:'client'}};
   if(provider){
     state.decision={route:'this_meeting',move:'work'};

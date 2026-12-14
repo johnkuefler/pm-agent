@@ -68,6 +68,27 @@ test('a trailing word in direct conversation arrives before the unpunctuated fin
   floor.input(packet(0,100));
   assert.deepEqual(phases,[false,true]);
 });
+test('a current assessment can finish after the caption deadline without exposing an unreviewed answer',()=>{
+  for(const stalled of [false,true]){
+    let active=true,waiting=false;
+    const sent=[];
+    const floor=createVoiceFloor({direct:true,current:()=>true,send:e=>sent.push(e.delta),
+      reviewing:()=>active,inFlight:()=>active,waitingForLine:()=>waiting});
+    const caption=delta=>({type:'session.output_transcript.delta',delta});
+    floor.input(packet(900)); floor.hear('Please help me with that message');
+    floor.input(packet(0,1080)); floor.output(caption('Invented promise'));
+    floor.input(packet(0,1700));
+    assert.deepEqual(sent,[]);
+    if(stalled){
+      floor.input(packet(0,2300));assert.equal(floor.stats.turns,1);
+    }else{
+      active=false;waiting=true;floor.input(packet(0));
+      floor.submitted('Reviewed');waiting=false;floor.output(caption('Reviewed'));
+      assert.deepEqual(sent,['Reviewed']);
+    }
+  }
+});
+
 for (const path of ['checked','native','deadline','interrupted','stalled']) {
   test('early voice stays paired with its caption across a pending AI decision: '+path,()=>{
     let clock=100,reviewing=true,waiting=false,withheld=false;

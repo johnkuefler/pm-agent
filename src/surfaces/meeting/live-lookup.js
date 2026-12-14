@@ -61,7 +61,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if(guard.aborted || !available() || !isDirect() || scopeNow()?.revision!==revision)return;
       return recap(question,excerpts,turns,guard,meta);
     }).catch(()=>null);
-    prepared={revision,question,controller,guard,excerpts,result,turns};
+    // Any new spoken words discard this object in hear(). Trailing
+    // punctuation alone can arrive while the same line is being edited.
+    prepared={revision,controller,guard,excerpts,result,turns};
   }
   function cancel() {
     discardPreview();
@@ -240,7 +242,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const isDiscussion = conversationTurn(decision,prior);
     const compose = isDiscussion && decision.move==='compose';
     const candidate=isDiscussion && isDirect() && prepared?.revision===revision &&
-      prepared?.question===question && prepared.turns.length===relevant.length && prepared;
+      prepared?.turns.length===relevant.length && prepared;
     if(!candidate)discardPreview();
     if(isDiscussion && hasReply(revision)){
       discardPreview();

@@ -108,7 +108,9 @@ test('voice decisions come from the current acoustic turn only, including late a
   f.resume(true);f.fragment('That covers it.');await delay(9);
   assert.equal(requests.length,0);
   f.pause();await delay(9);
+  assert.equal(f.inFlight(),true);
   f.resume(false);f.fragment(' One more question.',0);
+  assert.equal(f.inFlight(),false);
   requests[0].resolve(value);await delay(9);
   assert.equal(f.decision(),null);
   f.pause();await delay(9);

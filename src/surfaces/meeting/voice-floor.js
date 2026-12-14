@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
@@ -168,7 +168,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       stats.extendedPauses++;
       extended = true;
     }
-    if (holding && quietMs >= threshold && !(assessing && quietMs < 2600)) {
+    // A current assessment has its own 3.5s deadline, measured from
+    // request start. Keep the shorter caption wait for unsent work.
+    const waiting=assessing && quietMs < (inFlight?.() ? 5000 : 2600);
+    if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
       holding = false;
       extended = false;
