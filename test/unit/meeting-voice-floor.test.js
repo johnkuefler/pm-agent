@@ -68,6 +68,20 @@ test('a trailing word in direct conversation arrives before the unpunctuated fin
   floor.input(packet(0,100));
   assert.deepEqual(phases,[false,true]);
 });
+test('a matching reviewed opening can restart immediately after a withheld sentence',()=>{
+  let waiting=true,clock=0;
+  const sent=[],caption=delta=>({type:'session.output_transcript.delta',delta});
+  const audio={type:'session.output_audio.delta',delta:packet(750)};
+  const floor=createVoiceFloor({current:()=>true,send:e=>sent.push(e.delta),now:()=>clock,waitingForLine:()=>waiting});
+  floor.output(caption('Wrong'));floor.output(audio);
+  waiting=false;floor.submitted('No reason was given.',false,0,false,()=>assert.fail('unexpected recovery'));
+  clock=70;floor.output(caption('yet'));floor.output(audio);
+  assert.deepEqual(sent,[]);
+  clock=180;floor.output(caption('No reason'));floor.output(audio);
+  assert.deepEqual(sent,['No reason',audio.delta]);
+  clock=4000;floor.input(packet(0));
+});
+
 test('a current assessment can finish after the caption deadline without exposing an unreviewed answer',()=>{
   for(const stalled of [false,true]){
     let active=true,waiting=false;

@@ -35,7 +35,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     pending=[];
     onset=null;
     stats.lookupSubmissions++;
-    lookupPending = {started,at:now(),recover};
+    lookupPending = {started,at:now(),recover,opening:recover && letters(text)};
     review.submit(text,sourceMismatch);
   }
   function reset() {
@@ -206,6 +206,13 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     if (audible) {
       lastVoicedOutput = now();
       outputQuiet = 0;
+    }
+    // An interrupted opening and the checked restart can run together
+    // with no silence between them. The matching new caption precedes
+    // its audio. Do not throw away that restart and replay it seconds later.
+    if (stale && lookupPending?.opening && event.type==='session.output_transcript.delta'){
+      const start=letters(event.delta);
+      if(start && lookupPending.opening.startsWith(start))stale=false;
     }
     if (stale) return;
     if (!holding) { deliver(event, audible); return; }
