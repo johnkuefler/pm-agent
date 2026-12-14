@@ -71,6 +71,32 @@ test('a checked brief precedes its source cue and routing time counts toward slo
     bridge.cancel();
   }
 });
+test('a fast re-read of a citation avoids a second progress cue, a slow one still gets one',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:5000});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  const lines=[],reads=[],links=[];
+  let decision,ms;
+  const bridge=voiceLookup({bot:'room',direct:true,available:()=>true,scopeNow:()=>({revision:'r'}),
+    appraisal:()=>decision,logger:{},store:{update:async()=>({changed:true})},
+    send:e=>{if(e.type==='session.commentary.append')lines.push(e.content);},
+    references:async sources=>links.push(sources),answer:async({question})=>{
+      reads.push(question);await new Promise(resolve=>setTimeout(resolve,ms));
+      return {text:'The editor.',sources:[{resource:'doc',documentId:'record'}]};
+    }});
+  t.after(bridge.cancel);
+  for(const [i,duration] of [2500,1650,2500].entries()){
+    decision={route:i?'followup':'knowledge',move:'work',focus:i?'last':'current'};
+    ms=duration;
+    bridge.resume();
+    bridge.hear({type:'session.input_transcript.delta',delta:'Who handles this?',start_ms:i*9000,end_ms:i*9000+900});
+    await tick(1550);
+    const read=bridge.delegate({delegation:{id:String(i),target:'client'}});
+    await tick(0);await tick(ms);await read;
+  }
+  assert.equal(reads.length,3);assert.equal(links.length,3);
+  assert.deepEqual(lines,['Let me check that for you.','The editor.','The editor.','Let me check that for you.','The editor.']);
+});
+
 test('native speech replaces optional progress only for that turn, keeping the answer and links',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
