@@ -7,7 +7,7 @@ const { resolveSpokenClient } = require('./spoken-clients');
 
 const waitForResult='Wait silently for the server result. Speak only the supplied line once, from the beginning.';
 
-function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, resolve, financial=()=>false,
+function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, dictate, references, available, canLookup = () => true, resolve, financial=()=>false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
   let pending, prepared, words = '', lastEnd = -1;
@@ -61,7 +61,10 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if(guard.aborted || !available() || !isDirect() || scopeNow()?.revision!==revision)return;
       return recap(question,excerpts,turns,guard,meta);
     }).catch(()=>null);
-    prepared={revision,question,controller,guard,excerpts,result,turns};
+    // Any new spoken words discard this object in hear(). Trailing
+    // punctuation alone can arrive while the same line is being edited.
+    prepared={revision,controller,guard,excerpts,result,turns};
+    return true;
   }
   function cancel() {
     discardPreview();
@@ -211,8 +214,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const current = () => available() && pending === controller && scopeNow()?.revision === revision &&
       (!automatic || automatic===appraisal?.()) && (!delivery.directOnly || isDirect());
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
-    const say = text => {
+    const say = (text,reviewed=false) => {
       if(!current())return;
+      if(reviewed && dictate){
+        delivery.waiting=false;
+        return dictate(text,delivery.id);
+      }
       if(delivery.withheld && delivery.waiting)append('session.thinking.append',
         'Your earlier audio was withheld. The listener heard nothing. Start the complete next line at its first word, even if you generated it before.');
       delivery.waiting=false;
@@ -240,7 +247,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const isDiscussion = conversationTurn(decision,prior);
     const compose = isDiscussion && decision.move==='compose';
     const candidate=isDiscussion && isDirect() && prepared?.revision===revision &&
-      prepared?.question===question && prepared.turns.length===relevant.length && prepared;
+      prepared?.turns.length===relevant.length && prepared;
     if(!candidate)discardPreview();
     if(isDiscussion && hasReply(revision)){
       discardPreview();
@@ -334,7 +341,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
-      say(spoken);
+      say(spoken,isDiscussion);
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
       if(sourceCue && result.briefTurn && current())append('session.thinking.append',sourceCue);
@@ -345,6 +352,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       const recover=isDiscussion && !progressSpoken ? ()=>{
         if(!available() || turnDelivery!==delivery || awaitingWords || hasReply(revision) ||
             scopeNow()?.revision!==revision || (delivery.directOnly && !isDirect()))return;
+        if(dictate)return dictate(spoken,null);
         send({type:'session.instructions.append',delegation_id:null,event_id:randomUUID(),
           content:'The caller heard no answer. Read the next checked line in full once now.'});
         send({type:'session.commentary.append',delegation_id:null,event_id:randomUUID(),content:spoken});

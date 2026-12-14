@@ -6,13 +6,13 @@ const {voiceLookup}=require('../../src/surfaces/meeting/live-lookup');
 const {answerDiscussion}=require('../../src/surfaces/meeting/discussion-answer');
 const {voiceTurn}=require('../../src/runtime/brain/social/voice');
 
-function room(t){
+function room(t,dictate){
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const state={revision:'A',direct:true,available:true,reads:[],checks:[],lines:[],grant:false};
   const bridge=voiceLookup({bot:'room',scopeNow:()=>({revision:state.revision}),
     direct:()=>state.direct,available:()=>state.available,canLookup:()=>state.grant,logger:{},
     onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
-    appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
+    dictate,appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
     financial:s=>s.includes('restricted'),discussion:()=>state.excerpts||'Only authorized participant remarks',
     send:e=>{if(e.type==='session.commentary.append')state.lines.push(e.content);},
     answer:async o=>{state.reads.push(o);return {text:'Document answer.',sources:[]};},
@@ -63,6 +63,7 @@ for(const provider of [true,false])test('a prepared answer waits for the final A
   await tick();
   assert.equal(state.checks.length,1);
   assert.deepEqual(state.lines,[]);
+  bridge.hear({type:'session.input_transcript.delta',delta:'?',start_ms:5500,end_ms:5501});
   const event={delegation:{id:'voice',target:'client'}};
   if(provider){
     state.decision={route:'this_meeting',move:'work'};
@@ -279,6 +280,19 @@ test('recovery cannot repeat a spoken answer or cross a new audience',async t=>{
   input('Reword it.');await decide('general','compose');
   state.recover();
   assert.deepEqual(state.lines,['The draft.','The draft.','The draft.']);
+});
+
+test('dictation is reserved for verified discussion and cannot replay after access changes',async t=>{
+  const heard=[];
+  const {input,state,decide}=room(t,(text,id)=>heard.push([text,id]));
+  input('Help me say that.');await decide('general','compose');
+  assert.deepEqual(heard,[['The draft.',null]]);
+  state.revision='B';state.recover();
+  assert.equal(heard.length,1);
+  state.grant=true;
+  input('What does the handbook say?');await decide('knowledge','work',{sources:['confluence']});
+  assert.equal(heard.length,1);
+  assert.deepEqual(state.lines,['Document answer.']);
 });
 
 test('a native answer wins when a matching delegation is late', async t=>{

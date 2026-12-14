@@ -31,7 +31,8 @@ async function appraiseMeetingEvent({apiKey,prior,context,issues=prior?[{anchor:
 function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, captionMs = settleMs, lifetimeMs = 60000, now = Date.now }) {
   let issues = [], turnContext = [], state = 'steady', words = '', lastEnd = -1;
   let settle, expiry, generation = 0, count = 0, turnCalls = 0;
-  const pending=new Set();
+  const pending=new Map();
+  const inFlight=()=>pending.has(generation);
   let latest;
   function resolve() {
     if(decision || !words.trim())return Promise.resolve(decision);
@@ -41,7 +42,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     return Promise.resolve(latest).then(()=>revision===generation ? decision : null);
   }
   function cancel() {
-    for(const request of pending)request.abort();
+    for(const request of pending.values())request.abort();
     pending.clear();
   }
   const starts = [];
@@ -82,7 +83,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     turnCalls++;
     if(!acoustic)cancel();
     const request = new AbortController();
-    pending.add(request);
+    pending.set(revision,request);
     const deadline = setTimeout(() => request.abort(), 3500);
     try {
       const recent = turnContext.filter(issue => now() - issue.at < lifetimeMs);
@@ -116,7 +117,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
         express(next, openRisk);
       }
     } catch { /* A slow or unavailable classifier must never block speech. */ }
-    finally { clearTimeout(deadline); pending.delete(request); }
+    finally { clearTimeout(deadline); pending.delete(revision); }
   }
   function hear(event) {
     if (!available() || typeof event.delta !== 'string' || !Number.isFinite(event.end_ms)) return;
@@ -163,7 +164,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // a rolling prefix. A sentence boundary can still take the fast path.
     // The pause and the caption stability window overlap. Restarting the
     // whole timer here made an already stable question wait twice.
-    const delay = acoustic && !clause ? Math.max(0,captionMs-(now()-lastCaptionAt)) : settleMs;
+    const stability=turnCalls ? Math.max(settleMs,captionMs*1.6) : captionMs;
+    const delay = acoustic && !clause ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
@@ -180,7 +182,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   // Reserve the second attempt for sustained silence, never a mid-word gap.
   function pause(final=true) {paused=true;settled=final;schedule();}
   return {hear,reset,resume,pause,resolve,decision:()=>decision,
-    reviewing:()=>!decision && !!words.trim() && (pending.size>0 || lastRequest!==generation && turnCalls<2),
+    inFlight,
+    reviewing:()=>!decision && !!words.trim() && (inFlight() || lastRequest!==generation && turnCalls<2),
     checkingClose:()=>possibleClose && !decision};
 }
 
