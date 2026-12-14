@@ -51,6 +51,61 @@ test('delegated read with no final assessment supplies only verified system name
   assert.doesNotMatch(sent.join(' '),/wiki|123|https:/);
 });
 
+test('a checked brief precedes its source cue and routing time counts toward slow-read progress',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  for(const ms of [90,1100]){
+    const sent=[];
+    const bridge=voiceLookup({bot:'brief',available:()=>true,scopeNow:()=>({revision:'r'}),logger:{},
+      store:{update:async()=>({changed:true})},send:e=>sent.push(e.content),references:async()=>{},
+      answer:async()=>{
+        await new Promise(resolve=>setTimeout(resolve,ms));
+        return {text:'Ready.',briefTurn:{client:'Oak'},sources:[{resource:'agency:teamwork:12',title:'Private project'}]};
+      }});
+    bridge.hear({type:'session.input_transcript.delta',delta:'Update?',start_ms:0,end_ms:500});
+    await tick(1200);
+    const read=bridge.delegate({delegation:{id:'provider',target:'client'}});
+    await tick(0);await tick(ms);await read;
+    assert.deepEqual(sent.filter(Boolean),[...(ms===90?[]:['Let me check that for you.']),
+      'Ready.','Verified sources for this answer: teamwork.']);
+    bridge.cancel();
+  }
+});
+test('the final pause credits elapsed caption stability and a late correction resets it',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
+  const calls=[];
+  const app=createMeetingAppraisal({acoustic:true,captionMs:300,now:Date.now,available:()=>true,
+    publish(){},classify:async({turn})=>{calls.push(turn);}});
+  t.after(app.reset);
+  for(const correction of [false,true]){
+    app.resume(true);
+    app.hear({delta:'Check Oak',start_ms:0,end_ms:100});
+    app.pause(false);
+    t.mock.timers.tick(280);
+    app.pause(true);
+    if(correction)app.hear({delta:' Lantern',start_ms:100,end_ms:180});
+    t.mock.timers.tick(19);
+    assert.equal(calls.length,Number(correction));
+    t.mock.timers.tick(correction?281:1);
+    assert.equal(calls.at(-1),correction?'Check Oak Lantern':'Check Oak');
+  }
+  assert.equal(calls.length,2);
+});
+test('acoustic interruption stops a pending delegation before revised words arrive',async()=>{
+  const sent=[];
+  let finish,entered;
+  const ready=new Promise(resolve=>{entered=resolve;});
+  const live=voiceLookup({bot:'pause',store:{update:async()=>({changed:true})},available:()=>true,
+    logger:{},scopeNow:()=>({revision:'r'}),references:async()=>sent.push('links'),
+    send:e=>sent.push(e.type),answer:async()=>{entered();return new Promise(r=>{finish=r;});}});
+  live.hear({type:'session.input_transcript.delta',delta:'Who reviews?',start_ms:0,end_ms:500});
+  const read=live.delegate({delegation:{target:'client',id:'one'}});
+  await ready;
+  live.resume();
+  finish({text:'Superseded.',sources:[{resource:'shared',documentId:'page'}]});
+  await read;
+  assert.deepEqual(sent,['session.thinking.append']);
+});
 test('rolling ASR after the acoustic pause leaves capacity for the next direct questions',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};

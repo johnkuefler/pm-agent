@@ -46,7 +46,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   }
   const starts = [];
   let paused=!acoustic, lastRequest=-1, decision=null, previousRisk=false;
-  let settled=!acoustic, possibleClose=false;
+  let settled=!acoustic, possibleClose=false, lastCaptionAt;
 
   function express(next, openRisk = false) {
     if (state === next && previousRisk === openRisk) return;
@@ -137,6 +137,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     const punctuation=acoustic && /^[\s.,!?…]+$/.test(event.delta);
     if(punctuation && !/[.!?…]/.test(event.delta))return;
     if(punctuation && turnCalls)return;
+    lastCaptionAt=now();
     decision=null;
     generation++;
     clearTimeout(settle);
@@ -158,7 +159,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // Live speech can trail the sound by several caption packets. Reserve
     // the final read for stable words instead of spending both attempts on
     // a rolling prefix. A sentence boundary can still take the fast path.
-    const delay = acoustic && !clause ? captionMs : settleMs;
+    // The pause and the caption stability window overlap. Restarting the
+    // whole timer here made an already stable question wait twice.
+    const delay = acoustic && !clause ? Math.max(0,captionMs-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.

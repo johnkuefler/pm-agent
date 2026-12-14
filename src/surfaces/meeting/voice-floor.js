@@ -9,15 +9,16 @@ function pcmLevel(pcm) {
 
 // ASR is a hint about syntax, never a substitute for measured silence. A late
 // transcript must not reopen a turn that was already released.
-function pauseFor(words, fallback, detail) {
+function pauseFor(words, fallback, detail, direct) {
   if(detail==='thinking')return 3500;
   if(detail==='unfinished')return 2200;
-  return words.trim().endsWith('?') ? 820 : fallback;
+  if(words.trim().endsWith('?'))return direct ? 640 : 820;
+  return fallback;
 }
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume, pause, checkingClose, interrupt, now = Date.now, pauseMs = 1080 }) {
+function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
@@ -25,9 +26,9 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
   const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
     lookupSubmissions:0, lookupAudio:0};
   const review=require('../../runtime/reply-checks').voiceChecks(stats);
-  function submitted(text,sourceMismatch) {
+  function submitted(text,sourceMismatch,started) {
     stats.lookupSubmissions++;
-    lookupPending = true;
+    lookupPending = {started,at:now()};
     review.submit(text,sourceMismatch);
   }
   function reset() {
@@ -65,7 +66,16 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
     // Captions, silence and buffered audio that never left the relay do not qualify.
     if (waitingForAudio !== false) {
       stats.onsetSamples++;
-      if (waitingForAudio + lastDelivery - releasedAt < 1500) stats.onsetFast++;
+      const onsetMs = waitingForAudio + lastDelivery - releasedAt;
+      if (onsetMs < 1500) stats.onsetFast++;
+      // The first audio may precede the lookup, for example an acknowledgment.
+      // Only split the time when a result was submitted before this packet.
+      const read = lookupPending;
+      onTiming?.({onsetMs:Math.round(onsetMs),quietMs:Math.round(waitingForAudio),
+        ...(Number.isFinite(read?.started) && {
+          beforeReadMs:Math.round(onsetMs-(lastDelivery-read.started)),
+          readMs:read.at-read.started,afterReadMs:lastDelivery-read.at
+        })});
       waitingForAudio = false;
     }
     if (lookupPending) {
@@ -111,10 +121,11 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
     // The two streams aren't frame-aligned. A candidate beginning on the
     // caller's final syllable is intact. Continuing human speech supersedes it.
     if (voiced && onset !== null && inputMs - quietMs - onset > 220) discard();
-    const normal = holding ? pauseFor(words, pauseMs, appraisal?.()?.detail) : pauseMs;
-    // Questions release at 820 ms. Waiting for 900 ms skipped the final
-    // appraisal when the first caption was only part of the question.
-    if (holding && paused===1 && quietMs>=Math.min(900,normal)) {paused=2;pause?.(true);}
+    const normal = holding ? pauseFor(words, pauseMs, appraisal?.()?.detail,direct) : pauseMs;
+    // In direct calls the last word often arrives around a second after
+    // the audio. Use that pause to stabilize it instead of classifying a
+    // partial name. Punctuation and provider requests can still start early.
+    if (holding && paused===1 && quietMs>=Math.min(direct ? pauseMs : 900,normal)) {paused=2;pause?.(true);}
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
       // Count the pause even if the caller continues and finishes with a question.
