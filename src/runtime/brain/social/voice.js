@@ -6,7 +6,7 @@ const hold=' Approval of a part never authorizes a release. For suggested next s
 function opening(level,standard=care.standard) {
   if(!enabled())return '';
   return ' '+standard+' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
-    +hold+' For acknowledgments including good news, express energy through tone, use one sentence and stop. When asked for help communicating, give a line they could actually say. Do not promise to record, deliver or follow up. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
+    +hold+' For acknowledgments including good news, express energy through tone, use one sentence and stop. Express warmth in delivery. Preserve the exact meaning of a checked draft. Do not promise to record, deliver or follow up. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
 }
 
 // The same model decision can suppress a closing or cue an opening. It
@@ -19,7 +19,7 @@ function voiceTurn(result,level,stats) {
     || {repair:'repairTurns',strain:'supportTurns'}[event];
   if(stat)stats[stat]=(stats[stat]||0)+1;
   if(!level)return {};
-  const hint=[cues[move] || (event==='repair'?guidance.repair:event==='strain'?guidance.support:''),care.extra(result) && care.initiative].filter(Boolean).join(' ');
+  const hint=[cues[move] || (event==='repair'?guidance.repair:event==='strain'?guidance.support:''),move!=='compose' && care.extra(result) && care.initiative].filter(Boolean).join(' ');
   return hint ? {hint:'Delivery only, if invited to respond. '+hint+' Do not initiate speech or tools because of this cue.'} : {};
 }
 module.exports={opening,voiceTurn};

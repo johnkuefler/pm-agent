@@ -30,7 +30,10 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const prior=!exchange?.native && historyRevision===revision && history.at(-1);
     const question=exchange?.question || prior?.question;
     const reply=exchange?.reply || (spokenRevision===revision && spoken);
+    const requests=historyRevision===revision && history.filter(h=>h.discussion && h.question!==question &&
+      !financial(h.question)).slice(-2).map(h=>h.question.slice(-300));
     return {topic:prior?.roundup?'updates':prior?.discussion?'discussion':prior?.briefTurn?'client':undefined,
+      ...(requests?.length && {earlierRequests:requests}),
       previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};
   }
@@ -98,36 +101,52 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     if(previous?.revision===revision && previous?.native && decision?.focus==='last')return [];
     return history;
   }
+  // The same decision must choose the same evidence whether the voice
+  // provider delegates first or the meeting appraisal arrives first.
+  function conversationTurn(decision,prior) {
+    if(!discussion || !recap || !decision)return false;
+    if(decision.route==='this_meeting' || (decision.move==='recall' && decision.route==='general'))return true;
+    if(decision.sources?.some(source=>source!=='meeting'))return false;
+    if(decision.move==='compose' && ['general','followup'].includes(decision.route))return true;
+    // A native exchange has no project record to reopen. A follow-up can
+    // still need the participant's earlier words, including a correction.
+    return decision.route==='followup' && (prior?.discussion ||
+      (!prior && previous?.native && previous.revision===transcriptRevision));
+  }
   // A provider acknowledgment need not include a delegation. Reuse the acoustic turn
   // assessment without holding the floor or starting a second lookup for the same speech.
   function classified(decision) {
     if(awaitingWords || !words || !available() || decision!==appraisal?.())return;
     preface=decision.detail==='preface';
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
-    const checkWords=decision.route==='this_meeting' && isDirect();
+    const prior=lookupHistory(decision,transcriptRevision).at(-1);
+    const conversational=conversationTurn(decision,prior);
+    const checkWords=conversational && isDirect();
     if(['close','pause','listen','celebrate','chat'].includes(decision.move) || (decision.move==='recall' && !checkWords)){
       clearTimeout(timer);
       return;
     }
-    const prior=lookupHistory(decision,transcriptRevision).at(-1);
-    const local=decision.route==='this_meeting'||decision.route==='local_date'||(decision.route==='followup'&&prior?.discussion);
+    const local=conversational || decision.route==='local_date';
+    if(conversational && (hasReply(transcriptRevision) || (!isDirect() && decision.route!=='this_meeting')))return;
     if(local || isDirect() && (['brief','history','knowledge','roundup'].includes(decision.route) ||
       (decision.route==='followup' && (prior?.roundup||prior?.sources?.length||prior?.briefTurn||prior?.confirmClient))))
-      schedule(local,decision);
+      schedule(local,decision,checkWords);
   }
-  function schedule(local,decision){
+  function schedule(local,decision,checkWords){
     if(!available())return;
     const revision=transcriptRevision;
     // The classifier has already established a complete question or a
     // follow-up anchored to this audience. Playback still waits for the floor.
     const sharedRead=!local && decision.route!=='roundup';
     const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup') ||
-      local && isDirect() && decision.route==='this_meeting');
+      checkWords);
+    const directOnly=!local || checkWords;
     clearTimeout(timer);
     timer=setTimeout(()=>{
-      if(turnDelivery||decision!==appraisal?.()||!available()||(!local&&!isDirect())||
+      if(turnDelivery||decision!==appraisal?.()||!available()||(directOnly&&!isDirect())||
+        (checkWords && hasReply(revision))||
         (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
-      run(randomUUID(), {id:null,directOnly:!local}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
+      run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     },ready?0:Math.max(0,settleMs-(now()-received)));
     timer.unref?.();
   }
@@ -158,8 +177,15 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const current = () => available() && pending === controller && scopeNow()?.revision === revision &&
       (!automatic || automatic===appraisal?.()) && (!delivery.directOnly || isDirect());
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
-    const say = text => { if (current()) append('session.commentary.append', text); };
+    const say = text => {
+      if(!current())return;
+      delivery.waiting=false;
+      append('session.commentary.append', text);
+    };
     const question = words.trim();
+    // A delegation can arrive before the assessment. Keep speculative
+    // playback off the call while resolving the intended response.
+    delivery.waiting=!automatic && !hasReply(revision);
     const decision=appraisal?.() || await resolve?.() || undefined;
     if(!current() || (question && transcriptRevision!==revision)){
       if(pending===controller)stopPending();
@@ -173,10 +199,16 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const route=decision?.route;
     const relevant=lookupHistory(decision,revision);
     const prior=relevant.at(-1);
-    const isDiscussion = discussion && recap && (route==='this_meeting'||(route==='followup' && prior?.discussion));
+    const isDiscussion = conversationTurn(decision,prior);
+    const compose = isDiscussion && decision.move==='compose';
+    if(isDiscussion && hasReply(revision)){
+      pending=null;
+      return;
+    }
+    delivery.waiting=!!isDiscussion;
     const dateAnswer = route==='local_date' && require('../../lib/scheduling').agencyDateLabel();
     const continuing=prior?.roundup && (route==='followup' || ['verify','citation','another'].includes(decision?.detail));
-    const update=route==='roundup' || (continuing && (decision.detail==='citation' || !decision.sources?.length));
+    const update=!isDiscussion && (route==='roundup' || (continuing && (decision.detail==='citation' || !decision.sources?.length)));
     const roundup = update && canLookup() && scope?.resources?.some(id=>['teamwork','fleet','wiki'].includes(scope.catalog?.[id]?.type));
     const clarifyTopic = update && !roundup;
     const allowed = () => Boolean(scopeNow() && (isDiscussion || dateAnswer || clarifyTopic || canLookup()));
@@ -189,7 +221,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     }
     // The server owns the acknowledgment so quick reads can go straight to the answer.
     append('session.thinking.append', isDiscussion
-      ? 'Checking participant words. Wait for the transcript result before answering. Exclude your own suggested wording.'
+      ? 'Wait for the checked line. Speak it once as supplied without adding any words.'
       : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
@@ -211,14 +243,17 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       // wait, but leave fast reads time to finish without a second utterance.
       // A transcript check usually finishes before a progress phrase can play.
       const elapsed=isDiscussion ? 0 : Math.max(0,now()-received);
+      let progressSpoken=false;
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         // The provider can acknowledge a turn before its read finishes.
         if(hasReply(revision))return;
+        if(compose)return;
+        progressSpoken=true;
         say('Let me check that for you.');
       }, Math.min(progressMs,Math.max(750,progressMs-elapsed)));
       progressTimer.unref?.();
-      const result = isDiscussion ? await recap(question, discussion(), relevant, signal)
+      const result = isDiscussion ? await recap(question, discussion(), relevant, signal, {...context(),compose})
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
@@ -226,9 +261,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         : await answer({ question: resolved.question, history:relevant, scopeNow, signal, spoken: true, roundup,route,decision,
           ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
+      if (isDiscussion && automatic && hasReply(revision) && !progressSpoken)return;
       // A delayed chat receipt must never hold the spoken answer hostage.
-      if (isDiscussion) append('session.thinking.append',
-        'This is the checked participant transcript answer. Say it once as supplied. Do not add your own drafts, inferences or comments on transcript access.');
       let sourceCue;
       if (result.sources.length) {
         // Keep provider-initiated follow-ups grounded even before a fresh
@@ -283,6 +317,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
     }
   }
-  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered };
+  const waitingForLine=()=>Boolean(pending && turnDelivery?.waiting);
+  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine };
 }
 module.exports = { voiceLookup };
