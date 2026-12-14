@@ -56,6 +56,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     if(turnDelivery?.submitted)pending?.abort();
     else stopPending();
   }
+  // On the live relay a fresh stretch of speech always calls resume first.
+  // A detached caption in silence must not supersede an active or completed read.
+  const separate = event => event.start_ms - lastEnd > 1300;
+  function acceptsCaption(event) {
+    return !turnDelivery || awaitingWords || lastEnd < 0 || !separate(event);
+  }
   function hear(event) {
     if (event.type !== 'session.input_transcript.delta' || typeof event.delta!=='string' || event.end_ms<lastEnd) return;
     // ASR can emit the final punctuation separately, even after the read
@@ -77,8 +83,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     freshReply=true;
     // Speech recognition may close a segment after "Look it up in Confluence."
     // Keep that source attached to the immediately following question.
-    if (transcriptRevision !== revision || gap > 12000 || (gap > 1300 && !preface)) words = '';
-    else if (gap > 1300) words += ' ';
+    if (transcriptRevision !== revision || gap > 12000 || (separate(event) && !preface)) words = '';
+    else if (separate(event)) words += ' ';
     preface=null;
     transcriptRevision = revision;
     words = (words + event.delta).slice(-2000);
@@ -203,7 +209,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       const resolved = isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, prior,decision);
       // The caller has already waited through classification. Credit that
       // wait, but leave fast reads time to finish without a second utterance.
-      const elapsed=Math.max(0,now()-received);
+      // A transcript check usually finishes before a progress phrase can play.
+      const elapsed=isDiscussion ? 0 : Math.max(0,now()-received);
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         // The provider can acknowledge a turn before its read finishes.
@@ -276,6 +283,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
     }
   }
-  return { hear, delegate, cancel, resume, classified, context, delivered };
+  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered };
 }
 module.exports = { voiceLookup };

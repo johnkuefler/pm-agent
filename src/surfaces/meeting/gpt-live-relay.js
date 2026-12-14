@@ -40,7 +40,7 @@ function deliveryInstructions(profile, appraisal) {
 function conversationInstructions(live) {
   return [
     'You are Nora, the LimeLight AI project-management assistant. Talk naturally with the humans in the meeting.',
-    'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. Keep relative timing relative in drafts. Your proposed wording is never a participant statement. For disputed wording or decisions in this call, delegate and wait for the participant transcript check.',
+    'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. When drafting, preserve earlier constraints through corrections. Keep relative timing relative. Never invent progress or promise a date the caller did not commit to. Frame a needed change as a request. Your proposed wording is never a participant statement. For disputed wording or decisions in this call, delegate and wait for the participant transcript check.',
     'In a direct conversation answer ordinary questions and follow-ups without waiting for your name. In groups, yield immediately, wait for pauses and avoid side conversations.',
     'Answer with one concrete idea in one or two short sentences. Pause there unless asked for detail. Skip separate acknowledgments. Never respond to your own voice or other bots.',
     'Wait for the server result before stating company facts. Speak its answer once. Do not add an availability disclaimer, guess an answer after a missing result, or say you are still checking after you deliver it. Transcript excerpts can cover time when your voice was muted.',
@@ -280,6 +280,7 @@ function createGptLiveMeetingRelay({
       if (session.voiceClientWs !== client || !permitted()) {
         client.close(4003, 'Meeting scope changed'); return;
       }
+      if (event.type==='session.input_transcript.delta' && bridge?.acceptsCaption?.(event)===false) return;
       if (event.type==='session.input_transcript.delta' && Date.now() >= (transport.nextClockCheck || 0)) {
         const label=agencyDateLabel();
         if (label!==transport.localDate) updateDelivery('The current agency date is now '+label);
