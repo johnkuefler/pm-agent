@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
@@ -27,6 +27,9 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, appraisal,
     lookupSubmissions:0, lookupAudio:0};
   const review=require('../../runtime/reply-checks').voiceChecks(stats);
   function submitted(text,sourceMismatch,started) {
+    // Input can stall between classification and submission.
+    pending=[];
+    onset=null;
     stats.lookupSubmissions++;
     lookupPending = {started,at:now()};
     review.submit(text,sourceMismatch);
@@ -59,8 +62,11 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, appraisal,
     if (!current()) return;
     // A delegated turn can generate speculative audio before its checked
     // wording arrives. Drop both streams, including any buffered opening.
-    if (waitingForLine?.()) {
-      if(audible)stale=true;
+    if (waitingForLine?.(audible)) {
+      if(audible && !stale) {
+        interrupt?.(true);
+        stale=true;
+      }
       return;
     }
     send(event, audible);
@@ -133,12 +139,15 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, appraisal,
     // partial name. Punctuation and provider requests can still start early.
     if (holding && paused===1 && quietMs>=Math.min(direct ? pauseMs : 900,normal)) {paused=2;pause?.(true);}
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
+    // Delay the provider's go-ahead only while the current question is
+    // being assessed. A delegation already in progress owns its own wait.
+    const assessing=holding && paused===2 && direct && !lookupPending && !waitingForLine?.() && reviewing?.();
     if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
       // Count the pause even if the caller continues and finishes with a question.
       stats.extendedPauses++;
       extended = true;
     }
-    if (holding && quietMs >= threshold) {
+    if (holding && quietMs >= threshold && !(assessing && quietMs < 2600)) {
       stats.turns++;
       holding = false;
       extended = false;
