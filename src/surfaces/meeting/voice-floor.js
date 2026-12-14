@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
@@ -57,6 +57,12 @@ function createVoiceFloor({ send, current, delivered, appraisal, endTurn, resume
   }
   function deliver(event, audible) {
     if (!current()) return;
+    // A delegated turn can generate speculative audio before its checked
+    // wording arrives. Drop both streams, including any buffered opening.
+    if (waitingForLine?.()) {
+      if(audible)stale=true;
+      return;
+    }
     send(event, audible);
     review.delivered(event,audible);
     if(event.type==='session.output_transcript.delta')delivered?.(event);

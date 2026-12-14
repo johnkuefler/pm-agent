@@ -185,7 +185,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
         timer.unref?.();
       },
       bridge: opts => voiceLookup({ ...opts, direct: opts.direct || directCaller, bot, store, answer:voiceAnswer, financial, scopeNow, canLookup,
-        recap: (q, excerpts, turns, signal) => require('../surfaces/meeting/discussion-answer').answerDiscussion(q, excerpts, turns, signal, financial),
+        recap: (q, excerpts, turns, signal, context) => require('../surfaces/meeting/discussion-answer').answerDiscussion(q, excerpts, turns, signal, financial, context),
         references: async (sources, active) => {
           if (!active() || !sources.length) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');

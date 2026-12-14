@@ -40,7 +40,7 @@ function deliveryInstructions(profile, appraisal) {
 function conversationInstructions(live) {
   return [
     'You are Nora, the LimeLight AI project-management assistant. Talk naturally with the humans in the meeting.',
-    'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. When drafting, preserve earlier constraints through corrections. Keep relative timing relative. Never invent progress or promise a date the caller did not commit to. Frame a needed change as a request. Your proposed wording is never a participant statement. For disputed wording or decisions in this call, delegate and wait for the participant transcript check.',
+    'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. For drafting, rewriting and questions about earlier remarks, start a client delegation and wait for the checked line. Speak only that line with natural warmth. A rewrite changes tone or length while keeping every fact, uncertainty and requested change intact. Never supply a reason or commitment. Your own draft is not evidence.',
     'In a direct conversation answer ordinary questions and follow-ups without waiting for your name. In groups, yield immediately, wait for pauses and avoid side conversations.',
     'Answer with one concrete idea in one or two short sentences. Pause there unless asked for detail. Skip separate acknowledgments. Never respond to your own voice or other bots.',
     'Wait for the server result before stating company facts. Speak its answer once. Do not add an availability disclaimer, guess an answer after a missing result, or say you are still checking after you deliver it. Transcript excerpts can cover time when your voice was muted.',
@@ -186,6 +186,7 @@ function createGptLiveMeetingRelay({
     const captions = createPlaybackCaptions({ session, current });
     session.flushPlaybackCaptions = captions.flush;
     const floor = createVoiceFloor({ current, direct:session.direct===true, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
+      waitingForLine:()=>bridge?.waitingForLine?.(),
       onTiming:timing=>logger.info?.('Meeting first audio '+botId+' '+JSON.stringify(timing)),
       send: (event, audible) => client.send(JSON.stringify(captions.release(event, audible))),
       resume:fresh=>{appraisal?.resume(fresh);bridge?.resume?.();}, pause:final=>appraisal?.pause(final),
