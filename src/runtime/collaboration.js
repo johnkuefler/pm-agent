@@ -67,7 +67,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     }
     await run(admission.key);
   }
-  registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope });
+  registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope,
+    confirmTime: payload=>timeBilling.button(payload) });
   require('../surfaces/meeting/desktop-transport').registerDesktop(app, { store, policy, scope, onMute, ...desktop });
   const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ db, store, financial, ...taskIntake });
   // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
@@ -84,6 +85,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     return process.env.NORA_FOLLOWUPS_ENABLED === '1' && conversationScope(origin)?.revision;
   }
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
+  const timeBilling = require('../surfaces/slack/time-billing').timeBilling({access,store,slack,post,botId,
+    get:twGet,send:taskIntake?.send,financial});
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
   const learning=require('./brain/learning').learning({store,quality,financial});
   require('../routes/learning')(app,learning);
@@ -262,7 +265,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     await post({channel:event.channel,thread:event.thread_ts,inboundTs:event.ts},reply);
     return true;
   }
-  return { tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
+  return { timeBilling, tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
     group, social:affect.social, guide, assist, participation, quality, learning, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };
