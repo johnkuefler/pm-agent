@@ -41,6 +41,33 @@ test('only a tentative closing extends the normal pause, never a question, and t
   }
 });
 
+test('direct questions can release earlier without shortening incomplete thoughts or group pauses',()=>{
+  for(const [direct,detail,word,ms] of [[true,'ordinary','Ready?',640],[false,'ordinary','Ready?',820],
+    [true,'ordinary','Ready',1080],[true,'unfinished','Ready?',2200],[true,'thinking','Ready?',3500]]){
+    const output=[],phases=[];
+    const floor=createVoiceFloor({direct,current:()=>true,appraisal:()=>({detail}),
+      pause:final=>phases.push(final),send:event=>output.push(event)});
+    floor.input(packet(800,160));
+    floor.hear(word);
+    floor.output({type:'session.output_audio.delta',delta:packet(750)});
+    floor.input(packet(0,ms-20));
+    assert.equal(output.length,0);
+    floor.input(packet(0));
+    assert.deepEqual(phases,[false,true]);
+    assert.equal(output.length,1);
+  }
+});
+test('a trailing word in direct conversation arrives before the unpunctuated final assessment',()=>{
+  const phases=[];
+  const floor=createVoiceFloor({direct:true,current:()=>true,send(){},pause:final=>phases.push(final)});
+  floor.input(packet(800,120));
+  floor.hear('Update on Oak');
+  floor.input(packet(0,980));
+  assert.deepEqual(phases,[false]);
+  floor.hear(' Lantern');
+  floor.input(packet(0,100));
+  assert.deepEqual(phases,[false,true]);
+});
 test('a caller resuming after a thinking pause invalidates the tentative opening', () => {
   const sent = [];
   let detail='thinking';
@@ -90,6 +117,27 @@ test('playback waits for measured quiet, discards an interrupted opening, and re
   assert.equal(sent.length,count);
 });
 
+test('first audio splits the read from routing and delivery without counting later lookups or storing speech',()=>{
+  const times=[];
+  let clock=10000;
+  const floor=createVoiceFloor({current:()=>true,send(){},now:()=>clock,onTiming:m=>times.push(m)});
+  const turn=()=>{
+    floor.input(packet(900,160));clock+=1080;floor.input(packet(0,1080));
+  };
+  const play=()=>floor.output({type:'session.output_audio.delta',delta:packet(800)});
+  turn();
+  const started=clock+180;
+  clock=started+75;
+  floor.submitted('private',false,started);
+  clock+=650;
+  play();play();
+  assert.deepEqual(times,[{onsetMs:1985,quietMs:1080,beforeReadMs:1260,readMs:75,afterReadMs:650}]);
+  clock+=1200;
+  turn();play();
+  floor.submitted('late',false,clock);play();
+  assert.deepEqual(times[1],{onsetMs:1080,quietMs:1080});
+  assert.equal(times.length,2);
+});
 test('a complete reply that starts during the final pause is buffered intact', () => {
   const sent = [];
   const floor = createVoiceFloor({ current: () => true, send: event => sent.push(event),

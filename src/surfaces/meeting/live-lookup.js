@@ -46,6 +46,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     pending?.abort();
     pending = null;
   }
+  function resume() {
+    // Acoustic interruption precedes the next words, sometimes by a full
+    // second. Cancel unsent work now, retaining the last submitted exchange.
+    clearTimeout(timer);
+    if(turnDelivery?.submitted)pending?.abort();
+    else stopPending();
+  }
   function hear(event) {
     if (event.type !== 'session.input_transcript.delta' || typeof event.delta!=='string' || event.end_ms<lastEnd) return;
     // ASR can emit the final punctuation separately, even after the read
@@ -170,8 +177,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
+      const started=now();
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision,
-        turn: id, bot, question, route: decision?.route, detail: decision?.detail, trigger: automatic ? 'spoken_request' : 'provider', started: now(), expires: now() + 86400000 });
+        turn: id, bot, question, route: decision?.route, detail: decision?.detail, trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
@@ -182,12 +190,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       historyRevision = revision;
       const organization=['agency','onboard'].includes(decision?.move) && !roundup && route!=='followup' && !decision?.sources?.includes('wiki');
       const resolved = isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, prior,decision);
-      // One-pass reads often finish just after 1.5s. An acknowledgment
-      // queued ahead of a ready answer adds an entire extra spoken turn.
+      // The caller has already waited through classification. Credit that
+      // wait, but leave fast reads time to finish without a second utterance.
+      const elapsed=Math.max(0,now()-received);
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
         say('Let me check that for you.');
-      }, progressMs);
+      }, Math.min(progressMs,Math.max(750,progressMs-elapsed)));
       progressTimer.unref?.();
       const result = isDiscussion ? await recap(question, discussion(), relevant, signal)
         : dateAnswer ? {text:dateAnswer,sources:[]}
@@ -200,27 +209,29 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       // A delayed chat receipt must never hold the spoken answer hostage.
       if (isDiscussion) append('session.thinking.append',
         'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
+      let sourceCue;
       if (result.sources.length) {
         // Keep provider-initiated follow-ups grounded even before a fresh
         // delegation arrives. Only transmit system names, never URLs or IDs.
         const types = result.sources.map(s=>scope.catalog?.[s.resource]?.type ||
           (s.resource?.startsWith('agency:') && s.resource.split(':')[1]));
         const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet'].includes(t)))];
-        if (systems.length) append('session.thinking.append',
-          'Verified source systems for this answer: '+systems.join(', ')+'. Do not name other sources. If asked about the source, delegate for a fresh check.');
+        if (systems.length) sourceCue='Verified sources for this answer: '+systems.join(', ')+'.';
+        if (sourceCue && !result.briefTurn) append('session.thinking.append',sourceCue);
       }
-      if (result.briefTurn) append('session.thinking.append',
-        'The following is the complete audience-checked client answer. Give the key update once in one or two short sentences. Skip project codes and repeated titles. Preserve the recorded task status. Include dates only if supplied for that exact task. Never invent a deadline or infer urgency or a release date. Stop after the answer. Do not add disclaimers.');
       if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
       say(spoken);
+      // The brief already contains the checked spoken answer. Its source
+      // label is for future questions and need not queue ahead of speech.
+      if(sourceCue && result.briefTurn && current())append('session.thinking.append',sourceCue);
       submitted = true;
       delivery.submitted = true;
       status = 'submitted';
       submittedAt = now();
-      onSubmitted?.(spoken,result.sourceMismatch);
+      onSubmitted?.(spoken,result.sourceMismatch,started);
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(result.organization && {organization:true}),
@@ -252,6 +263,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
     }
   }
-  return { hear, delegate, cancel, classified, context, delivered };
+  return { hear, delegate, cancel, resume, classified, context, delivered };
 }
 module.exports = { voiceLookup };
