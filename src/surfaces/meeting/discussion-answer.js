@@ -27,13 +27,21 @@ async function answerDiscussion(question, excerpts, history, signal, financial, 
   // Live captions can precede finalized Recall lines. Keep the immediate caller
   // requests distinct from the assistant's wording and from project history.
   const prior = history.filter(h=>h.discussion && h.question && !financial(h.question)).map(h=>h.question);
-  const {data} = await post('https://api.anthropic.com/v1/messages', {
+  const request = () => post('https://api.anthropic.com/v1/messages', {
     ...require('../../runtime/models').claude('conversation'), max_tokens: 220,
     ...(context.compose && {output_config:editFormat}),
     system: context.compose ? edit : instructions,
     messages: [{role:'user',content:JSON.stringify({excerpts,prior,previousRequest:context.previousQuestion,
       assistantWording:context.lastReply,currentRequest:question})}],
   }, {signal,timeout:9500,headers:{'x-api-key':process.env.ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01'}});
+  // Retry only a transient transport/provider failure, within the original
+  // lookup deadline. Never turn a refusal, access failure or abort into a retry.
+  const {data}=await request().catch(error=>{
+    const status=error.response?.status;
+    if(signal.aborted || !(status>=500 || status===408 ||
+        ['ECONNRESET','EAI_AGAIN','ETIMEDOUT','ECONNABORTED'].includes(error.code)))throw error;
+    return request();
+  });
   if(data.stop_reason==='max_tokens')return missing;
   let text = data.content.find(c=>c.type==='text')?.text?.trim();
   if(context.compose && text) {

@@ -22,20 +22,25 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
-  let waitingForAudio, lookupPending;
+  let waitingForAudio, lookupPending, dictation;
   const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
     lookupSubmissions:0, lookupAudio:0};
   const review=require('../../runtime/reply-checks').voiceChecks(stats);
-  function submitted(text,sourceMismatch,started) {
+  // Compare the actual caption with the reviewed text, ignoring only
+  // typography. Stop on an acoustic boundary so the final word can finish.
+  const letters=text=>String(text||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  function submitted(text,sourceMismatch,started,compose=false,recover) {
+    dictation=compose ? {target:letters(text),caption:''} : null;
     // Input can stall between classification and submission.
     pending=[];
     onset=null;
     stats.lookupSubmissions++;
-    lookupPending = {started,at:now()};
+    lookupPending = {started,at:now(),recover};
     review.submit(text,sourceMismatch);
   }
   function reset() {
     review.reset();
+    dictation=null;
     waitingForAudio = lookupPending = false;
     words = '';
     paused = false;
@@ -68,6 +73,13 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
         stale=true;
       }
       return;
+    }
+    if(dictation) {
+      if(event.type==='session.output_transcript.delta') {
+        if(dictation.complete && letters(event.delta))return;
+        dictation.caption=(dictation.caption+letters(event.delta)).slice(-1800);
+        dictation.complete=dictation.caption===dictation.target;
+      } else if(audible && dictation.complete)dictation.voiced=true;
     }
     send(event, audible);
     review.delivered(event,audible);
@@ -118,10 +130,19 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       else quietMs += ms;
     }
     if (voiced) {
+      dictation=null;
       if (!holding)review.finish(now()-lastDelivery<500);
       waitingForAudio = lookupPending = false;
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
+    }
+    // A provider can finish a withheld utterance and ignore the checked
+    // response. Only retry on a live silent input stream before any playback.
+    if (!holding && !silent && lookupPending?.recover && now()-lookupPending.at>=2800 &&
+        now()-lastVoicedOutput>360) {
+      const recover=lookupPending.recover;
+      lookupPending.recover=null;
+      recover();
     }
     if (holding && !paused && quietMs>=180) {paused=1;pause?.(false);}
     if (voiced && now() - lastDelivery < 500) {
@@ -172,7 +193,13 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     if (pcm && !audible) outputQuiet += pcm.length / 48;
     // Clear a superseded phrase at an acoustic boundary. Acknowledgments and
     // captions have independent timing and cannot delimit a spoken sentence.
-    if (outputQuiet >= 160 || now() - lastVoicedOutput > 360) stale = false;
+    if (outputQuiet >= 160 || now() - lastVoicedOutput > 360) {
+      stale = false;
+      if(dictation?.voiced) {
+        silent=true;
+        return;
+      }
+    }
     if (audible) {
       lastVoicedOutput = now();
       outputQuiet = 0;

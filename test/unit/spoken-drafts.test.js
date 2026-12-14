@@ -11,6 +11,7 @@ function room(t){
   const state={revision:'A',direct:true,available:true,reads:[],checks:[],lines:[],grant:false};
   const bridge=voiceLookup({bot:'room',scopeNow:()=>({revision:state.revision}),
     direct:()=>state.direct,available:()=>state.available,canLookup:()=>state.grant,logger:{},
+    onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
     appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
     financial:s=>s.includes('restricted'),discussion:()=>'Only authorized participant remarks',
     send:e=>{if(e.type==='session.commentary.append')state.lines.push(e.content);},
@@ -152,6 +153,73 @@ test('a provider opening and speculative draft are withheld until checked audio 
   floor.output(caption('Checked answer'));floor.output(audio);
   assert.deepEqual(sent,[caption('Checked answer'),audio]);
   assert.deepEqual(state.lines,['The draft.']);
+});
+
+test('only the completed dictation ends at a pause, keeping the last word and the next turn',()=>{
+  const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
+  const say=delta=>({type:'session.output_transcript.delta',delta});
+  const pcm=(v,ms=20)=>Buffer.alloc(ms*48,v).toString('base64');
+  const sound=(v,ms)=>({type:'session.output_audio.delta',delta:pcm(v,ms)});
+  const heard=[];
+  const floor=createVoiceFloor({current:()=>true,send:(e,audible)=>{
+    if(audible)heard.push('audio');
+    if(e.type==='session.output_transcript.delta')heard.push(e.delta);
+  }});
+  floor.submitted("We're waiting.",false,0,true);
+  floor.output(say(' We’re'));floor.output(sound(4));floor.output(sound(0,320));
+  floor.output(say(' waiting'));floor.output(sound(7));floor.output(sound(8));
+  floor.output(sound(0,200));floor.output(say(' We promise'));floor.output(sound(9));
+  assert.deepEqual(heard,[' We’re','audio',' waiting','audio','audio']);
+  floor.input(pcm(7,220));floor.input(pcm(0,1100));
+  floor.output(say('Next reply'));floor.output(sound(7));
+  assert.deepEqual(heard.slice(-2),['Next reply','audio']);
+});
+
+test('only transient failures are retried once and a cancelled draft stays cancelled',async()=>{
+  for(const status of [503,403,400,'cancel','busy']){
+    const controller=new AbortController();
+    let attempts=0;
+    const run=()=>answerDiscussion('Say it briefly','Speaker words',[],controller.signal,()=>false,{compose:true},
+      async()=>{
+        attempts++;
+        if(status==='cancel')controller.abort();
+        if(attempts===1 || status==='busy')throw Object.assign(new Error('unavailable'),
+          {response:{status:typeof status==='number'?status:503}});
+        return {data:{content:[{type:'text',text:'{"line":"Reviewed."}'}]}};
+      });
+    if(status===503)assert.equal((await run()).text,'Reviewed.');
+    else await assert.rejects(run);
+    assert.equal(attempts,status===503 || status==='busy'?2:1);
+  }
+});
+
+test('a silent provider gets one recovery while playback and interruptions retire it',()=>{
+  const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
+  for(const path of ['silence','played','interrupted','disconnected']){
+    let clock=0,calls=0;
+    const floor=createVoiceFloor({current:()=>true,send(){},now:()=>clock});
+    const pcm=v=>Buffer.alloc(960,v).toString('base64');
+    floor.submitted('Checked',false,0,true,()=>calls++);
+    if(path==='played')floor.output({type:'session.output_audio.delta',delta:pcm(7)});
+    if(path==='interrupted')floor.input(pcm(7));
+    if(path==='disconnected')floor.reset();
+    clock=2000;floor.input(pcm(0));assert.equal(calls,0);
+    clock=3000;floor.input(pcm(0));clock+=4000;floor.input(pcm(0));
+    assert.equal(calls,path==='silence'?1:0);
+  }
+});
+
+test('recovery cannot repeat a spoken answer or cross a new audience',async t=>{
+  const {state,bridge,input,decide}=room(t);
+  input('Edit this');await decide('general','compose');
+  const again=state.recover;
+  assert.equal(typeof again,'function');
+  state.revision='B';again();
+  state.revision='A';bridge.delivered({delta:'Heard.'});again();
+  assert.equal(state.lines.length,1);
+  input('Reword it.');await decide('general','compose');
+  state.recover();
+  assert.deepEqual(state.lines,['The draft.','The draft.','The draft.']);
 });
 
 test('a native answer wins when a matching delegation is late', async t=>{

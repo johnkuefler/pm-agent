@@ -235,7 +235,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const work = async () => {
       const started=now();
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision,
-        turn: id, bot, question, route: decision?.route, detail: decision?.detail, trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
+        turn: id, bot, question, route: decision?.route, detail: decision?.detail, move:decision?.move, trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
@@ -284,6 +284,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
+      if(compose)append('session.thinking.append',
+        'Dictation only. Read exactly the complete supplied text. Stop at its end. Do not improvise even if asked to change tone.');
       say(spoken);
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
@@ -292,7 +294,14 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       delivery.submitted = true;
       status = 'submitted';
       submittedAt = now();
-      onSubmitted?.(spoken,result.sourceMismatch,started);
+      const recover=isDiscussion && !progressSpoken ? ()=>{
+        if(!available() || turnDelivery!==delivery || awaitingWords || hasReply(revision) ||
+            scopeNow()?.revision!==revision || (delivery.directOnly && !isDirect()))return;
+        send({type:'session.instructions.append',delegation_id:null,event_id:randomUUID(),
+          content:'The caller heard no answer. Read the next checked line in full once now.'});
+        send({type:'session.commentary.append',delegation_id:null,event_id:randomUUID(),content:spoken});
+      } : undefined;
+      onSubmitted?.(spoken,result.sourceMismatch,started,compose,recover);
       sources = result.sources.map(s => [s.resource, s.documentId]);
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(result.organization && {organization:true}),
@@ -308,12 +317,16 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
       })]);
-    } catch {
+    } catch (error) {
       if (!submitted && current()) {
         status = 'unavailable';
         failure = signal.aborted ? 'deadline' : 'reader';
         history = [...history.slice(-3), { question, sources: [] }];
-        say('I could not verify that from the records shared with this call.');
+        if(isDiscussion)logger.warn?.('Meeting discussion check unavailable', {
+          status:Number(error.response?.status)||undefined, timeout:signal.aborted, compose
+        });
+        say(compose ? 'I couldn’t finish that draft. Could you try again?' :
+          'I could not verify that from the records shared with this call.');
       }
     } finally {
       clearTimeout(progressTimer);
