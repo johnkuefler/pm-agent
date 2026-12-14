@@ -71,6 +71,26 @@ test('a checked brief precedes its source cue and routing time counts toward slo
     bridge.cancel();
   }
 });
+test('native speech replaces optional progress only for that turn, keeping the answer and links',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  const sent=[],links=[];
+  const live=voiceLookup({bot:'native',available:()=>true,scopeNow:()=>({revision:'r'}),logger:{},
+    store:{update:async()=>({changed:true})},references:async sources=>links.push(sources),
+    send:e=>{if(e.type==='session.commentary.append')sent.push(e.content);},
+    answer:async()=>{await new Promise(resolve=>setTimeout(resolve,3000));
+      return {text:'The curator.',sources:[{resource:'guide',documentId:'page'}]};}});
+  t.after(live.cancel);
+  for(const [i,delta] of ['I can check.', '   '].entries()){
+    live.hear({type:'session.input_transcript.delta',delta:'Who reviews?',start_ms:i*5000,end_ms:i*5000+500});
+    const read=live.delegate({delegation:{id:String(i),target:'client'}});
+    await tick(0);
+    live.delivered({delta});
+    await tick(3000);await read;
+  }
+  assert.deepEqual(sent,['The curator.','Let me check that for you.','The curator.']);
+  assert.equal(links.length,2);
+});
 test('the final pause credits elapsed caption stability and a late correction resets it',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const calls=[];
@@ -92,19 +112,34 @@ test('the final pause credits elapsed caption stability and a late correction re
   assert.equal(calls.length,2);
 });
 test('acoustic interruption stops a pending delegation before revised words arrive',async()=>{
-  const sent=[];
+  const sent=[],questions=[];
   let finish,entered;
   const ready=new Promise(resolve=>{entered=resolve;});
   const live=voiceLookup({bot:'pause',store:{update:async()=>({changed:true})},available:()=>true,
     logger:{},scopeNow:()=>({revision:'r'}),references:async()=>sent.push('links'),
-    send:e=>sent.push(e.type),answer:async()=>{entered();return new Promise(r=>{finish=r;});}});
-  live.hear({type:'session.input_transcript.delta',delta:'Who reviews?',start_ms:0,end_ms:500});
-  const read=live.delegate({delegation:{target:'client',id:'one'}});
+    send:e=>sent.push(e.type),answer:async({question})=>{
+      questions.push(question);
+      if(questions.length>1)return {text:'Latest.',sources:[{resource:'shared',documentId:'page'}]};
+      entered();return new Promise(r=>{finish=r;});
+    }});
+  const hear=(delta,start_ms)=>live.hear({type:'session.input_transcript.delta',delta,start_ms,end_ms:start_ms+500});
+  const request=id=>live.delegate({delegation:{target:'client',id}});
+  hear('Who reviews?',0);
+  const read=request('one');
   await ready;
   live.resume();
+  hear('   ',500);hear('?',1000);
+  await request('late');
   finish({text:'Superseded.',sources:[{resource:'shared',documentId:'page'}]});
   await read;
   assert.deepEqual(sent,['session.thinking.append']);
+  live.cancel();
+  await request('cancelled');
+  hear('When is the review?',4000);
+  await request('late');
+  await request('new');
+  assert.deepEqual(questions,['Who reviews?','When is the review?']);
+  assert.deepEqual(sent,['session.thinking.append','session.thinking.append','session.commentary.append','links']);
 });
 test('rolling ASR after the acoustic pause leaves capacity for the next direct questions',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
