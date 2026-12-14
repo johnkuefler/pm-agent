@@ -2568,6 +2568,8 @@ const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: a
 
 const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
+const timeBilling = require('./src/surfaces/slack/time-billing').timeBilling({access:collaboration.access,
+  store:collaboration.store,get:twApiGet,send:twApiSend,financial:containsFinancialContent});
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
   access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
 require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
@@ -3640,7 +3642,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
-  const privateReply = await collaboration.personal.prepare(event, sourceAttestation)
+  const privateReply = await timeBilling.inbound(event,sourceAttestation)
+    ?? await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
       collaboration.personal.profile(sourceAttestation),await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS),FINANCIAL_PATTERNS)
     ?? (await collaboration.guide(body,sourceAttestation) ? '' : null)
@@ -3992,6 +3995,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     // Web search is attached only to direct operational turns.
     if (attachLiveTools && isDirect) toolDefs.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 3 });
     if (attachLiveTools && teamworkEnabled() && !calendarEdit) {
+      if (channelType==='im') timeBilling.attach(toolDefs,toolExecutors,sourceAttestation);
       for (const t of TEAMWORK_TOOLS) {
         if (TW_WRITE.has(t.definition.name) && !isDirect) continue;
         toolDefs.push(t.definition); toolExecutors[t.definition.name] = t.execute;
@@ -4003,6 +4007,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       const intake = buildTaskIntake({ channel, thread: isDM ? null : threadTs, user,
         identity: requesterIdentity, get: twApiGet, send: twApiSend, loadMarkers, mutateMarkers });
       tail += '\n\n' + intake.prompt;
+      if (toolExecutors.teamwork_preview_time_billing) tail += '\nFor changing existing time logs to billable or non-billable, use teamwork_preview_time_billing. Only the sender can confirm the exact review in this DM.';
       for (const t of intake.tools) {
         if (!toolDefs.some(d => d.name === t.definition.name)) toolDefs.push(t.definition);
         toolExecutors[t.definition.name] = t.execute;
@@ -4278,7 +4283,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const candidateForGuard = candidateSegments.join('\n');
     const actionExecutionRecords = operationStore.actionExecutionsById(actionExecutionIds);
     const taskReceipt = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, taskResults);
-    reply = taskReceipt || candidateForGuard;
+    reply = taskReceipt || timeBilling.review(sourceAttestation) || candidateForGuard;
     if (taskReceipt && channelType==='im') reply += await require('./src/runtime/brain/social/deadlines').deadlineNote({
       source:sourceAttestation,text,access:collaboration.access,get:twApiGet,history,decision,results:taskResults });
     if (!financialApproved && containsFinancialContent(reply)) {

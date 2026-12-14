@@ -1,0 +1,133 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {createHmac} = require('node:crypto');
+const {verifySlackRequest} = require('../../src/runtime/source-attestation');
+const {timeBilling} = require('../../src/surfaces/slack/time-billing');
+
+const all = {project_id:8,scope:'project',billable:true};
+function fixture() {
+  const logs = [1,2,3].map(id=>({id,projectId:8,userId:id===2?20:10,minutes:20,updatedAt:'1',isLocked:false,
+    deleted:false,verified:false,projectBillingInvoiceId:null,projectBillingInvoice:null,
+    isBillable:id===3,billable:id===3,description:'private',costRate:42}));
+  const state = {id:10,time:0,logs,admin:true,writes:[],permissions:{active:true,canAccess:true,isArchived:false,
+    inOwnerCompany:true,viewTime:true,addTime:true,viewAllTimeLogs:true}};
+  const records = new Map();
+  const store = {update: async (key,fn)=>{
+    const value=fn(records.get(key));
+    if (value) records.set(key,value);
+    return {changed:!!value,value};
+  }};
+  const get = async url=>{
+    if (url.includes('/people/')) return {person:{id:state.id,isAdmin:state.admin},
+      included:{projectPermissions:{[state.id]:state.permissions}}};
+    if (url.endsWith('/projects/8.json')) return {project:{name:'Learn',id:8,status:'active'}};
+    if (url.includes('/time.json?')) {
+      const i=Number(new URL(url,'https://teamwork.test').searchParams.get('page'))-1;
+      return {timelogs:logs.slice(i*2,i*2+2),meta:{page:{pageOffset:i,hasMore:(i+1)*2<logs.length,count:logs.length+(state.partial?1:0)}}};
+    }
+    return {timelog:{...logs.find(t=>url==='/projects/api/v3/time/'+t.id+'.json')}};
+  };
+  const send = async (method,url,body)=>{
+    state.writes.push({method,url,body});
+    const t=logs.find(t=>url==='/projects/api/v3/time/'+t.id+'.json');
+    if (t.id===state.ignore) return;
+    t.billable=t.isBillable=body.timelog.isBillable;
+    if (state.timeout) throw Error('timeout');
+  };
+  const api = timeBilling({store,get,send,now:()=>state.time,financial:()=>false,
+    access:{verifiedStaff:async()=>state.id?[{person:{id:state.id}}]:null}});
+  let n=0;
+  async function dm(text,override={},tamper=false) {
+    const event={type:'message',channel_type:'im',channel:'D1',user:'U1',ts:'1783960200.'+(100+n++),text,...override};
+    const body={type:'event_callback',event_id:'Ev'+n,team_id:'T1',event_time:1783960200,event};
+    const rawBody=Buffer.from(JSON.stringify(body)), timestamp='1783960200', signingSecret='unit-test';
+    const signature='v0='+createHmac('sha256',signingSecret).update('v0:'+timestamp+':').update(rawBody).digest('hex');
+    const {attestation:source}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret,now:new Date('2026-07-13T16:30:00Z')});
+    const result=await api.inbound(tamper?{...event,text:'edited'}:event,source);
+    const defs=[],exec={};
+    api.attach(defs,exec,source);
+    return {result,defs,async propose(input) {
+      await exec.teamwork_preview_time_billing(input);
+      return api.review(source);
+    }};
+  }
+  const preview=async(input=all)=>(await dm('Please change the billing flag')).propose(input);
+  const confirm=async(code,override)=>(await dm(code,override)).result;
+  return Object.assign(state,{preview,confirm,dm});
+}
+const code = review=>review.match(/Confirm time [0-9a-f]{12}/)?.[0];
+
+test('review across pages is read only, signed, scoped, single-use and has no financial or log details',async()=>{
+  const f=fixture();
+  const review=await f.preview();
+  assert.match(review,/mark 2 time entries billable/);
+  assert.doesNotMatch(review,/private|42|costRate/);
+  const c=code(review);
+  assert.ok(c);
+  for (const o of [{user:'U2'},{channel:'D2'},{channel_type:'channel'},{bot_id:'B'},{subtype:'message_changed'}]) await f.confirm(c,o);
+  for (const txt of ['yes','no','quote '+c,c+' please']) await f.confirm(txt);
+  assert.equal(f.writes.length,0);
+  const results=await Promise.all([f.confirm(c),f.confirm(c)]);
+  assert.equal(results.filter(r=>r.includes('verified 2 of 2')).length,1);
+  assert.deepEqual(f.writes,[1,2].map(id=>({method:'patch',url:'/projects/api/v3/time/'+id+'.json',body:{timelog:{isBillable:true}}})));
+  assert.match(await f.preview(),/3 already billable/);
+});
+test('only original signed DMs receive the preview tool',async()=>{
+  const f=fixture();
+  for (const o of [{channel_type:'mpim'},{channel:'C1'},{app_id:'A'},{subtype:'message_changed'}])
+    assert.equal((await f.dm('request',o)).defs.length,0);
+  assert.equal((await f.dm('request',{},true)).defs.length,0);
+});
+test('staff can change their own entries but cannot expand scope or see other staff logs',async()=>{
+  const f=fixture();
+  f.admin=false;
+  assert.equal(code(await f.preview()),undefined);
+  assert.equal(code(await f.preview({...all,scope:'entries',entry_ids:[2]})),undefined);
+  await f.confirm(code(await f.preview({...all,scope:'mine'})));
+  assert.equal(f.writes.length,1);
+  assert.match(f.writes[0].url,/\/1.json$/);
+  assert.match(await f.confirm(code(await f.preview({...all,scope:'entries',entry_ids:[1],billable:false}))),/non-billable/);
+  assert.equal(f.logs[0].isBillable,false);
+});
+test('only editable time entries are proposed and explicit filters never widen',async()=>{
+  const f=fixture();
+  for(const patch of [{verified:true},{projectBillingInvoiceId:99},{isLocked:true},{deleted:true},{isLocked:undefined},{billable:true}]) {
+    const before={...f.logs[0]};
+    Object.assign(f.logs[0],patch);
+    assert.match(await f.preview(),/1 protected[\s\S]*mark 1 time entry/);
+    f.logs[0]=before;
+  }
+  for(const patch of [{scope:'entries',entry_ids:[4]},{scope:'entries'},{entry_ids:[1]},{date:'yesterday'},{billable:'true'},{project_id:'8'}])
+    assert.equal(code(await f.preview({...all,...patch})),undefined);
+  f.partial=true;
+  assert.equal(code(await f.preview()),undefined);
+});
+test('expiry, replaced proposals, revoked access and changed identities prevent writes',async()=>{
+  for(const patch of [{id:null},{id:30},{admin:false},{permissions:{}},{time:600001},{replace:true}]) {
+    const f=fixture(), c=code(await f.preview());
+    Object.assign(f,patch);
+    if (patch.replace) await f.preview({...all,billable:false});
+    await f.confirm(c);
+    assert.equal(f.writes.length,0);
+  }
+});
+test('changed, locked, moved and newly added logs never join an approved batch',async()=>{
+  for(const changes of [{isLocked:true},{updatedAt:'2'},{userId:4},{projectId:9},{minutes:2}]) {
+    const f=fixture(), c=code(await f.preview());
+    Object.assign(f.logs[0],changes);
+    f.logs.push({...f.logs[1],id:4});
+    assert.match(await f.confirm(c),/verified 1 of 2.*skipped 1/);
+    assert.equal(f.writes.length,1);
+  }
+});
+test('project admins can review all, timeouts are reconciled, silent failure is reported',async()=>{
+  const f=fixture();
+  f.admin=false;
+  f.permissions.projectAdministrator=true;
+  f.ignore=1;
+  f.timeout=true;
+  assert.match(await f.confirm(code(await f.preview())),/verified 1 of 2.*verify 1/);
+  assert.equal(f.writes.length,2);
+});
