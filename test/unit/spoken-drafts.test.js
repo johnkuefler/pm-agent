@@ -318,6 +318,12 @@ test('only complete, reviewed and eligible previews can be reused',async()=>{
     assert.equal((await run(changes)).kind,undefined);
   }
   assert.equal((await run({},'max_tokens')).kind,undefined);
+  const change={draft:"Still pending, we'll deliver soon.",unsupported:["we'll deliver soon"]};
+  assert.equal((await run(change)).text,'Still pending.');
+  assert.equal((await run({...change,line:'Still pending, expect it soon.'})).kind,undefined);
+  assert.equal((await run({...change,line:change.draft})).kind,undefined);
+  assert.equal((await run({...change,kind:'recall'})).kind,undefined);
+  assert.equal((await run({...change,unsupported:['pending','pending']})).kind,undefined);
 });
 
 test('a change in access before the scheduled preview prevents any request',async t=>{
