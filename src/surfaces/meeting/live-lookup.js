@@ -54,7 +54,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const excerpts=discussion();
     if(excerpts.length>6000)return;
     const controller=new AbortController();
-    const guard=AbortSignal.any([signal,controller.signal,AbortSignal.timeout(2300)]);
+    const guard=AbortSignal.any([signal,controller.signal,AbortSignal.timeout(4000)]);
     const turns=historyRevision===revision ? history : [];
     const meta={...context(),preview:true};
     const result=Promise.resolve().then(()=>{
