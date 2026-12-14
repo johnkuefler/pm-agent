@@ -428,7 +428,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       // The request ends here. An unavailable result cannot schedule work or
       // use a different client's catalog as evidence for a spoken answer.
       if (spoken && !organization && result.kind === 'unavailable' && !ids.length) {
-        return {text:'I couldn’t verify that from the records shared with this call. Try asking me in your Slack DM.',sources:[]};
+        return {text:'I couldn’t verify that from the records shared with this call.',sources:[]};
       }
       const citedText = ids.map(id => evidence[id - 1]).join('\n');
       const quotes = [...result.answer.matchAll(/["“]([^"”\n]{4,})["”]/g)].map(match => normalize(match[1]));
