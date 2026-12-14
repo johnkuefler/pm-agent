@@ -223,6 +223,7 @@ test('an unavailable spoken lookup ends cleanly without naming an unrelated proj
   assert.deepEqual(result.sources,[]);
   assert.doesNotMatch(result.text,/Oak|keep looking/);
   assert.match(result.text,/shared with this call/);
+  assert.doesNotMatch(result.text,/Slack DM/);
 });
 test('a roundup follows a wiki lead in the first turn and rechecks the same evidence for a citation',async()=>{
   const f=fixture();
@@ -510,6 +511,33 @@ test('independent spoken site searches overlap, preserve citation order and stay
   assert.deepEqual(searches,['brief','plan']);
 });
 
+test('a direct attribution check uses participant evidence once, even after an unrelated document',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  let decision;
+  const sent=[],reads=[],checks=[];
+  const live=voiceLookup({bot:'attribution',direct:true,available:()=>true,scopeNow:()=>({revision:'r'}),
+    logger:{},store:{update:async()=>({changed:true})},appraisal:()=>decision,settleMs:30000,
+    send:e=>sent.push(e),answer:async({question})=>{reads.push(question);return {text:'Prepare a deck.',sources:[]};},
+    discussion:()=>'Participant: We need one more day.',
+    recap:async(q,lines)=>{checks.push([q,lines]);return {text:'You said one more day.',sources:[]};}});
+  t.after(live.cancel);
+  const turn=async(delta,at,move,route,detail)=>{
+    live.hear({type:'session.input_transcript.delta',delta,start_ms:at,end_ms:at+500});
+    decision={move,route,detail,focus:'current'};
+    live.classified(decision);
+    t.mock.timers.tick(1);await new Promise(setImmediate);
+  };
+  await turn('What does the handbook say?',0,'work','knowledge','ordinary');
+  live.delivered({delta:'Prepare a deck.'});
+  await turn('Did I give you a date? What were my words?',4000,'recall','this_meeting','verify');
+  await live.delegate({delegation:{id:'same',target:'client'}});
+  await turn('Give me a second',8000,'pause','this_meeting','verify');
+  t.mock.timers.tick(31000);await new Promise(setImmediate);
+  assert.deepEqual(reads,['What does the handbook say?']);
+  assert.deepEqual(checks,[['Did I give you a date? What were my words?','Participant: We need one more day.']]);
+  assert.deepEqual(sent.filter(e=>e.type==='session.commentary.append').map(e=>e.content),
+    ['Prepare a deck.','You said one more day.']);
+});
 test('a complete direct lookup starts on classification, and resumed speech prevents delivery',async()=>{
   for(const resume of [false,true]){
     let decision={route:'knowledge',move:'work',focus:'current',detail:'ordinary'};

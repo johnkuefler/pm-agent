@@ -22,8 +22,10 @@ const financial = text => text.includes('confidential budget');
 test('unmute includes only eligible finalized words heard by the current audience', () => {
   const session = { transcript: [row('early', 1), row('eligible', 7), row('confidential budget', 8),
     row('unknown speaker', 9, 2), row('another meeting', 10, 1, 'other'),
-    { ...row('own playback', 11), speaker: 'Nora (AI assistant)' }] };
-  const allowed = id => id === 1;
+    { ...row('own playback', 11), speaker: 'Nora (AI assistant)' },
+    { ...row('own playback with a human label', 12), is_assistant: true },
+    row('own playback with a reserved id', 13, 2147483647)] };
+  const allowed = id => id === 1 || id === 2147483647;
   assert.equal(liveDiscussion(session, financial, allowed), '');
   participant(session, 'join', 5);
   participant(session, 'speech_on', 10);

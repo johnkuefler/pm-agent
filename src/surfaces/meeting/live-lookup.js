@@ -98,7 +98,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     if(awaitingWords || !words || !available() || decision!==appraisal?.())return;
     preface=decision.detail==='preface';
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
-    if(['close','pause','listen','celebrate','chat','recall'].includes(decision.move)){
+    const checkWords=decision.route==='this_meeting' && isDirect();
+    if(['close','pause','listen','celebrate','chat'].includes(decision.move) || (decision.move==='recall' && !checkWords)){
       clearTimeout(timer);
       return;
     }
@@ -114,7 +115,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     // The classifier has already established a complete question or a
     // follow-up anchored to this audience. Playback still waits for the floor.
     const sharedRead=!local && decision.route!=='roundup';
-    const ready=sharedRead && !preface && (decision.focus==='current' || decision.route==='followup');
+    const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup') ||
+      local && isDirect() && decision.route==='this_meeting');
     clearTimeout(timer);
     timer=setTimeout(()=>{
       if(turnDelivery||decision!==appraisal?.()||!available()||(!local&&!isDirect())||
@@ -180,7 +182,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       return;
     }
     // The server owns the acknowledgment so quick reads can go straight to the answer.
-    append('session.thinking.append', '');
+    append('session.thinking.append', isDiscussion
+      ? 'Checking participant words. Wait for the transcript result before answering. Exclude your own suggested wording.'
+      : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
@@ -217,7 +221,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (signal.aborted || !current() || !allowed()) return;
       // A delayed chat receipt must never hold the spoken answer hostage.
       if (isDiscussion) append('session.thinking.append',
-        'The following is the completed answer about the ongoing call. Deliver it once and finish the turn. The requester asked about the participants, not about your own speech. Do not add commentary about your mute history or transcript access.');
+        'This is the checked participant transcript answer. Say it once as supplied. Do not add your own drafts, inferences or comments on transcript access.');
       let sourceCue;
       if (result.sources.length) {
         // Keep provider-initiated follow-ups grounded even before a fresh
@@ -261,7 +265,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         status = 'unavailable';
         failure = signal.aborted ? 'deadline' : 'reader';
         history = [...history.slice(-3), { question, sources: [] }];
-        say('I could not verify that from the records shared with this call. Try asking me in your Slack DM.');
+        say('I could not verify that from the records shared with this call.');
       }
     } finally {
       clearTimeout(progressTimer);
