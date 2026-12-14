@@ -173,9 +173,12 @@ function createGptLiveMeetingRelay({
     const updateDelivery = content => provider.send(JSON.stringify({ type: 'session.instructions.append',
       delegation_id: null, event_id: crypto.randomUUID(), content }));
     const appraisal = access?.mode === 'conversation' && appraise ? createMeetingAppraisal({
-      classify: input => appraise({ ...input, apiKey,context:bridge?.context?.() }),
+      classify: input => {
+        if(session.direct)bridge?.prepare?.(input.signal);
+        return appraise({ ...input, apiKey,context:bridge?.context?.() });
+      },
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
-      acoustic:true, settleMs:65, captionMs:session.direct ? 300 : 420,
+      acoustic:true, settleMs:65, captionMs:session.direct ? 180 : 420,
       onDecision: result => {
         if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
         bridge?.classified?.(result);

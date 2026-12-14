@@ -13,11 +13,12 @@ function room(t){
     direct:()=>state.direct,available:()=>state.available,canLookup:()=>state.grant,logger:{},
     onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
     appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
-    financial:s=>s.includes('restricted'),discussion:()=>'Only authorized participant remarks',
+    financial:s=>s.includes('restricted'),discussion:()=>state.excerpts||'Only authorized participant remarks',
     send:e=>{if(e.type==='session.commentary.append')state.lines.push(e.content);},
     answer:async o=>{state.reads.push(o);return {text:'Document answer.',sources:[]};},
     recap:async(q,excerpts,history,signal,context)=>{
       state.checks.push({q,excerpts,history,signal,context});
+      if(context.preview)return state.candidate;
       await state.block;
       return {text:context.compose?'The draft.':'The correction.',sources:[]};
     }});
@@ -52,6 +53,64 @@ for(const provider of [false,true])test('an indirect correction after a native a
   assert.equal(state.reads.length,0);
   assert.equal(state.checks[0].context.previousQuestion,'Did they agree?');
   assert.equal(state.checks[0].context.lastReply,'We have no approval.');
+});
+
+for(const provider of [true,false])test('a prepared answer waits for the final AI decision, provider first '+provider,async t=>{
+  const {input,state,bridge,decide,tick}=room(t);
+  input('What did I correct?');
+  state.candidate={kind:'recall',text:'The earlier wording.',sources:[]};
+  bridge.prepare(new AbortController().signal);
+  await tick();
+  assert.equal(state.checks.length,1);
+  assert.deepEqual(state.lines,[]);
+  const event={delegation:{id:'voice',target:'client'}};
+  if(provider){
+    state.decision={route:'this_meeting',move:'work'};
+    await bridge.delegate(event);
+  }
+  await decide('this_meeting');
+  await bridge.delegate(event);
+  assert.deepEqual(state.lines,['The earlier wording.']);
+  assert.equal(state.checks.length,1);
+  assert.equal(state.reads.length,0);
+});
+
+for(const change of ['type','source','audience','input','late evidence','timeout','restricted','cancel','group','mute','no speech','lookup']){
+  test('an early edit cannot bypass the normal checks: '+change,async t=>{
+    const {input,state,bridge,decide,tick}=room(t);
+    const assessment=new AbortController();
+    input('Can you word that differently?');
+    state.candidate={kind:'compose',text:'Unconfirmed.',sources:[]};
+    bridge.prepare(assessment.signal);
+    await tick();
+    if(change==='type')state.candidate.kind='recall';
+    if(change==='source')state.candidate.sources.push('private');
+    if(change==='audience')state.revision='B';
+    if(change==='input')input('Change the meaning.');
+    if(change==='late evidence')state.excerpts='A delayed correction.';
+    if(change==='timeout')assessment.abort();
+    if(change==='restricted')state.candidate.text='restricted';
+    if(change==='cancel')bridge.cancel();
+    if(change==='group')state.direct=false;
+    if(change==='mute')state.available=false;
+    state.grant=true;
+    if(change==='no speech')await decide('general','close');
+    else if(change==='lookup')await decide('knowledge','work',{sources:['confluence']});
+    else await decide('general','compose');
+    const fallback=['type','source','input','late evidence','timeout','restricted'].includes(change);
+    assert.deepEqual(state.lines,change==='lookup'?['Document answer.']:fallback?['The draft.']:[]);
+    if(change==='input'||change==='cancel')assert.equal(state.checks[0].signal.aborted,true);
+  });
+}
+test('explicitly restricted, muted, group and oversized turns never start an early read',async t=>{
+  const {input,state,bridge,tick}=room(t);
+  const prepare=()=>bridge.prepare(new AbortController().signal);
+  input('restricted');prepare();
+  input('Write this.');state.available=false;prepare();
+  state.available=true;state.direct=false;prepare();
+  state.direct=true;state.excerpts='x'.repeat(9000);prepare();
+  await tick();
+  assert.deepEqual(state.checks,[]);
 });
 
 test('wording, revision and decision check retain the scoped original request across intervening turns',async t=>{
@@ -230,6 +289,30 @@ test('a native answer wins when a matching delegation is late', async t=>{
   assert.equal(bridge.waitingForLine(),false);
   assert.equal(state.checks.length,0);
   assert.deepEqual(state.lines,[]);
+});
+
+test('only complete, reviewed and eligible previews can be reused',async()=>{
+  const run=async(overrides={},stop_reason='end_turn')=>answerDiscussion('Reword this.','',[],AbortSignal.timeout(1000),
+    s=>s.includes('protected'),{preview:true},async(url,body)=>{
+      assert.ok(body.output_config.format.schema.required.includes('kind'));
+      assert.equal(body.tools,undefined);
+      const result={kind:'compose',line:'Still pending.',draft:'Still pending.',unsupported:[],...overrides};
+      return {data:{stop_reason,content:[{type:'text',text:JSON.stringify(result)}]}};
+    });
+  assert.deepEqual(await run(),{kind:'compose',text:'Still pending.',sources:[]});
+  for(const changes of [{kind:'skip'},{unsupported:['promise']},{draft:''},{line:'protected'},{line:''}]){
+    assert.equal((await run(changes)).kind,undefined);
+  }
+  assert.equal((await run({},'max_tokens')).kind,undefined);
+});
+
+test('a change in access before the scheduled preview prevents any request',async t=>{
+  const {input,state,bridge,tick}=room(t);
+  input('What did I say?');
+  bridge.prepare(new AbortController().signal);
+  state.revision='B';
+  await tick();
+  assert.deepEqual(state.checks,[]);
 });
 
 test('only the edited line can reach voice, never the unsupported draft or an incomplete response',async()=>{
