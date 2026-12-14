@@ -2568,8 +2568,7 @@ const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: a
 
 const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
-const timeBilling = require('./src/surfaces/slack/time-billing').timeBilling({access:collaboration.access,
-  store:collaboration.store,get:twApiGet,send:twApiSend,financial:containsFinancialContent});
+const {timeBilling} = collaboration;
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
   access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
 require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
@@ -3995,7 +3994,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     // Web search is attached only to direct operational turns.
     if (attachLiveTools && isDirect) toolDefs.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 3 });
     if (attachLiveTools && teamworkEnabled() && !calendarEdit) {
-      if (channelType==='im') timeBilling.attach(toolDefs,toolExecutors,sourceAttestation);
+      timeBilling.attach(toolDefs,toolExecutors,sourceAttestation);
       for (const t of TEAMWORK_TOOLS) {
         if (TW_WRITE.has(t.definition.name) && !isDirect) continue;
         toolDefs.push(t.definition); toolExecutors[t.definition.name] = t.execute;
@@ -4007,7 +4006,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       const intake = buildTaskIntake({ channel, thread: isDM ? null : threadTs, user,
         identity: requesterIdentity, get: twApiGet, send: twApiSend, loadMarkers, mutateMarkers });
       tail += '\n\n' + intake.prompt;
-      if (toolExecutors.teamwork_preview_time_billing) tail += '\nFor changing existing time logs to billable or non-billable, use teamwork_preview_time_billing. Only the sender can confirm the exact review in this DM.';
+      if (toolExecutors.teamwork_preview_time_billing) tail += '\nFor changing existing time logs to billable or non-billable, use teamwork_preview_time_billing. Only the requester can confirm the private review. In a channel use the same tool and leave the details private.';
       for (const t of intake.tools) {
         if (!toolDefs.some(d => d.name === t.definition.name)) toolDefs.push(t.definition);
         toolExecutors[t.definition.name] = t.execute;

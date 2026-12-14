@@ -20,8 +20,8 @@ function fixture() {
     return {changed:!!value,value};
   }};
   const get = async url=>{
-    if (url.includes('/people/')) return {person:{id:state.id,isAdmin:state.admin},
-      included:{projectPermissions:{[state.id]:state.permissions}}};
+    if (url.includes('/people/')) return {person:{id:state.id,isAdmin:state.site===true},
+      included:{projectPermissions:{[state.id]:{projectAdministrator:state.admin,...state.permissions}}}};
     if (url.endsWith('/projects/8.json')) return {project:{name:'Learn',id:8,status:'active'}};
     if (url.includes('/time.json?')) {
       const i=Number(new URL(url,'https://teamwork.test').searchParams.get('page'))-1;
@@ -31,12 +31,23 @@ function fixture() {
   };
   const send = async (method,url,body)=>{
     state.writes.push({method,url,body});
+    if (method==='put') {
+      for (const row of logs) if (row.id!==state.ignore) row.isBillable=row.billable=body.isBillable;
+      return;
+    }
+    if (state.conflict) throw {response:{data:{errors:[{code:'TIME_APPROVAL_APPROVED'}]}}};
     const t=logs.find(t=>url==='/projects/api/v3/time/'+t.id+'.json');
     if (t.id===state.ignore) return;
     t.billable=t.isBillable=body.timelog.isBillable;
     if (state.timeout) throw Error('timeout');
   };
-  const api = timeBilling({store,get,send,now:()=>state.time,financial:()=>false,
+  state.notices=[]; state.posts=[];
+  const api = timeBilling({store,get,send,botId:()=>'UNORA',
+    slack:async(method,payload)=>{
+      assert.equal(method,'chat.postEphemeral');
+      if(state.fail)throw Error('unavailable');
+      state.notices.push(payload);
+    },post:async(ctx,text)=>state.posts.push(text),now:()=>state.time,financial:()=>false,
     access:{verifiedStaff:async()=>state.id?[{person:{id:state.id}}]:null}});
   let n=0;
   async function dm(text,override={},tamper=false) {
@@ -55,7 +66,7 @@ function fixture() {
   }
   const preview=async(input=all)=>(await dm('Please change the billing flag')).propose(input);
   const confirm=async(code,override)=>(await dm(code,override)).result;
-  return Object.assign(state,{preview,confirm,dm});
+  return Object.assign(state,{preview,confirm,dm,button:api.button});
 }
 const code = review=>review.match(/Confirm time [0-9a-f]{12}/)?.[0];
 
@@ -74,7 +85,7 @@ test('review across pages is read only, signed, scoped, single-use and has no fi
   assert.deepEqual(f.writes,[1,2].map(id=>({method:'patch',url:'/projects/api/v3/time/'+id+'.json',body:{timelog:{isBillable:true}}})));
   assert.match(await f.preview(),/3 already billable/);
 });
-test('only original signed DMs receive the preview tool',async()=>{
+test('unsigned, tampered and non-DM messages cannot use the DM preview path',async()=>{
   const f=fixture();
   for (const o of [{channel_type:'mpim'},{channel:'C1'},{app_id:'A'},{subtype:'message_changed'}])
     assert.equal((await f.dm('request',o)).defs.length,0);
@@ -130,4 +141,83 @@ test('project admins can review all, timeouts are reconciled, silent failure is 
   f.timeout=true;
   assert.match(await f.confirm(code(await f.preview())),/verified 1 of 2.*verify 1/);
   assert.equal(f.writes.length,2);
+});
+
+const mention={type:'app_mention',channel:'C1',channel_type:undefined};
+test('a signed channel mention keeps the review private and the button is bound to one requester',async()=>{
+  const f=fixture();
+  f.site=true;
+  const turn=await f.dm('<@UNORA> change all the logs on Learn',mention);
+  const publicReply=await turn.propose(all);
+  assert.match(publicReply,/private review/);
+  assert.doesNotMatch(publicReply,/Learn|Confirm time|project 8/);
+  assert.equal(f.notices.length,1);
+  const notice=f.notices[0];
+  assert.equal(notice.channel,'C1');
+  assert.equal(notice.user,'U1');
+  assert.match(notice.text,/Learn.*project 8/);
+  const action={...notice.blocks[1].elements[0],action_ts:'1783960201.2100'};
+  const payload={actions:[action],channel:{id:'C1'},team:{id:'T1'},user:{id:'U1'}};
+  for(const change of [{channel:{id:'C3'}},{team:{id:'T2'}},{user:{id:'U2'}}])await f.button({...payload,...change});
+  await f.confirm(code(notice.text));
+  assert.equal(f.writes.length,0);
+  await Promise.all([f.button(payload),f.button(payload)]);
+  assert.deepEqual(f.writes,[{method:'put',url:'/time_entries.json',body:{projectId:'8',isBillable:true,
+    invoicedType:'noninvoiced',billableType:'nonbillable'}}]);
+  assert.equal(f.posts.length,1);
+  assert.doesNotMatch(f.posts[0],/Learn|project 8|2 of 2/);
+  assert.ok(f.notices.some(n=>n.text.includes('verified 2 of 2')));
+});
+test('channel code works for the original sender, never on casual, edited, duplicate or forged events',async()=>{
+  const f=fixture();
+  for (const o of [{type:'message'},{channel_type:'mpim'},{bot_id:'B'},{subtype:'message_changed'}])
+    assert.equal((await f.dm('<@UNORA> test',{...mention,...o})).defs.length,0);
+  assert.equal((await f.dm('no tag',mention)).defs.length,0);
+  assert.equal((await f.dm('<@UNORA> request',mention,true)).defs.length,0);
+  await (await f.dm('<@UNORA> update',mention)).propose(all);
+  const text='<@UNORA> '+code(f.notices[0].text);
+  await f.dm(text,{...mention,user:'U2'});
+  assert.equal(f.writes.length,0);
+  assert.match((await f.dm(text,mention)).result,/verified/);
+  assert.equal(f.writes.length,2);
+});
+test('changed project scope or loss of site admin prevents filter-based changes',async()=>{
+  for(const change of ['added','removed','edit','locked','permissions','missingPage']){
+    const f=fixture(); f.site=true;
+    const c=code(await f.preview());
+    if(change==='added')f.logs.push({...f.logs[0],id:4});
+    if(change==='removed')f.logs.shift();
+    if(change==='edit')f.logs[1].minutes++;
+    if(change==='locked')f.logs[1].isLocked=true;
+    if(change==='permissions')f.site=false;
+    if(change==='missingPage')f.partial=true;
+    await f.confirm(c);
+    assert.equal(f.writes.length,0,change);
+  }
+});
+test('never bulk edit selected IDs, mine, or a project with restricted changes',async()=>{
+  for(const patch of [{scope:'entries',entry_ids:[1]},{scope:'mine'},{}]){
+    const f=fixture(); f.site=true;
+    if (!patch.scope)f.logs[1].projectBillingInvoiceId=7;
+    const c=code(await f.preview({...all,...patch}));
+    await f.confirm(c);
+    assert.equal(f.writes.length,1);
+    assert.equal(f.writes[0].method,'patch');
+  }
+});
+test('approval conflicts are distinct from an unknown update and bulk readback is mandatory',async()=>{
+  const f=fixture();f.conflict=true;
+  assert.match(await f.confirm(code(await f.preview())),/blocked 2 in approved timesheets/);
+  f.site=true;
+  f.ignore=3;
+  const result=await f.confirm(code(await f.preview({...all,billable:false})));
+  assert.equal(f.writes.at(-1).body.billableType,'billable');
+  assert.match(result,/verified 0 of 1/);
+});
+test('private delivery failure never leaks a review or makes an edit',async()=>{
+  const f=fixture();f.fail=true;
+  const result=await (await f.dm('<@UNORA> mark billable',mention)).propose(all);
+  assert.match(result,/DM me/);
+  assert.doesNotMatch(result,/Learn|Confirm time/);
+  assert.equal(f.writes.length,0);
 });
