@@ -68,6 +68,42 @@ test('a trailing word in direct conversation arrives before the unpunctuated fin
   floor.input(packet(0,100));
   assert.deepEqual(phases,[false,true]);
 });
+for (const path of ['checked','native','deadline','interrupted','stalled']) {
+  test('early voice stays paired with its caption across a pending AI decision: '+path,()=>{
+    let clock=100,reviewing=true,waiting=false,withheld=false;
+    const sent=[],first={type:'session.output_transcript.delta',delta:'Opening'},
+      audio={type:'session.output_audio.delta',delta:packet(750)};
+    const floor=createVoiceFloor({direct:true,current:()=>true,send:e=>sent.push(e),
+      now:()=>clock,reviewing:()=>reviewing,waitingForLine:audible=>{
+        if(audible && waiting)withheld=true;
+        return waiting;
+      }});
+    floor.input(packet(900));floor.hear('An ordinary question');
+    floor.output(first);
+    floor.input(packet(0,1080));floor.output(audio);
+    assert.deepEqual(sent,[]);
+    if(path==='interrupted') {
+      floor.input(packet(900,160));reviewing=false;floor.input(packet(0,1100));
+      assert.deepEqual(sent,[]);return;
+    }
+    if(path==='native')reviewing=false;
+    if(path==='deadline')floor.input(packet(0,1520));
+    if(path==='checked') {
+      waiting=true;
+      floor.input(packet(0));assert.equal(withheld,true);
+      waiting=false;
+    }
+    if(path==='checked'||path==='stalled'){
+      floor.submitted('Final');clock+=500;floor.input(packet(0));
+      const next={...first,delta:'Final'};
+      floor.output(next);floor.output(audio);
+      assert.deepEqual(sent,[next,audio]);return;
+    }
+    floor.input(packet(0));floor.input(packet(0));
+    assert.deepEqual(sent,[first,audio]);
+  });
+}
+
 test('a caller resuming after a thinking pause invalidates the tentative opening', () => {
   const sent = [];
   let detail='thinking';

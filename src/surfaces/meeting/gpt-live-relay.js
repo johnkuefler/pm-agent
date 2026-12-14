@@ -186,12 +186,15 @@ function createGptLiveMeetingRelay({
     const captions = createPlaybackCaptions({ session, current });
     session.flushPlaybackCaptions = captions.flush;
     const floor = createVoiceFloor({ current, direct:session.direct===true, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
-      waitingForLine:()=>bridge?.waitingForLine?.(),
+      waitingForLine:audible=>bridge?.waitingForLine?.(audible),
+      reviewing:()=>bridge && appraisal?.reviewing(),
       onTiming:timing=>logger.info?.('Meeting first audio '+botId+' '+JSON.stringify(timing)),
       send: (event, audible) => client.send(JSON.stringify(captions.release(event, audible))),
       resume:fresh=>{appraisal?.resume(fresh);bridge?.resume?.();}, pause:final=>appraisal?.pause(final),
       checkingClose:()=>appraisal?.checkingClose(),
-      interrupt: () => updateDelivery('Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
+      interrupt: checking => updateDelivery(checking
+        ? 'Silent control: stop speaking immediately. Audio was withheld. When the server supplies the answer, read the whole line aloud as a new reply.'
+        : 'Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
       endTurn: (withheld,words,alreadySpeaking) => {
         captions.flush();
         const social=socialVoice.voiceTurn(appraisal?.decision(),transport.expression?.level,floor.stats);
@@ -199,6 +202,7 @@ function createGptLiveMeetingRelay({
           updateDelivery('Silent control: inputTurn=complete. '+social.hint);
           return 'quiet';
         }
+        if (bridge?.waitingForLine?.()) return updateDelivery('Silent control: inputTurn=complete. Wait silently for the checked answer, then speak it in full.');
         if (withheld) return updateDelivery('Silent control: inputTurn=complete. Your tentative reply was withheld. If a reply is due, start directly with the answer from its beginning. Never mention this control, acknowledge it aloud or repeat a tool action.');
         else provider.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: null,
           event_id: crypto.randomUUID(), content: social.hint && !alreadySpeaking ?

@@ -177,7 +177,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   }
   // Reserve the second attempt for sustained silence, never a mid-word gap.
   function pause(final=true) {paused=true;settled=final;schedule();}
-  return {hear,reset,resume,pause,resolve,decision:()=>decision,checkingClose:()=>possibleClose && !decision};
+  return {hear,reset,resume,pause,resolve,decision:()=>decision,
+    reviewing:()=>!decision && !!words.trim() && (pending.size>0 || lastRequest!==generation && turnCalls<2),
+    checkingClose:()=>possibleClose && !decision};
 }
 
 module.exports = { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery };

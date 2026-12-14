@@ -5,6 +5,8 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { spokenText } = require('../../runtime/knowledge-answer');
 const { resolveSpokenClient } = require('./spoken-clients');
 
+const waitForResult='Wait silently for the server result. Speak only the supplied line once, from the beginning.';
+
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, resolve, financial=()=>false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
@@ -142,12 +144,15 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       checkWords);
     const directOnly=!local || checkWords;
     clearTimeout(timer);
-    timer=setTimeout(()=>{
+    const start=()=>{
       if(turnDelivery||decision!==appraisal?.()||!available()||(directOnly&&!isDirect())||
         (checkWords && hasReply(revision))||
         (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
-    },ready?0:Math.max(0,settleMs-(now()-received)));
+    };
+    // Claim the turn before any buffered voice can be released.
+    if(ready && checkWords)return start();
+    timer=setTimeout(start,ready?0:Math.max(0,settleMs-(now()-received)));
     timer.unref?.();
   }
   async function delegate(event) {
@@ -162,7 +167,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     if (turnDelivery) {
       if (scopeNow()?.revision!==transcriptRevision) return stopPending();
       turnDelivery.id = id;
-      if (pending) send({ type: 'session.thinking.append', delegation_id: id, event_id: randomUUID(), content: '' });
+      if (pending) send({ type: 'session.thinking.append', delegation_id: id, event_id: randomUUID(), content: turnDelivery.waiting?waitForResult:'' });
       return;
     }
     return run(id, { id });
@@ -179,6 +184,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = text => {
       if(!current())return;
+      if(delivery.withheld && delivery.waiting)append('session.thinking.append',
+        'Your earlier audio was withheld. The listener heard nothing. Start the complete next line at its first word, even if you generated it before.');
       delivery.waiting=false;
       append('session.commentary.append', text);
     };
@@ -186,6 +193,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     // A delegation can arrive before the assessment. Keep speculative
     // playback off the call while resolving the intended response.
     delivery.waiting=!automatic && !hasReply(revision);
+    const notified=delivery.waiting && !!question && !!resolve;
+    if(notified)append('session.thinking.append',waitForResult);
     const decision=appraisal?.() || await resolve?.() || undefined;
     if(!current() || (question && transcriptRevision!==revision)){
       if(pending===controller)stopPending();
@@ -220,9 +229,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       return;
     }
     // The server owns the acknowledgment so quick reads can go straight to the answer.
-    append('session.thinking.append', isDiscussion
-      ? 'Wait for the checked line. Speak it once as supplied without adding any words.'
-      : '');
+    if(!notified)append('session.thinking.append', isDiscussion ? waitForResult : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
@@ -317,7 +324,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
     }
   }
-  const waitingForLine=()=>Boolean(pending && turnDelivery?.waiting);
+  function waitingForLine(audible) {
+    if(!pending || !turnDelivery?.waiting)return false;
+    if(audible)turnDelivery.withheld=true;
+    return true;
+  }
   return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine };
 }
 module.exports = { voiceLookup };
