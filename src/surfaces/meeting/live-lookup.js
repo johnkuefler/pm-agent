@@ -10,7 +10,7 @@ const waitForResult='Wait silently for the server result. Speak only the supplie
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, references, available, canLookup = () => true, resolve, financial=()=>false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
-  let pending, words = '', lastEnd = -1;
+  let pending, prepared, words = '', lastEnd = -1;
   let timer, turnDelivery, received=0;
   let transcriptRevision, awaitingWords=false;
   let history = [], historyRevision;
@@ -39,7 +39,32 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};
   }
+  function discardPreview(){
+    prepared?.controller.abort();
+    prepared=undefined;
+  }
+  // A preview is ephemeral. It cannot invoke a tool, claim a request, send
+  // audio or change history. Never speculate on a shared or long transcript.
+  function prepare(signal){
+    discardPreview();
+    const revision=transcriptRevision,question=words.trim();
+    if(!isDirect() || !available() || !revision || scopeNow()?.revision!==revision ||
+        !recap || !discussion || awaitingWords || !question || financial(question) ||
+        hasReply(revision) || signal.aborted)return;
+    const excerpts=discussion();
+    if(excerpts.length>6000)return;
+    const controller=new AbortController();
+    const guard=AbortSignal.any([signal,controller.signal,AbortSignal.timeout(4000)]);
+    const turns=historyRevision===revision ? history : [];
+    const meta={...context(),preview:true};
+    const result=Promise.resolve().then(()=>{
+      if(guard.aborted || !available() || !isDirect() || scopeNow()?.revision!==revision)return;
+      return recap(question,excerpts,turns,guard,meta);
+    }).catch(()=>null);
+    prepared={revision,question,controller,guard,excerpts,result,turns};
+  }
   function cancel() {
+    discardPreview();
     stopPending();
     awaitingWords=true;
     words = '';
@@ -54,6 +79,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     pending = null;
   }
   function resume() {
+    discardPreview();
     // Acoustic interruption precedes the next words, sometimes by a full
     // second. Cancel unsent work now, retaining the last submitted exchange.
     awaitingWords=true;
@@ -76,6 +102,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       else if (words && !words.endsWith(' ')) words+=' ';
       return;
     }
+    discardPreview();
     awaitingWords=false;
     const revision = scopeNow()?.revision;
     // The voice model can answer without a lookup. Pair its reply with the
@@ -124,8 +151,10 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const prior=lookupHistory(decision,transcriptRevision).at(-1);
     const conversational=conversationTurn(decision,prior);
     const checkWords=conversational && isDirect();
+    if(!checkWords)discardPreview();
     if(['close','pause','listen','celebrate','chat'].includes(decision.move) || (decision.move==='recall' && !checkWords)){
       clearTimeout(timer);
+      discardPreview();
       return;
     }
     const local=conversational || decision.route==='local_date';
@@ -210,7 +239,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     const prior=relevant.at(-1);
     const isDiscussion = conversationTurn(decision,prior);
     const compose = isDiscussion && decision.move==='compose';
+    const candidate=isDiscussion && isDirect() && prepared?.revision===revision &&
+      prepared?.question===question && prepared.turns.length===relevant.length && prepared;
+    if(!candidate)discardPreview();
     if(isDiscussion && hasReply(revision)){
+      discardPreview();
       pending=null;
       return;
     }
@@ -229,7 +262,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
       return;
     }
     // The server owns the acknowledgment so quick reads can go straight to the answer.
-    if(!notified)append('session.thinking.append', isDiscussion ? waitForResult : '');
+    // Let the provider prepare the delivery style during the read. A second
+    // control packet immediately in front of the result delays first audio.
+    if(compose)append('session.thinking.append',
+      'Wait silently for dictation. Read exactly the complete supplied text. Stop at its end. Do not improvise even if asked to change tone.');
+    else if(!notified)append('session.thinking.append', isDiscussion ? waitForResult : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
@@ -260,7 +297,20 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         say('Let me check that for you.');
       }, Math.min(progressMs,Math.max(750,progressMs-elapsed)));
       progressTimer.unref?.();
-      const result = isDiscussion ? await recap(question, discussion(), relevant, signal, {...context(),compose})
+      const checked=async()=>{
+        if(candidate && !candidate.guard.aborted){
+          const ready=await candidate.result;
+          if(signal.aborted || !current())return;
+          if(!candidate.guard.aborted && isDirect() && ready?.kind===(compose?'compose':'recall') &&
+              ready.text && !financial(ready.text) && !ready.sources?.length && candidate.excerpts===discussion() &&
+              (compose || candidate.excerpts || context()?.previousQuestion)){
+            delivery.prepared=true;
+            return {text:ready.text,sources:[]};
+          }
+        }
+        return recap(question,discussion(),relevant,signal,{...context(),compose});
+      };
+      const result = isDiscussion ? await checked()
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
@@ -284,8 +334,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
-      if(compose)append('session.thinking.append',
-        'Dictation only. Read exactly the complete supplied text. Stop at its end. Do not improvise even if asked to change tone.');
       say(spoken);
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
@@ -331,10 +379,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     } finally {
       clearTimeout(progressTimer);
       signal.removeEventListener('abort', onAbort);
+      if(candidate && prepared===candidate)discardPreview();
       if (pending === controller) pending = null;
       controller.abort();
       logger.info?.('Meeting lookup', { bot, turn: id, status });
-      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt } : null);
+      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt, prepared:delivery.prepared } : null);
     }
   }
   function waitingForLine(audible) {
@@ -342,6 +391,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, re
     if(audible)turnDelivery.withheld=true;
     return true;
   }
-  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine };
+  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare };
 }
 module.exports = { voiceLookup };

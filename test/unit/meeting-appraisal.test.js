@@ -82,6 +82,7 @@ test('disabled access skips classification and the per-minute limit bounds spend
   t.after(f.reset);
   for (let i = 0; i < 10; i++) { f.fragment('What time is it?'); await delay(8); }
   assert.equal(calls, 8);
+  assert.equal(f.reviewing(),false);
   const disabled = fixture(() => assert.fail('unexpected classifier call'));
   t.after(disabled.reset);
   disabled.revoke(); disabled.fragment('Can you hear me?'); await delay(8);

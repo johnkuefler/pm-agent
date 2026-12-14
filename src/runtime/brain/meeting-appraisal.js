@@ -73,8 +73,10 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   async function assess(turn, revision) {
     if (!available() || !turn.length || lastRequest===revision || turnCalls >= 2) return;
     while (starts.length && now() - starts[0] >= 60000) starts.shift();
-    if (starts.length >= 8 || count >= 100) return;
+    // A refused assessment has finished too. Otherwise reviewing() holds
+    // the voice floor open waiting for a request that will never start.
     lastRequest=revision;
+    if (starts.length >= 8 || count >= 100) return;
     starts.push(now());
     count++;
     turnCalls++;
