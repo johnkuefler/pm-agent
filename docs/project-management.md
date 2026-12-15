@@ -23,6 +23,12 @@ Use the dashboard session's operatorApi on /admin/brain/pm. GET returns operatio
 
 The channel is optional. Verify the bot and sponsor are members. A public workspace channel requires explicit broadcast and only receives totals of shared tasks. A private channel requires current staff and project membership of all recipients. Slack Connect is excluded. The sponsor-only lane combines approved private lists visible to both accounts, recent human channel posts, and, when available, mapped wiki and Fleet evidence plus meeting excerpts that pass existing attendance checks. Those inputs stay in the sponsor lane, including delegated delivery reviews. The shared planner sees project-visible Teamwork work. The service never expands list access.
 
+## Workflow stages
+
+Each PM read resolves the stages on visible Teamwork tasks from the corresponding workflow. The delivery model evaluates both stage meaning and individual readiness. A missing assignee, due date or estimate alone does not make an item actionable. Review handoffs remain open for monitoring and signoff. When feedback returns, the next review evaluates the new evidence and stage. A missing stage directory holds affected work out of scheduling. A task explicitly marked unstaged remains distinguishable from unavailable data.
+
+Stage changes invalidate previous plans and pending actions. Sponsor DMs use stage totals from the current visible lists and show the same stage evidence alongside matched GitHub activity. A merge does not establish client acceptance.
+
 ## Modes and controls
 
 - Shadow reviews without delivery or changes, even before ownership transfer.

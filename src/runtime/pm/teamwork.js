@@ -130,6 +130,7 @@ async function snapshot({get,sponsorGet,c,signal,now,financial,preview=false}) {
     if(text||lane===restricted&&c.delivery)lane.comments.push({id:id(a),task,author:id(a.postedByUserId),text,
       ...((!text||flat(a.body,551).length>550)&&{incomplete:true}),at:a.dateLastEdited||a.postedDateTime});
   }
+  await require('./workflow').resolveStages({get,signal,raw,lanes:[base,restricted],clean});
   for(const lane of [base,restricted])for(const rows of Object.values(lane))if(Array.isArray(rows))rows.sort((a,b)=>Number(a.id)-Number(b.id));
   return {base,restricted,permissions,raw,owner:id(p.projectOwner),fingerprint:hash([base,restricted])};
 }

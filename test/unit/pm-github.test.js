@@ -75,6 +75,9 @@ test('only authorized task matches, safe fields and canonical GitHub links reach
   assert.match(rows[2].text,/deployment.*test.*success/);
   assert.deepEqual(rows[1].fact.deploymentsForThisChange,[{environment:'test',result:'success'}]);
   assert.deepEqual(rows[1].fact.linkedWork,[{title:'Pending',state:'open'}]);
+  const handoff=evidence(c,saved,[{...task,stages:[{key:'7/9',name:'Client Review'}]}],now).rows[1];
+  assert.deepEqual(handoff.fact.linkedWork[0].stages,['Client Review']);
+  assert.match(handoff.text,/Client Review/);
   assert.doesNotMatch(JSON.stringify(rows.map(r=>r.fact)),/123456|aaaaaaa|556677/);
   const prod={...saved.rows[2],sha:'b'.repeat(40),branch:'production',at:new Date(now-5000).toISOString()};
   const comparison=evidence(c,{...saved,rows:[...saved.rows,prod]},[],now).deploymentFacts;

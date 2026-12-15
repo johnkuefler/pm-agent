@@ -13,7 +13,7 @@ const financial=x=>/\$|secret money/i.test(x);
 const at=Date.parse('2026-12-15T16:15:00Z');
 const cfg={project:'1',nora:'2',person:'3',sponsor:'U3',team:'T1',mode:'acting',allow:['nudge','status','create','annotate','escalate'],
   lists:['4'],privateLists:['5'],channel:'C1',channelName:'project',broadcast:true,charter:'Organize delivery',maxWrites:2,maxMinutes:60};
-const item={id:'6',title:'Review',due:'2026-12-14',start:'2026-12-14',list:'4',owners:['3'],minutes:60,predecessors:[],done:false};
+const item={id:'6',title:'Review',due:'2026-12-14',start:'2026-12-14',list:'4',owners:['3'],minutes:60,predecessors:[],done:false,stages:[{key:'1/2',name:'Ready'}]};
 const base={project:{id:'1',name:'Demo'},today:'2026-12-15',people:[{id:'3',name:'Alex',staff:true},{id:'2',name:'Nora',staff:true}],
   tasks:[item],lists:[{id:'4'}],comments:[],milestones:[]};
 const secret={lists:[{id:'5'}],tasks:[{...item,id:'7',title:'Confidential',list:'5'}],comments:[],milestones:[]};
@@ -50,7 +50,7 @@ function harness(){
     },sources:async()=>({rows:env.sources||[],gaps:[]}),
     infer:async(prompt,input)=>{
       env.inputs.push(input);
-      if(input.latestComments)return {order:['7','6'],qa:[]};
+      if(input.latestComments)return {workStages:['1/2'],order:['7','6'],qa:[]};
       if(input.candidates)return {allow:env.veto?[]:[0,1,2],quantities:{0:[],1:[],2:[]}};
       if(input.privateContext)return {...output,summary:'Confidential',proposals:env.privateActions||[]};
       return {...output,proposals:env.actions};
@@ -104,6 +104,28 @@ test('the private signoff handoff is sent once even across repeated final review
   h.now+=86400001;await h.tick();
   assert.equal(h.messages.length,1);assert.equal(h.messages[0].channel,'D1');
   assert.match(h.messages[0].text,/signoff/);
+});
+test('a review handoff suppresses an independent planner nudge and blocks stale writes',async()=>{
+  for(const change of [false,true]){
+    const h=harness();
+    h.base.project.end='2026-12-30';
+    const review=[{key:'1/4',name:'External signoff'}];
+    for(const t of [...h.base.tasks,...h.restricted.tasks])Object.assign(t,{description:'',stages:review});
+    if(change)Object.assign(h.restricted.tasks[0],{stages:item.stages,owners:[],due:null});
+    h.deps.capacity=async()=>({calendar:[{day:'2026-12-17',minutes:120}],revision:'v'});
+    let tried=false;
+    h.deps.execute=async({a,before})=>{
+      tried=true;assert.equal(a.task,'7');
+      h.restricted.tasks[0].stages=review;
+      await before();assert.fail('handoff must stop the write');
+    };
+    await h.init({delivery:{worker:'3',workLists:['4'],qaLists:['5']}});
+    await h.tick();
+    assert.equal(tried,change);
+    assert.equal(h.row().issue,change?'changed':null);
+    assert.equal(h.row().receipts.length,0);
+    assert(!h.row().actions.some(a=>a.kind==='nudge'));
+  }
 });
 test('configuration is explicit, narrow and cannot alias a human',()=>{
   for(const extra of [{nora:'3'},{allow:['email']},{privateLists:['4']},{maxWrites:99},{mode:'all'},{charter:'$20'},{channel:'X'}])
@@ -257,15 +279,37 @@ test('signed pause, stale operator, invalid sponsor, and wrong workspace fail sa
   h.staff=5;await h.tick();assert(h.row().paused);assert.equal(h.row().issue,'sponsor');
   await assert.rejects(h.init({team:'T2'}),/sponsor/);
 });
+test('directory lookup is per visible workflow, scoped, paged and distinct from explicit stage zero',async()=>{
+  const {resolveStages}=require('../../src/runtime/pm/workflow');
+  const tasks=['1','2','3','4','5','6'].map(id=>({id}));
+  const raw=new Map(tasks.map(({id},i)=>[id,{workflowStages:[{workflowId:77,stageId:i}]}]));
+  raw.set('7',{workflowStages:[{workflowId:88,stageId:2}]});
+  const calls=[];
+  const get=async path=>{
+    calls.push(path);
+    const next=path.endsWith('page=2');
+    return {meta:{page:{hasMore:!next}},stages:next?
+      [{id:1,name:'Review',workflow:{id:77},taskIds:[11111]},{id:2,name:'Wrong',workflow:{id:99}}]:
+      [{id:3,name:'Gone',workflow:{id:77},deletedAt:'2026-01-01'},{id:4,name:'$100',workflow:{id:77}}]};
+  };
+  const args={raw,lanes:[{tasks}],clean:v=>financial(v)?'':v};
+  await resolveStages({...args,get});
+  assert.equal(calls.length,2);assert(calls.every(s=>s.includes('/77/')));
+  assert.deepEqual(tasks.map(t=>t.stages?.[0].name||null),['No stage set','Review',null,null,null,null]);
+  assert(!JSON.stringify(tasks).includes('11111'));
+  await resolveStages({...args,get:async()=>{throw Error('offline');}});
+  assert.equal(tasks[1].stages,null);
+});
 test('multi-page snapshot requires dual private visibility and removes hidden cross references',async()=>{
   const l={projectId:1,id:4,isPrivate:false},q={...l,id:5,isPrivate:true};
   const t={id:6,name:'Shared',tasklistId:4,isPrivate:false,predecessorIds:[7],parentTask:7};
-  const privateTask={...t,id:7,name:'Private',tasklistId:5};
+  const privateTask={...t,id:7,name:'Private',tasklistId:5,workflowStages:[{workflowId:1,stageId:21}]};
   const api=(user,see=true)=>async path=>{
     if(path.startsWith('/me.json'))return {person:{id:user}};
     if(path.startsWith('/projects/api/v3/projects/1'))return {project:{id:1,projectOwner:{id:2},status:'active'}};
     if(path.includes('/people'))return {people:[2,3].map(id=>({id,permissions:{'view-tasks-and-milestones':1}}))};
     if(path.includes('/tasklists'))return {tasklists:see?[l,q]:[l]};
+    if(path.includes('/workflows/1/'))return {stages:[{id:21,workflow:{id:1},name:'Private handoff'}]};
     if(path.includes('/comments'))return {comments:[{id:8,projectId:1,objectId:6,objectType:'task',isPrivate:true,body:'Hidden'}]};
     if(path.includes('/milestones'))return {milestones:[]};
     if(path.includes('/tasks'))return path.endsWith('page=1')?{tasks:[t],meta:{page:{hasMore:true}}}:
@@ -274,6 +318,10 @@ test('multi-page snapshot requires dual private visibility and removes hidden cr
   };
   const args={get:api(2),sponsorGet:api(3),c:cfg,now:at,financial};
   const s=await tw.snapshot(args);
+  assert.equal(s.restricted.tasks[0].stages[0].name,'Private handoff');
+  assert(!JSON.stringify(s.base).includes('Private handoff'));
+  privateTask.workflowStages[0].stageId=0;
+  assert.notEqual((await tw.snapshot(args)).fingerprint,s.fingerprint);
   assert.equal(s.base.tasks.length,1);assert.equal(s.restricted.tasks.length,1);
   assert.equal(s.base.tasks[0].parent,'');assert.equal(s.base.comments.length,0);assert.deepEqual(s.base.tasks[0].predecessors,[]);
   await assert.rejects(tw.snapshot({...args,sponsorGet:api(3,false)}),/private_scope/);
@@ -414,6 +462,23 @@ function conversational(h){
   return h;
 }
 const answer={answer:'There are {shared.open} open shared tasks.',proposal:null};
+test('sponsor Slack stage totals use current data and suppress old plans after a stage change',async()=>{
+  const h=conversational(harness());h.actions=[];
+  h.restricted.tasks=Array.from({length:21},(_,i)=>({...h.restricted.tasks[0],id:String(100+i),
+    stages:[{key:'1/3',name:'Client Review'}],owners:[],due:null,minutes:i===0?60:0}));
+  await h.init();await h.tick();
+  h.response={answer:'{private.stageAA.unassigned} items are in Client Review.'};
+  await h.talk('How are things going?','status');
+  assert.equal(h.previous.text,'21 items are in Client Review.');
+  assert.equal(h.questions.at(-1).work.private[0].stages[0],'Client Review');
+  assert.equal(h.questions.at(-1).byStage.private[0].tokens.missingEstimate,'{private.stageAA.missingEstimate}');
+  assert.equal(h.questions.at(-1).metrics['private.stageAA.missingEstimate'],20);
+  assert(!JSON.stringify(h.inputs.find(v=>v.privateContext===false)).includes('Client Review'));
+  h.restricted.tasks.at(-1).stages=[{key:'1/4',name:'Revisions'}];
+  await h.talk('And now?','status');
+  assert.equal(h.previous.text,'20 items are in Client Review.');
+  assert.deepEqual(h.questions.at(-1).plans,[]);
+});
 test('GitHub evidence is private to the sponsor, with validated citations and no channel leakage',async()=>{
   const h=conversational(harness());
   const github={repo:'agency/demo',id:123,owner:44};

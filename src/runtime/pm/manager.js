@@ -176,6 +176,8 @@ function projectManagement(deps){
         if(!old.receipts.some(v=>v.key===item.key))actions.push({...item,expires:start+windowMs});
       }
       for(const [p,h] of [[shared,sharedHash],[personal,privateHash]])for(let a of p?.proposals||[]){
+        if(roadmap?.rows.some(v=>v.task===a.task&&['monitor','unknown_stage'].includes(v.state))&&
+          ['nudge','move_date','reassign','create'].includes(a.kind))continue;
         if(roadmap&&a.kind==='reassign'&&a.person!==c.delivery.worker)continue;
         if(roadmap&&a.task&&roadmap.actions.some(v=>v.task===a.task)&&
           ['move_date','reassign','nudge','escalate'].includes(a.kind))continue;

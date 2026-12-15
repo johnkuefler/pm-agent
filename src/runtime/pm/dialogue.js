@@ -44,6 +44,13 @@ const answerPrompt='Answer the sponsor’s current question as their PM. Address
   'Return JSON {answer,proposal}. Write one or two short paragraphs, up to 600 characters. No links, mentions or em dashes. '+
   'Use placeholders from the supplied metrics verbatim, wrapped in braces like {shared.open} and {private.missingOwnerAndDate}, for ALL numerical facts including dates. No digits even in task titles. Never calculate, guess or spell out quantities. Quote relevant facts sparingly. If dates or names cannot be expressed this way, omit them. '+
   'If an exact pending proposal would help, set proposal to its zero-based index. Never describe it yourself or ask for approval yourself. The server appends its exact terms. Otherwise use null.';
+const answerSchema={type:'object',additionalProperties:false,required:['answer','proposal','github','deployments'],
+  properties:{answer:{type:'string'},proposal:{type:['integer','null']},github:{type:'array',items:{type:'string'}},
+    deployments:{type:'array',items:{type:'string'},description:'Empty unless explicitly comparing deployment environments.'}}};
+function answerPolicy(engineering){
+  return answerPrompt+(engineering?require('./github').speaking:'')+require('./workflow').guidance+
+    'Use byStage metric tokens only for their exact label and stage. Never use a stage total for a subset. Compare linked work with its current stage. Lead with time-sensitive exceptions, actual owner and most useful next step. Avoid reciting totals. Never infer fixing or acceptance from assignment. Do not ask to triage pending reviews. Zero recorded dependencies cannot establish that nothing is blocked.';
+}
 function renderAnswer(text,metrics,financial){
   const plain=clean(text?.replace?.(/\u2014/g,', '),850,financial);
   if(!plain||/\p{Number}/u.test(plain))return '';
@@ -52,12 +59,22 @@ function renderAnswer(text,metrics,financial){
 }
 function packet(data,r,now) {
   const {base,restricted}=data.snap;
-  const metrics={},work={};
+  const metrics={},work={},byStage={};
   for(const [name,lane] of [['shared',base],['private',restricted]]){
-    const counts=inventory({...base,...lane},now).counts;
+    const {counts,byStage:groups}=inventory({...base,...lane},now);
+    byStage[name]=groups.map(({stages,...fields},i)=>{
+      const prefix=name+'.stage'+String.fromCharCode(65+Math.floor(i/26),65+i%26);
+      const tokens={};
+      for(const [field,n] of Object.entries(fields)){
+        const key=prefix+'.'+field;
+        metrics[key]=n;tokens[field]='{'+key+'}';
+      }
+      return {stages,tokens};
+    });
     for(const [field,n] of Object.entries(counts))metrics[name+'.'+field]=n;
     work[name]=lane.tasks.filter(t=>!t.done).map(t=>({list:lane.lists.find(l=>l.id===t.list)?.name,title:t.title,priority:t.priority,
-      owners:t.owners.map(p=>base.people.find(v=>v.id===p)?.name||'unknown'),due:t.due,progress:t.progress}));
+      stages:t.stages?.map(s=>s.name)||null,owners:t.owners.map(p=>base.people.find(v=>v.id===p)?.name||'unknown'),
+      due:t.due,dueToday:!!t.due&&t.due===base.today,needsEstimate:!t.minutes,progress:t.progress}));
   }
   if(base.project.end)metrics.end=base.project.end;
   metrics.today=base.today;
@@ -71,7 +88,7 @@ function packet(data,r,now) {
     const plan=r.delivery;
     for(const [field,n] of Object.entries(plan.counts))metrics['delivery.'+field]=n;
     delivery={outcome:plan.outcome,forecast:plan.rows.map(v=>({
-      task:[...base.tasks,...restricted.tasks].find(t=>t.id===v.task)?.title,stage:v.stage,state:v.state,forecastDate:v.due
+      task:[...base.tasks,...restricted.tasks].find(t=>t.id===v.task)?.title,qaEvidence:v.stage,state:v.state,forecastDate:v.due
     }))};
   }
   const github=data.engineering;
@@ -80,7 +97,7 @@ function packet(data,r,now) {
   const engineering=github&&{deploymentFacts:github.deploymentFacts,unavailable:github.gap||undefined,
     activity:github.gap?undefined:github.rows.map(v=>v.fact),
     historicalOnly:github.gap==='github_stale'?github.rows.map(v=>v.fact):undefined};
-  return {proposals,input:{project:base.project.name,sponsor:base.people.find(p=>p.id===r.config.person)?.name,metrics,work,plans,delivery,receipts,engineering,mode:r.config.mode,
+  return {proposals,input:{project:base.project.name,sponsor:base.people.find(p=>p.id===r.config.person)?.name,metrics,byStage,work,plans,delivery,receipts,engineering,mode:r.config.mode,
     proposals:proposals.map(a=>offer(a,data.snap,r.config))}};
 }
 
@@ -156,11 +173,11 @@ function dialogue({deps,read,control,decide,key}){
         const packetNow=packet(data,r,now());
         const {proposals,input:details}=packetNow;
         const question={...input,...details};
-        const policy=answerPrompt+(details.engineering?require('./github').speaking:'');
-        let response=await respond(policy+' '+(deps.expression?.()?.instruction||''),question,signal,'fast').catch(()=>null);
+        const policy=answerPolicy(details.engineering);
+        let response=await respond(policy+' '+(deps.expression?.()?.instruction||''),question,signal,'conversation',answerSchema).catch(()=>null);
         const comparison=v=>require('./github').comparison(data.engineering,v?.deployments,c.timezone);
-        if(response&&!comparison(response)&&!renderAnswer(response.answer,details.metrics,financial)&&!signal.aborted){
-          response=await respond(policy+' Your previous response could not be verified. Give a concise, qualitative answer without quantities, dates or IDs, using the actual names of the relevant lists.',question,signal,'fast').catch(()=>null);
+        if(!comparison(response)&&!renderAnswer(response?.answer,details.metrics,financial)&&!signal.aborted){
+          response=await respond(policy+' Answer only the question asked in one sentence. For a count copy the exact matching metric token including braces. Omit digits even in proper names and task titles.',question,signal,'fast',answerSchema).catch(()=>null);
         }
         const n=details.metrics;
         text=renderAnswer(response?.answer,n,financial)||'For '+p.name+', I see '+n['shared.open']+' open shared tasks and '+
@@ -230,4 +247,4 @@ function dialogue({deps,read,control,decide,key}){
   }
   return {prepare,inbound};
 }
-module.exports={dialogue,confirmed,offer,renderAnswer,packet,guard,answerPrompt};
+module.exports={dialogue,confirmed,offer,renderAnswer,packet,guard,answerPrompt,answerSchema,answerPolicy};
