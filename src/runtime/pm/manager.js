@@ -162,6 +162,7 @@ function projectManagement(deps){
           prior:old.delivery?.analysis,sources:restricted.sources}):null]);
       signal.throwIfAborted();
       const actions=[];
+      if(roadmap?.gap)gaps.push(roadmap.gap);
       if(roadmap)for(const a of roadmap.actions){
         const item=effects.bind(c,a,hash([fingerprint,roadmap.revision]),true);
         if(!old.receipts.some(v=>v.key===item.key))actions.push({...item,expires:start+windowMs});
@@ -270,6 +271,7 @@ function projectManagement(deps){
       const {snap,restricted,actor,gaps}=await read(c,signal,true);
       const old=await store.read(key(c.project));
       const preview=await delivery.delivery({c,snap,actor,client:client(),deps,signal,now:now(),receipts:old?.receipts||[],sources:restricted.sources});
+      if(preview.gap)gaps.push(preview.gap);
       return {gaps,owner:snap.owner===c.nora,ready:true,kinds:[...new Set(preview.actions.map(a=>a.kind))]};
     }
     check(validId(project)&&['pause','review','resume'].includes(action),'config');

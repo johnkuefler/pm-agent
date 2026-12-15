@@ -60,6 +60,35 @@ test('calendar input is verified and cross-project titles stay out of the plan',
   assert.doesNotMatch(JSON.stringify(output),/Confidential|limelight/);
   await assert.rejects(loadCapacity({...sample(),deps,actor:{person:{id:8,email:mail}}}),/identity/);
 });
+test('read-only organizer uses worker free/busy exclusively, never staff invitation authority',async t=>{
+  const old=process.env.MCP_CREDENTIALS_ENCRYPTION_KEY;
+  t.after(()=>{if(old)process.env.MCP_CREDENTIALS_ENCRYPTION_KEY=old;else delete process.env.MCP_CREDENTIALS_ENCRYPTION_KEY;});
+  const secret=process.env.MCP_CREDENTIALS_ENCRYPTION_KEY='test-only'.repeat(5);
+  const hash=require('../../src/integrations/requester-calendar-auth').digest(mail),who=c.team+'/'+c.sponsor;
+  const credential=require('../../src/mcp/manager').credentialCipher(secret).seal({hash,actor:who,token:'dummy'});
+  const store={read:async k=>k===keyFor('calendaraccount',[who,hash])?{credential}:null};
+  const http={post:async()=>({data:{access_token:'test'}}),request:async req=>{
+    assert.equal(req.url,'https://www.googleapis.com/calendar/v3/freeBusy');
+    assert.deepEqual(req.data.items,[{id:'primary'}]);
+    return {data:{calendars:{[mail]:clear}}};
+  }};
+  const state=()=>({google_email:'nora@limelightmarketing.com',oauth_refresh_token:'dummy',recall_calendar_id:'fake'});
+  const calendar=sessions.calendarTools(async()=>assert.fail(),state,http,store);
+  const args={...sample(),actor:{...actor,hash},deps:{twGet:async()=>({tasks:[]}),calendar}};
+  const result=await loadCapacity(args);
+  assert.equal(result.invites,false);assert(result.calendar.some(d=>d.minutes>0));assert(result.calendar.every(d=>!d.slot));
+  await assert.rejects(calendar('calendar_create_event',{}),/calendar_transport/);
+  await assert.rejects(loadCapacity({...args,actor:{...actor,hash:'unverified'}}),/calendar_identity/);
+  await assert.rejects(loadCapacity({...args,c:{...c,sponsor:'U9'}}),/calendar_unavailable/);
+});
+test('verified organizer supports primary aliases and actual mutual openings',async()=>{
+  const mailbox='nora@limelightmarketing.com';
+  const state=()=>({google_email:mailbox,oauth_refresh_token:'dummy',recall_calendar_id:'fake',
+    oauth_scopes:['calendar.events','calendar.events.freebusy'].map(s=>'https://www.googleapis.com/auth/'+s)});
+  const calendar=sessions.calendarTools(async()=>'test',state,{request:async()=>({data:{calendars:{[mailbox]:clear,[mail]:clear}}})});
+  const result=await loadCapacity({...sample(),actor,deps:{twGet:async()=>({tasks:[]}),calendar}});
+  assert(result.invites);assert(result.calendar.some(d=>d.slot));
+});
 test('ranked delivery plan limits WIP, unestimated intake, other owners and watch lists',()=>{
   const s=sample();s.snap.base.tasks.push(task('14',{list:'4',minutes:0}));
   s.analysis.order.unshift('14');

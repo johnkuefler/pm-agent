@@ -161,6 +161,8 @@ async function delivery(args){
   const [analysis,capacity]=await Promise.all([classify({...args,financial:deps.financial,infer:deps.infer}),
     (deps.capacity||loadCapacity)(args)]);
   signal.throwIfAborted();
-  return build({...args,analysis,capacity});
+  const plan=build({...args,analysis,capacity});
+  if(args.c.delivery.meetings&&capacity.invites===false)plan.gap='calendar_invites';
+  return plan;
 }
 module.exports={settings,delivery,build,classify,kinds,scope};

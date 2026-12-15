@@ -99,7 +99,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const history = require('./brain/agency-history').agencyHistory({db,store,financial,semantic,directory:historyDirectory});
   const sessions=require('./pm/sessions');
   const pm=require('./pm/manager').projectManagement({store,db,access,slack,twGet,financial,expression,agency,history,botId,
-    meetings,authorized,calendar:sessions.calendarTools(getGoogleAccessToken,loadCalendarState,axios)});
+    meetings,authorized,calendar:sessions.calendarTools(getGoogleAccessToken,loadCalendarState,axios,store)});
   require('../routes/pm')(app,pm);
   const briefs = require('./brain/agency-delivery').agencyDelivery({semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
