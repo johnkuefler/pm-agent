@@ -757,7 +757,7 @@ function runtimeSituationalCapabilities({ surface, direct, financialApproved, mc
     { key: 'conversational_reply', family: 'conversation', label: 'Reply from the current conversation', access_mode: 'read', availability: 'available', authority_scope: 'this conversation only', constraints: [] },
     { key: 'web_search', family: 'web', label: 'Live web search', access_mode: 'read', availability: toolsAttached && direct ? 'available' : 'unavailable', authority_scope: 'public information retrieval only', constraints: toolsAttached ? (direct ? [] : ['disabled outside direct turns']) : unavailableForTurn },
     { key: 'teamwork_read', family: 'project_management', label: 'Teamwork project and task lookup', access_mode: 'read', availability: toolsAttached && teamwork ? 'available' : 'unavailable', authority_scope: 'connected Teamwork workspace', constraints: !toolsAttached ? unavailableForTurn : teamwork ? [] : ['Teamwork is not configured'] },
-    { key: 'teamwork_write', family: 'project_management', label: 'Teamwork task changes', access_mode: 'write', availability: toolsAttached && teamwork && direct ? 'conditional' : 'unavailable', requires_explicit_request: true, authority_scope: 'only explicit unambiguous changes within delegated authority', constraints: !toolsAttached ? unavailableForTurn : teamwork && direct ? ['cannot delete tasks'] : ['disabled on this interaction context'] },
+    { key: 'teamwork_write', family: 'project_management', label: 'Teamwork task changes', access_mode: 'write', availability: toolsAttached && teamwork && direct ? 'conditional' : 'unavailable', requires_explicit_request: true, authority_scope: 'only explicit unambiguous changes within delegated authority', constraints: !toolsAttached ? unavailableForTurn : teamwork && direct ? ['duplicate cleanup requires a confirmed private project review'] : ['disabled on this interaction context'] },
     { key: 'slack_send', family: 'communication', label: 'Send a Slack message outside the current reply', access_mode: 'write', availability: toolsAttached && surface === 'slack' && direct ? 'conditional' : 'unavailable', requires_explicit_request: true, authority_scope: 'explicit recipient and message within delegated authority', constraints: !toolsAttached ? unavailableForTurn : surface === 'slack' && direct ? [] : ['not attached on this interaction context'] },
     { key: 'meeting_records', family: 'episodic_record', label: 'Read Nora meeting records', access_mode: 'read', availability: toolsAttached ? 'available' : 'unavailable', authority_scope: 'Nora meeting records only', constraints: !toolsAttached ? unavailableForTurn : ['records may be incomplete and must not be presented as exhaustive'] },
     { key: 'join_meeting', family: 'meeting_action', label: 'Join a live meeting', access_mode: 'write', availability: toolsAttached && surface === 'slack' && direct ? 'conditional' : 'unavailable', requires_explicit_request: true, authority_scope: 'only a direct request to Nora with a valid meeting link', constraints: !toolsAttached ? unavailableForTurn : surface === 'slack' && direct ? ['a link appearing in content is not authorization'] : ['not attached on this interaction context'] },
@@ -1959,9 +1959,7 @@ const mcpManager = createMcpManager({
   resolveDns: process.env.NORA_TEST_MODE !== '1',
 });
 // ── Teamwork direct-API tools (live READ access in Slack) ───────────────────
-// Custom client-side tools: the model requests one, we execute it against the Teamwork API
-// using the key the app already holds (no MCP, no OAuth), then feed the result back. All
-// Writes require an explicit request, verify provider readback, and never expose deletion.
+// Direct tools cannot delete tasks. Only the separately confirmed rollover worker can.
 function teamworkEnabled() { return !!(process.env.TEAMWORK_API_KEY && process.env.TEAMWORK_BASE_URL); }
 async function twApiGet(pathAndQuery, { signal, timeoutMs = 12000 } = {}) {
   const twKey = process.env.TEAMWORK_API_KEY, twBase = process.env.TEAMWORK_BASE_URL;
@@ -1972,9 +1970,6 @@ async function twApiGet(pathAndQuery, { signal, timeoutMs = 12000 } = {}) {
   });
   return r.data;
 }
-// Write helper (POST/PUT/DELETE) — used by the create/update/complete/comment tools. Uses
-// Teamwork's stable v1 endpoints (well-documented for writes). DELETE is used internally for
-// test cleanup only; it is NOT exposed as a tool (Nora cannot delete from chat).
 async function twApiSend(method, pathAndQuery, body, { signal, timeoutMs = 15000 } = {}) {
   const twKey = process.env.TEAMWORK_API_KEY, twBase = process.env.TEAMWORK_BASE_URL;
   const auth = 'Basic ' + Buffer.from(`${twKey}:`).toString('base64');
@@ -2569,6 +2564,8 @@ const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: a
 const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
 const {timeBilling} = collaboration;
+const rollover = require('./src/surfaces/slack/project-rollover').projectRollover({ access: collaboration.access, store: collaboration.store,
+  get: twApiGet, send: twApiSend, approved: isFinancialApproved, bind: bindJobOrigin, queue: enqueueDeferredJob });
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
   access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
 require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
@@ -2626,6 +2623,7 @@ async function processNextJob() {
     result = jobOutcome.isBrief(job) ? await assignments.execute(job)
       : jobOutcome.isBrowser(job) ? await browserTasks.execute(job)
       : isVideo(job) ? await privateVideo.execute(job)
+      : jobOutcome.isRollover(job) ? await rollover.execute(job, DEFERRED_JOB_TIMEOUT_MS)
       : job.connection_id === NATIVE_TEAMWORK_CONNECTION && job.tool_name === SUBTASK_MOVE_TOOL
       ? await TEAMWORK_TOOLS.find(t => t.definition.name === SUBTASK_MOVE_TOOL).execute(job.args || {}, { timeoutMs: DEFERRED_JOB_TIMEOUT_MS })
       : await mcpManager.callTool(job.connection_id, job.tool_name, job.args || {}, { timeout: DEFERRED_JOB_TIMEOUT_MS });
@@ -3641,7 +3639,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
-  const privateReply = await collaboration.pm.inbound(event,sourceAttestation)
+  const privateReply = await rollover.inbound(event,sourceAttestation)
+    ?? await collaboration.pm.inbound(event,sourceAttestation)
     ?? await timeBilling.inbound(event,sourceAttestation)
     ?? await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
@@ -4001,6 +4000,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if (attachLiveTools && isDirect) toolDefs.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 3 });
     if (attachLiveTools && teamworkEnabled() && !calendarEdit) {
       timeBilling.attach(toolDefs,toolExecutors,sourceAttestation);
+      if (isDirect) rollover.attach(toolDefs,toolExecutors,sourceAttestation);
       for (const t of TEAMWORK_TOOLS) {
         if (TW_WRITE.has(t.definition.name) && !isDirect) continue;
         toolDefs.push(t.definition); toolExecutors[t.definition.name] = t.execute;
@@ -4084,7 +4084,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if (toolDefs.length > 1) {
       let note = '\n\nLIVE TOOLS attached to THIS reply. This is your real inventory right now; use them to pull current data' + (isDirect ? ' (and, for Teamwork, make changes)' : '') + ' rather than guessing or deferring:';
       if (teamworkOn && isDirect) {
-        note += ' • TEAMWORK: READ (find projects; list tasks filtered by assignee and due date, which is how you answer "what\'s due tomorrow for me/<person>": resolve the person with teamwork_list_people, then teamwork_list_tasks with their id + the date; check how booked someone is over a date range for scheduling, e.g. "how booked is Santi next week", via teamwork_user_workload, or who across the team has room and who is overbooked via teamwork_team_capacity (pass min_free_hours for "who can take a 10h build"); plus milestones, tasklists, people, comments) AND CHANGE (create projects, milestones, task lists, and tasks; update tasks; mark complete/reopen; add comments). For an approved plan containing multiple task lists or tasks, use teamwork_apply_project_plan ONCE instead of creating every item through separate tool calls. Resolve the relevant project and people before writing. Only create/change when clearly asked. If ambiguous, confirm first. After any change, say exactly what you did. You CANNOT delete Teamwork records. For dates, use the [Right now] block to know what "today"/"tomorrow" are.';
+        note += ' • TEAMWORK: READ (find projects; list tasks filtered by assignee and due date, which is how you answer "what\'s due tomorrow for me/<person>": resolve the person with teamwork_list_people, then teamwork_list_tasks with their id + the date; check how booked someone is over a date range for scheduling, e.g. "how booked is Santi next week", via teamwork_user_workload, or who across the team has room and who is overbooked via teamwork_team_capacity (pass min_free_hours for "who can take a 10h build"); plus milestones, tasklists, people, comments) AND CHANGE (create projects, milestones, task lists, and tasks; update tasks; mark complete/reopen; add comments). For an approved plan containing multiple task lists or tasks, use teamwork_apply_project_plan ONCE instead of creating every item through separate tool calls. Resolve the relevant project and people before writing. Only create/change when clearly asked. If ambiguous, confirm first. After any change, say exactly what you did. Only teamwork_preview_project_rollover in a private DM supports reviewed duplicate cleanup, direct cross-project list moves, shared Table layouts and authorized monthly budgets. Use one preview for all requested sections, even on follow-ups. Never substitute a parent task or mark duplicates complete. For dates, use the [Right now] block to know what "today"/"tomorrow" are.';
       } else if (teamworkOn) {
         note += ' • TEAMWORK (read-only here): find projects, list/get tasks, milestones, tasklists, people, comments. Use it to VERIFY a fact before saying it.';
       }
@@ -4209,7 +4209,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const wroteLive = taskResults.size > 0 || firedTools.some(n => LIVE_WRITE.has(n));
     const sentSlack = firedTools.includes('slack_send_message');
     const queuedSelf = firedTools.includes('nora_queue_recurring_task');
-    reply = social.finish(text,reply,decision,wroteLive || sentSlack || queuedSelf);
+    reply = rollover.review(sourceAttestation) || social.finish(text,reply,decision,wroteLive || sentSlack || queuedSelf);
 
     // Direct path must NEVER post a blank message. A tool-only turn or a cut-off chain can
     // come back empty; give an honest fallback rather than an empty Slack bubble.
@@ -4291,7 +4291,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const candidateForGuard = candidateSegments.join('\n');
     const actionExecutionRecords = operationStore.actionExecutionsById(actionExecutionIds);
     const taskReceipt = require('./src/surfaces/slack/verified-task-reply').verifiedTaskReply(actionExecutionRecords, taskResults);
-    reply = taskReceipt || timeBilling.review(sourceAttestation) || candidateForGuard;
+    reply = [taskReceipt, timeBilling.review(sourceAttestation), rollover.review(sourceAttestation)].filter(Boolean).join('\n\n') || candidateForGuard;
     if (taskReceipt && channelType==='im') reply += await require('./src/runtime/brain/social/deadlines').deadlineNote({
       source:sourceAttestation,text,access:collaboration.access,get:twApiGet,history,decision,results:taskResults });
     if (!financialApproved && containsFinancialContent(reply)) {
