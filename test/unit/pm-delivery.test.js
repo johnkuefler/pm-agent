@@ -102,6 +102,34 @@ test('ranked delivery plan limits WIP, unestimated intake, other owners and watc
   s.receipts=[{kind:'allocate',status:'verified',task:'11',due:'2026-12-16'}];
   assert(build(s).actions.length<=2);
 });
+test('review handoffs stay open without consuming assignments, forecasts, check-ins or meetings',async()=>{
+  const s=sample();
+  const review={key:'8/7',name:'Awaiting customer validation'},active={key:'8/9',name:'Corrections requested'};
+  s.snap.base.tasks=[];
+  const [a,b,d]=s.snap.restricted.tasks;
+  a.stages=b.stages=[review];d.stages=[active];
+  b.owners=['3'];b.due='2026-12-11';
+  s.receipts=[{kind:'checkin',task:b.id,status:'verified',at:now-2*DAY}];
+  s.infer=async(_,input)=>{
+    assert.deepEqual(input.tasks[0].stages,a.stages);
+    return {order:[a.id,b.id,d.id],workStages:[active.key],qa:[],follow:b.id,session:b.id};
+  };
+  const run=async()=>build({...s,analysis:await classify(s)});
+  const p=await run();
+  assert.equal(p.counts.monitoring,2);
+  assert.equal(p.counts.capacityGap,0);
+  assert.deepEqual(p.actions.map(v=>[v.kind,v.task]),[['allocate',d.id]]);
+  d.predecessors=[a.id];assert.equal((await run()).counts.blocked,1);
+  d.predecessors=[];d.stages=[review,active];
+  const held=await run();
+  assert.equal(held.outcome,'in_progress');assert.deepEqual(held.actions,[]);
+  s.prior=held.analysis;a.stages=[active];
+  assert.deepEqual((await run()).actions.map(v=>v.task),[a.id]);
+  a.stages=null;
+  assert.equal((await run()).counts.unknownStage,1);
+  s.infer=async()=>({order:['11','12','13'],qa:[],follow:b.id});
+  assert.deepEqual((await run()).actions,[]);
+});
 test('cycles, dependencies, insufficient capacity, hidden work and changed dates cannot trigger blind edits',()=>{
   const s=sample();const [a,b,d]=s.snap.restricted.tasks;
   a.predecessors=['12'];b.predecessors=['11'];d.hiddenDependency=true;
