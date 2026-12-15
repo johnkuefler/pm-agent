@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.join(root, 'dashboard.html'), 'utf8');
 
 test('dashboard exposes only operational PM views', () => {
   const tabs = [...html.matchAll(/data-tab="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(tabs, ['tasks', 'slack', 'meeting', 'learning', 'admin']);
+  assert.deepEqual(tabs, ['tasks', 'slack', 'meeting', 'pm', 'learning', 'admin']);
   for (const tab of tabs) assert.match(html, new RegExp(`id="page-${tab}"`));
 
   const removed = ['projects', 'executive', 'fleet', 'transcripts', 'memory', 'live', 'intelligence',
@@ -33,6 +33,7 @@ test('dashboard assets are focused, deploy-versioned, and valid JavaScript', () 
     '/assets/js/dashboard-transcripts.js',
     '/assets/js/dashboard-slack-log.js',
     '/assets/js/dashboard-connections.js',
+    '/assets/js/dashboard-pm.js',
     '/assets/js/dashboard-learning.js',
     '/assets/js/dashboard-admin.js',
     '/assets/js/dashboard-init.js',
@@ -48,7 +49,7 @@ test('dashboard assets are focused, deploy-versioned, and valid JavaScript', () 
 
 test('core task, Slack, meeting, transcript, and settings controls remain visible', () => {
   for (const id of [
-    'learn-body', 'learn-status', 'task-list', 'new-task-destination', 'slack-log-search', 'slack-log-range',
+    'pm-body', 'pm-status', 'learn-body', 'learn-status', 'task-list', 'new-task-destination', 'slack-log-search', 'slack-log-range',
     'slack-log-status', 'slack-log-list',
     'url', 'transcript-list', 'calendar-status', 'mcp-list', 'nc-list', 'nc-form',
   ]) assert.match(html, new RegExp(`id="${id}"`));

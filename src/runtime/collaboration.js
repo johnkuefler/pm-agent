@@ -97,6 +97,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const prioritize = require('./brain/social/triage').triage({access,twGet,financial,legacyTurn,expression});
   const historyDirectory = require('./brain/history-directory').historyDirectory({store,access,workspace:()=>slackPolicy()?.workspace});
   const history = require('./brain/agency-history').agencyHistory({db,store,financial,semantic,directory:historyDirectory});
+  const pm=require('./pm/manager').projectManagement({store,db,access,slack,twGet,financial,expression,agency,history,botId});
+  require('../routes/pm')(app,pm);
   const briefs = require('./brain/agency-delivery').agencyDelivery({semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
@@ -265,7 +267,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     await post({channel:event.channel,thread:event.thread_ts,inboundTs:event.ts},reply);
     return true;
   }
-  return { timeBilling, tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
+  return { pm, timeBilling, tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
     group, social:affect.social, guide, assist, participation, quality, learning, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };

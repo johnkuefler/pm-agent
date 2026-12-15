@@ -3641,7 +3641,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
-  const privateReply = await timeBilling.inbound(event,sourceAttestation)
+  const privateReply = await collaboration.pm.inbound(event,sourceAttestation)
+    ?? await timeBilling.inbound(event,sourceAttestation)
     ?? await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
       collaboration.personal.profile(sourceAttestation),await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS),FINANCIAL_PATTERNS)
@@ -3912,7 +3913,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       {...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision)) return;
     if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile,assignments.handle)) return;
     const review = decision.kind==='project_review' ? await require('./src/surfaces/slack/project-review').projectReview({
-      source:sourceAttestation,text,decision,history:claudeMessages,access:collaboration.access,get:twApiGet,financial:containsFinancialContent}) : null;
+      source:sourceAttestation,text,decision,history:claudeMessages,access:collaboration.access,pm:collaboration.pm,get:twApiGet,financial:containsFinancialContent}) : null;
     claudeMessages = review ? [review.message || {role:'user',content:review.fallback}] :
       social.replyWindow(decision,claudeMessages,text,Boolean(dmProfile) && !rootThreadTs);
     // URL READING: gather links from the current message + the thread, fetch their real
@@ -6625,6 +6626,7 @@ async function completePostListenStartup(background) {
     if (process.env.NORA_AGENCY_BRIEFS === '1') scheduleRecurringRuntimeJob('agency-meeting-history', 60000,
       args => collaboration.history.tick(args), {initialDelayMs:12000,timeoutMs:55000});
     scheduleRecurringRuntimeJob('public-ai-news', 30 * 60 * 1000, () => publicAiNews.tick(), { initialDelayMs: 1500, timeoutMs: 90000 });
+    scheduleRecurringRuntimeJob('project-management',60000,args=>collaboration.pm.tick(args),{initialDelayMs:40000,timeoutMs:250000});
     scheduleRecurringRuntimeJob('learning', 60000, args => collaboration.learning.tick(args), {initialDelayMs:60000,timeoutMs:360000});
     scheduleRecurringRuntimeJob('interaction-quality', 300000, args => Promise.all([collaboration.quality.tick(args),
       jobDelivery.recover(args.signal)]), {initialDelayMs:25000,timeoutMs:30000});

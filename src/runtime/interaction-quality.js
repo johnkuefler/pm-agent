@@ -238,6 +238,8 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
     }
     summary.followThrough=require('./follow-through').followThrough(rows,lookups,
       jobs.filter(j=>Date.parse(j.created_at)>=at-day || ['queued','running'].includes(j.status)),tasks,at);
+    const projects=await store.scan('pmproject');
+    if(projects.length)summary.pm=require('./pm/manager').quality(projects,at);
     summary.reviewer=reviewer;
     summary.reviewQueue={processed,waiting:eligible.length-processed};
     const {samples,...coverage}=await spoken;
