@@ -73,6 +73,14 @@ test('only authorized task matches, safe fields and canonical GitHub links reach
   assert.deepEqual(rows[0].matched,['123456']);
   assert.equal(rows[1].link,'https://github.com/company/product/pull/7');
   assert.match(rows[2].text,/deployment.*test.*success/);
+  assert.deepEqual(rows[1].fact.deploymentsForThisChange,[{environment:'test',result:'success'}]);
+  assert.deepEqual(rows[1].fact.linkedWork,[{title:'Pending',state:'open'}]);
+  assert.doesNotMatch(JSON.stringify(rows.map(r=>r.fact)),/123456|aaaaaaa|556677/);
+  const prod={...saved.rows[2],sha:'b'.repeat(40),branch:'production',at:new Date(now-5000).toISOString()};
+  const comparison=evidence(c,{...saved,rows:[...saved.rows,prod]},[],now).deploymentFacts;
+  assert.deepEqual(comparison[0],{environment:'test',status:'success',differentRevisions:['production'],newerThan:['production'],matchingEnvironments:[]});
+  const {cite}=require('../../src/runtime/pm/github');
+  assert.deepEqual(cite(rows,['src_2','src_2','src_1','src_3','untrusted']),[rows[1].link,rows[0].link]);
   assert.doesNotMatch(JSON.stringify(rows),/556677/);
   let input;
   const r=await classify({c:{...c,delivery:{workLists:['1'],watchLists:[],qaLists:[]}},
