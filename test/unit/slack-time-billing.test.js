@@ -74,9 +74,10 @@ test('review across pages is read only, signed, scoped, single-use and has no fi
   const f=fixture();
   const review=await f.preview();
   assert.match(review,/mark 2 time entries billable/);
-  assert.doesNotMatch(review,/private|42|costRate/);
   const c=code(review);
   assert.ok(c);
+  // The random confirmation token can itself contain the digits of a masked value.
+  assert.doesNotMatch(review.replace(c,''),/private|42|costRate/);
   for (const o of [{user:'U2'},{channel:'D2'},{channel_type:'channel'},{bot_id:'B'},{subtype:'message_changed'}]) await f.confirm(c,o);
   for (const txt of ['yes','no','quote '+c,c+' please']) await f.confirm(txt);
   assert.equal(f.writes.length,0);
