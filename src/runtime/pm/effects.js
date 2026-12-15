@@ -7,11 +7,13 @@ const {sharedTask}=require('../../integrations/teamwork-visibility');
 const {hash,check,id,yes}=require('./teamwork');
 const {DAY}=require('./planning');
 const {projectMember}=require('../../surfaces/meeting/spoken-task-draft');
-const messages=['nudge','status','escalate'];
+const {kinds}=require('./delivery');
+const messages=['nudge','status','escalate','checkin'];
 const decisions=['scope','budget','client'];
 const delegated=['nudge','status','escalate','annotate','create'];
 function authority(config,a) {
   if(config.mode==='shadow')return 'shadow';
+  if(kinds.includes(a.kind))return config.mode==='acting'&&config.delivery?.worker===a.person?'automatic':'shadow';
   if(config.mode!=='acting'||!config.allow.includes(a.kind)||!delegated.includes(a.kind))return 'approval';
   if(a.kind==='status'&&!config.channel)return 'approval';
   if(a.kind==='create'&&(!config.lists.includes(a.list)||a.person!==config.nora||a.minutes>config.maxMinutes))
@@ -34,8 +36,14 @@ function allowedNow(row,a,now) {
   const prior=row.receipts||[];
   if(prior.some(r=>r.key===a.key || r.subject===a.subject && (r.status==='uncertain'||now-r.at<DAY)))return false;
   if(!hours(now,row.config.timezone))return false;
+  if(row.config.delivery?.daysOff.includes(new Date(now).toLocaleDateString('sv-SE',{timeZone:row.config.timezone})))return false;
+  if(a.kind==='session'&&prior.some(v=>v.kind==='session'&&now-v.at<7*DAY))return false;
   const recent=prior.filter(r=>now-r.at<DAY && r.status!=='declined');
-  if(messages.includes(a.kind))return !recent.some(r=>r.recipient===(a.kind==='status'&&row.config.channel||a.person||row.config.sponsor)&&messages.includes(r.kind));
+  if(messages.includes(a.kind)){
+    const destination=p=>p===row.config.person?row.config.sponsor:p;
+    const target=destination(a.kind==='status'&&row.config.channel||a.person||row.config.sponsor);
+    return !recent.some(r=>destination(r.recipient)===target&&messages.includes(r.kind));
+  }
   return recent.filter(r=>!messages.includes(r.kind)).length<row.config.maxWrites;
 }
 
@@ -75,6 +83,7 @@ async function recipient(c,a,{db,access,slack,botId,store,twGet},snapshot,now) {
   return dm.channel.id;
 }
 async function execute({a,c,snapshot,client,deps,signal,now,before}) {
+  if(kinds.includes(a.kind))return require('./operations').perform({a,c,snapshot,client,deps,signal,now,before,recipient});
   const {get,send}=client;
   const {base,permissions,raw}=snapshot;
   const request={signal};

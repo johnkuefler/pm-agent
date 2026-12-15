@@ -21,18 +21,41 @@ Use the dashboard session's operatorApi on /admin/brain/pm. GET returns operatio
 }
 ```
 
-The channel is optional. Verify the bot and sponsor are members. A public workspace channel requires explicit broadcast and only receives totals of shared tasks. A private channel requires current staff and project membership of all recipients. Slack Connect is excluded. The sponsor-only lane combines approved private lists visible to both accounts, recent human channel posts, and, when available, mapped wiki and Fleet evidence plus meeting excerpts that pass existing attendance checks. Those inputs can prompt a private escalation only. The shared planner sees project-visible Teamwork work. The service never expands list access.
+The channel is optional. Verify the bot and sponsor are members. A public workspace channel requires explicit broadcast and only receives totals of shared tasks. A private channel requires current staff and project membership of all recipients. Slack Connect is excluded. The sponsor-only lane combines approved private lists visible to both accounts, recent human channel posts, and, when available, mapped wiki and Fleet evidence plus meeting excerpts that pass existing attendance checks. Those inputs stay in the sponsor lane, including delegated delivery reviews. The shared planner sees project-visible Teamwork work. The service never expands list access.
 
 ## Modes and controls
 
 - Shadow reviews without delivery or changes, even before ownership transfer.
 - Assisted requires exact approval per action and active ownership.
-- Acting performs only delegated actions while Nora owns the project. New automatic tasks require an existing open task, a permitted list, explicit dates and estimate, and Nora as assignee. Appending factual task descriptions is allowed only when enabled. Moving a date or assigning another person requires approval. Client, money and scope proposals record decisions only. This service cannot email clients, change budgets or access, mark work accepted, or modify private tasks.
+- Acting performs only delegated actions while Nora owns the project. New automatic tasks require an existing open task, a permitted list, explicit dates and estimate, and Nora as assignee. Appending factual task descriptions is allowed only when enabled. Without a delivery grant, moving dates and assigning people require approval and private tasks are read-only. Client, money and scope proposals record decisions only. The service cannot email clients, change budgets, change access or archive a project.
 - Change mode by reconfiguring with the current version. Pause, resume or request review from Projects. The review button queues work. An unconfirmed provider outcome pauses automation. Reconcile the exact action in the provider, then reconfigure with its returned reconcile ID as config.reconciledKey. No blind retries.
 
 Ask in a private Slack DM using the project name, for example “How’s the launch looking?” or “What do you need from me?” Continue with a short follow-up like “What about QA?” The sponsor can ask to pause or resume project management, review a proposal, accept or decline it and give feedback in ordinary language. No project ID or command is needed.
 
 A project-wide pause or restart shows its scope first. Confirm the exact question in the same DM within ten minutes. For task proposals, reply directly after the offer, within an hour and before the proposal expires. Another message, edit, changed evidence or changed project access invalidates that confirmation. Private details stay in the verified sponsor DM. The underlying operator controls and explicit legacy commands remain available.
+
+## Delegated delivery
+
+Add an optional delivery object to the operator configuration. First POST `{"action":"preview","config":...}` through the authenticated Projects endpoint. It ranks real work and checks capacity without creating a project record, writing to Teamwork or sending messages. Confirm the owner and review gaps before configuring. Removing delivery stops future scheduling and assignments. Existing tasks and invitations remain.
+
+```json
+{
+  "worker": "<sponsor Teamwork ID>",
+  "workLists": ["<approved shared delivery list>"],
+  "watchLists": ["<shared list to track only>"],
+  "qaLists": ["<approved private QA list>"],
+  "maxOpen": 3,
+  "dailyMinutes": 120,
+  "daysOff": [],
+  "meetings": true
+}
+```
+
+The model ranks live work. The scheduler respects existing owners, dependencies, the project deadline, weekdays, days off, calendar conflicts and estimated workload across projects. Only minutes are retained from unrelated projects. It can give unowned work to the verified sponsor, with at most one item awaiting an estimate. It dates ready work and replans missed dates it previously set. Forecasts are tentative until verified in Teamwork. Ask for the plan or capacity gaps in the sponsor DM.
+
+For private QA both accounts must retain access. A fix prompts retesting. Closing needs an explicit successful retest and acceptance from the assigned sponsor on that task, independently checked. A later confirmed regression can reopen it. A private signoff request follows completion of the tracked work and project milestones. No GitHub connection is implied.
+
+When enabled, an unresolved written attempt at least a day old can lead to a 20-minute internal Google Meet with the sponsor, at most once in a rolling week. Nora uses her own mailbox and the existing Recall meeting service. The invite links to the task. The spoken opening uses no private QA text. Post-call evidence is subject to the existing attendee checks. An unverified transcript cannot supply acceptance.
 
 ## Monitoring
 

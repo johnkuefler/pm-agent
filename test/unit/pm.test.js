@@ -50,6 +50,7 @@ function harness(){
     },sources:async()=>({rows:env.sources||[],gaps:[]}),
     infer:async(prompt,input)=>{
       env.inputs.push(input);
+      if(input.latestComments)return {order:['7','6'],qa:[]};
       if(input.candidates)return {allow:env.veto?[]:[0,1,2],quantities:{0:[],1:[],2:[]}};
       if(input.privateContext)return {...output,summary:'Confidential',proposals:env.privateActions||[]};
       return {...output,proposals:env.actions};
@@ -67,6 +68,43 @@ function harness(){
   const pm=projectManagement(deps);
   return Object.assign(env,{deps,pm,init:(extra={})=>pm.configure({...cfg,...extra}),tick:()=>pm.tick(),dm:(...args)=>pm.inbound(...signed(...args))});
 }
+test('delivery preview is read-only and concurrent review reserves one verified assignment',async()=>{
+  for(const conflict of [false,true]){
+    const h=harness();h.actions=[];
+    h.base.project.end='2026-12-30';
+    for(const t of [...h.base.tasks,...h.restricted.tasks])t.description='';
+    Object.assign(h.restricted.tasks[0],{owners:[],due:null});
+    let writes=0,version='a';
+    h.deps.capacity=async()=>({calendar:[{day:'2026-12-17',minutes:120}],revision:version});
+    h.deps.execute=async({a,before})=>{
+      assert.equal(a.kind,'allocate');assert.equal(a.task,'7');assert.equal(a.person,'3');
+      if(conflict)version='b';
+      await before();writes++;return {status:'verified',receipt:a.task};
+    };
+    const delivery={worker:'3',workLists:['4'],qaLists:['5']};
+    const preview=await h.pm.control({action:'preview',config:{...cfg,delivery}});
+    assert.deepEqual(preview.kinds,['allocate']);assert.equal(h.row(),undefined);
+    await h.init({delivery});
+    await Promise.all([h.tick(),h.tick()]);
+    assert.equal(h.row().issue,conflict?'capacity_changed':null);
+    assert.equal(writes,conflict?0:1);
+    assert.equal(h.row().receipts.length,writes);
+    if(writes)assert.equal(h.row().receipts[0].due,'2026-12-17');
+    assert.equal(h.messages.length,0);
+  }
+});
+test('the private signoff handoff is sent once even across repeated final reviews',async()=>{
+  const h=harness();h.actions=[];h.base.project.end='2026-12-30';
+  for(const t of [...h.base.tasks,...h.restricted.tasks])Object.assign(t,{description:'',done:true,completed:'2026-12-15'});
+  h.deps.capacity=async()=>({calendar:[],revision:'done'});
+  await h.init({delivery:{worker:'3',workLists:['4'],qaLists:['5']}});
+  await h.tick();
+  assert.equal(h.row().issue,null);
+  assert.equal(h.row().receipts[0].milestone,'signoff');
+  h.now+=86400001;await h.tick();
+  assert.equal(h.messages.length,1);assert.equal(h.messages[0].channel,'D1');
+  assert.match(h.messages[0].text,/signoff/);
+});
 test('configuration is explicit, narrow and cannot alias a human',()=>{
   for(const extra of [{nora:'3'},{allow:['email']},{privateLists:['4']},{maxWrites:99},{mode:'all'},{charter:'$20'},{channel:'X'}])
     assert.throws(()=>configuration({...cfg,...extra},financial));

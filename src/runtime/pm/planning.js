@@ -140,7 +140,8 @@ async function plan({data,prior={},config,now,financial,signal,infer=ask,restric
   const refs=references(data);
   input.facts=facts(data,work.counts);
   const guidance=[care.standard,expression?.()?.instruction||profiles[4].instruction].join(' ');
-  const response=await infer(planPrompt+' '+quantityPolicy+' '+guidance,{...input,charter:config.charter,privateContext:restricted},signal);
+  const remit=config.delivery?' A separate delivery scheduler handles unassigned work, routine estimates, private QA retest and internal dates. Do not escalate those or ask who should handle them. Reserve escalations for conflicting priorities, scope, true capacity shortfalls, or decisions only a sponsor can make. ':'';
+  const response=await infer(planPrompt+remit+' '+quantityPolicy+' '+guidance,{...input,charter:config.charter,privateContext:restricted},signal);
   const summary=clean(response.summary?.replace?.(/\u2014/g,', '),1400,financial);
   check(summary && Array.isArray(response.records)&&Array.isArray(response.proposals)&&Array.isArray(response.priorities)
     &&['on_track','at_risk','blocked','unknown'].includes(response.health),'plan_shape');
