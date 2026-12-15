@@ -10,8 +10,10 @@ function requested(decision,prior){
   return decision?.sources?.includes('github') || (prior?.github && decision?.route==='followup' && !decision.sources?.length);
 }
 function select(repos,question,client,prior){
-  const text=' '+norm(question)+' ';
-  const exact=repos.filter(r=>text.includes(' '+norm(r.fullName.split('/')[1])+' '));
+  // Punctuation is significant in a GitHub slug. Normalizing it like prose
+  // can turn a request for a provider into a request for its namesake repo.
+  const tokens=new Set((question.toLowerCase().match(/[a-z0-9_.-]+/g)||[]).map(t=>t.replace(/\.+$/,'')));
+  const exact=repos.filter(r=>tokens.has(r.fullName.split('/')[1].toLowerCase()));
   if(exact.length)return exact;
   if(client){
     const aliases=[client.name,...client.aliases||[]].map(norm).filter(n=>n.length>=3);

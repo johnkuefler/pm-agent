@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const {project,query,githubClient}=require('../../src/integrations/github-activity');
 const {activitySync,repoKey,signalKey,resource}=require('../../src/runtime/brain/github-sync');
-const {githubAnswers,requested,rosterRevision}=require('../../src/runtime/brain/github-answers');
+const {githubAnswers,requested,rosterRevision,select}=require('../../src/runtime/brain/github-answers');
 const {identity}=require('../../src/runtime/brain/semantic-passages');
 const {semanticSync}=require('../../src/runtime/brain/semantic-sync');
 const {voiceLookup}=require('../../src/surfaces/meeting/live-lookup');
@@ -24,6 +24,14 @@ const runs=[{id:3,repository:{id:42},updated_at:date,conclusion:'success',name:'
 const decision={route:'knowledge',sources:['github']};
 const ctx={team:'T1',direct:true,users:['U1']};
 const question='What changed in Alpha Big Co?';
+test('a provider mention cannot override a client alias or switch repositories in a follow-up',()=>{
+  const special={fullName:'Org/.github'},similar={fullName:'Org/abcdef-shop'};
+  const repos=[special,similar,repo],client={name:'Alpha Big Co',aliases:['ABC']};
+  assert.deepEqual(select(repos,'What changed in the Alpha Big Co Shopify theme on GitHub lately?',client),[repo]);
+  assert.deepEqual(select(repos,'Check GitHub again',null,{keys:[identity(resource(repo))]}),[repo]);
+  assert.deepEqual(select(repos,'What changed in Org/.github?',null),[special]);
+  assert.deepEqual(select(repos,'Check Org/ABC-Shop.',null),[repo]);
+});
 const signal=AbortSignal.timeout(20000);
 const logger={info(){},warn(){}};
 function fixture(){
