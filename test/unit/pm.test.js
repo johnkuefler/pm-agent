@@ -49,7 +49,7 @@ function harness(){
     },sources:async()=>({rows:env.sources||[],gaps:[]}),
     infer:async(prompt,input)=>{
       env.inputs.push(input);
-      if(input.candidates)return {allow:env.veto?[]:[0,1,2]};
+      if(input.candidates)return {allow:env.veto?[]:[0,1,2],quantities:{0:[],1:[],2:[]}};
       if(input.privateContext)return {...output,summary:'Confidential',proposals:env.privateActions||[]};
       return {...output,proposals:env.actions};
     },slack:async(method,body)=>{
@@ -326,4 +326,26 @@ test('a revoked sponsor or channel change between planning and delivery prevents
   h.deps.snapshot=async args=>{const result=await snap(args);if(h.reads===3)h.external=true;return result;};
   await h.tick();
   assert.equal(h.messages.length,0);assert.equal(h.row().issue,'channel_scope');assert.equal(h.row().sending,null);
+});
+
+test('only evidence-backed metrics, dates and IDs survive the second review',async()=>{
+  const data={...base,project:{...base.project,end:'2026-12-30'},
+    tasks:[{...item,owners:[],due:null},{...item,id:'7',due:null},{...item,id:'8',owners:[]}]};
+  const work=inventory(data,at);
+  assert.equal(work.counts.unassigned,2);
+  assert.equal(work.counts.undated,2);
+  assert.equal(work.counts.missingOwnerAndDate,1);
+  const {facts,verifiedQuantities}=require('../../src/runtime/pm/planning');
+  const f=facts(data,work.counts);
+  const observed={span:'1',fact:'counts.missingOwnerAndDate'};
+  assert(verifiedQuantities({text:'1 missing both. Check by 2026-12-30.'},[observed,{span:'2026-12-30',fact:'project.end'}],f));
+  assert(!verifiedQuantities({text:'2 missing both.'},[{...observed,span:'2'}],f));
+  assert(!verifiedQuantities({text:'10 missing both.'},[observed],f));
+  assert(!verifiedQuantities({text:'5 builds.'},[{span:'5',fact:'counts.builds'}],f));
+  assert(!verifiedQuantities({text:'Check the 5 builds.'},[],f));
+  assert(!verifiedQuantities({text:'Check the five builds.'},undefined,f));
+  const infer=async(prompt,input)=>input.candidates?{allow:[0,1,2],quantities:{0:[observed],1:[]}}:
+    {...output,proposals:['1 missing both.','There are 5 builds.','There are five builds.'].map(text=>({...proposal,kind:'escalate',text}))};
+  const p=await plan({data,config:cfg,now:at,financial,infer});
+  assert.deepEqual(p.proposals.map(a=>a.text),['1 missing both.']);
 });
