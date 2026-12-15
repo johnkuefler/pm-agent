@@ -51,10 +51,12 @@ function fixture(){
     return {permission:f.revoked?'none':'read',user:{id:f.wrong?99:9,login:'ada'}};
   }};
   const github=activitySync({app,client,store,policy,financial,logger,now:()=>f.stamp});
-  const briefs={warm:async()=>{},client:q=>q===question?{name:'Alpha Big Co',aliases:['ABC']}:null,
+  const briefs={warm:async()=>{},client:q=>[question,'Alpha Big Co'].includes(q)?{id:1,name:'Alpha Big Co',aliases:['ABC']}:null,
+    currentSections:async sections=>sections.map(s=>({...s,text:'Updated cart task'})),
     read:async()=>({sections:[{type:'teamwork',key:1,title:'Project',text:'Check the cart',at:f.stamp,url:'https://example.com/app/projects/1'}]})};
   const service=githubAnswers({github,policy,financial,briefs,semantic:{activity:async keys=>{f.keys.push(keys);return [];}},
-    synthesize:async(_,e,gate,s,q)=>{f.asked.push(q);f.evidence=e;await f.during?.();return {text:'The checkout changed on dev.',refs:[0]};}});
+    synthesize:async(_,e,gate,s,q)=>{f.asked.push(q);f.evidence=e;await f.during?.();return {text:'The checkout changed on dev.',refs:
+      !f.partial && e.at(-1).type==='teamwork'?[0,e.length-1]:[0]};}});
   return Object.assign(f,{github,service,briefs,client,ask:(aud=async()=>ctx,d=decision)=>service.respond(question,d,null,aud,signal)});
 }
 test('minimal GraphQL projection, resource identity, safe links and all activity kinds',()=>{
@@ -184,9 +186,66 @@ test('a source-specific knowledge follow-up stays inside the previously cited re
 test('an authorized DM can combine shared Teamwork and GitHub evidence',async()=>{
   const f=fixture();await f.github.refresh(signal);
   const result=await f.ask(undefined,{...decision,sources:['github','teamwork']});
-  assert.equal(result.sources.length,1);assert.equal(f.grants,2);
+  assert.equal(result.sources.length,2);assert.equal(f.grants,2);
   assert.ok(f.evidence.some(s=>s.type==='teamwork'));assert.ok(f.evidence.some(s=>s.type==='github'));
   assert.equal(requested({route:'followup',sources:['wiki']},result.briefTurn),false);
+});
+const overview={route:'brief',detail:'overview',sources:[]};
+test('broad project questions combine fresh permitted tasks and GitHub, including an elliptical comparison',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const audience=async()=>({team:'T1',spoken:true,users:['U1'],projects:['1']});
+  assert.ok(f.service.overview(overview));
+  assert.ok(!f.service.overview({...overview,sources:['teamwork']}));
+  assert.ok(!f.service.overview({...overview,detail:'deadline'}));
+  const result=await f.ask(audience,overview);
+  assert.equal(result.sources.length,2);
+  assert.equal(f.evidence.at(-1).text,'Updated cart task');
+  assert.ok(!requested({route:'followup',detail:'deadline',sources:[]},result.briefTurn));
+  const follow=await f.service.respond('Do those two line up?',{route:'followup',sources:['github','teamwork']},
+    result.briefTurn,audience,signal);
+  assert.equal(follow.sources.length,2);
+  f.partial=true;
+  assert.deepEqual((await f.ask(audience,overview)).sources,[]);
+});
+test('no client guesses, ambiguous aliases, unauthorized tasks or stale audience on a combined answer',async()=>{
+  for(const mode of ['unknown','ambiguous','wrong project','changed','failed read','revoked']){
+    const f=fixture();await f.github.refresh(signal);
+    const audience={team:'T1',spoken:true,users:['U1'],projects:[mode==='wrong project'?'2':'1']};
+    if(mode==='unknown')f.briefs.client=()=>null;
+    if(mode==='ambiguous')f.briefs.clients=()=>[{id:2,name:'Another',aliases:['ABC']}];
+    if(mode==='changed')f.during=()=>{audience.projects=[];};
+    if(mode==='revoked')f.during=()=>{f.revoked=true;};
+    if(mode==='failed read')f.briefs.currentSections=async()=>{throw Error();};
+    const result=await f.ask(async()=>({...audience}),overview);
+    assert.deepEqual(result.sources,[],mode);
+    if(!['changed','revoked'].includes(mode))assert.equal(f.asked.length,0,mode);
+  }
+});
+test('one signed participant may receive a time-limited operator share only for this bot and recording',async()=>{
+  const {githubAudience}=require('../../src/runtime/brain/github-audience');
+  const {applyParticipantEvent}=require('../../src/surfaces/meeting/participant-audio');
+  const {keyFor}=require('../../src/runtime/collaboration-store');
+  for(const mode of ['approved','unsigned','foreign','additional','recording','room','participant','expired','rejoined','revoked','other repo','during']){
+    const f=fixture(),now=Date.now(),session={voiceRoster:new Map()};
+    const current=session.voiceRoster;current.fromAdmission=true;
+    const admit=(id,time)=>applyParticipantEvent(session,{event:'participant_events.join',data:{recording:{id:'rec'},
+      data:{timestamp:{absolute:new Date(time).toISOString()},participant:{id,extra_data:{zoom:{guest:true}}}}}},null,mode!=='unsigned');
+    admit('8',now-5000);
+    if(mode==='additional')admit('9',now-3000);
+    if(mode==='rejoined')admit('8',now);
+    const grant={sponsor:'U1',room:mode==='room'?'other':'room',issued:now-2000,expires:mode==='expired'?now-1:now+60000,
+      repo:mode==='other repo'?99:42,participant:mode==='participant'?'3':'8',recording:mode==='recording'?'rec2':'rec'};
+    await f.store.update(keyFor('githubshare','bot'),()=>grant);
+    const meeting={origin:{direct:true,user:'U1',team:'T1'},room:{id:'room'},bot:'bot'};
+    const scope={resources:['p'],catalog:{p:{type:'teamwork',projectId:1}}};
+    await f.github.refresh(signal);
+    if(mode==='revoked')f.revoked=true;
+    if(mode==='during')f.during=()=>admit('10',Date.now());
+    const aud=()=>githubAudience({current,scope,meeting,bot:mode==='foreign'?'other':'bot',store:f.store});
+    const result=await f.ask(aud,overview);
+    assert.equal(result.sources.length,mode==='approved'?2:0,mode);
+    assert.equal(current.get('8').human,false);
+  }
 });
 test('signed Slack DM, event retry, cited reply and scoped follow-up use the same topic',async t=>{
   for(const env of ['NORA_AGENCY_BRIEFS','NORA_KNOWLEDGE_ENABLED']){

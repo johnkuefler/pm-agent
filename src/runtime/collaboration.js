@@ -161,14 +161,15 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
     const {briefIntent,taskPointers}=require('./brain/agency-delivery');
     async function voiceAnswer(options) {
-      if(activity?.requested(options.decision,options.history?.at(-1)?.briefTurn)){
-        return activity.respond(options.question,options.decision,options.history?.at(-1)?.briefTurn,async()=>{
-          const current=roster(),present=[...(current?.values()||[])].filter(p=>p.present);
-          const users=githubPolicy.zoom&&agencyRoom()&&current?.fromAdmission&&!current.uncertain&&
-            present.length&&present.every(p=>p.stableId&&p.joinedAt)
-            ?await access.accounts(present.map(p=>p.stableId),m.origin.team):[];
-          return {spoken:true,team:m.origin.team,users,revision:scopeNow()?.revision};
-        },options.signal);
+      const priorTurn=options.history?.at(-1)?.briefTurn;
+      const automatic=activity?.overview(options.decision) && agencyRoom() && !options.roundup && !options.appraisal?.organization;
+      if(automatic || activity?.requested(options.decision,priorTurn)){
+        const result=await activity.respond(options.question,options.decision,priorTurn,async()=>
+          githubPolicy.zoom && agencyRoom() && require('./brain/github-audience').githubAudience({
+            current:roster(),scope:scopeNow(),meeting:m,bot,store,access
+          }),automatic?AbortSignal.any([options.signal,AbortSignal.timeout(8000)]):options.signal);
+        // Missing optional evidence must not turn a routine brief into an access error.
+        if(!automatic || result.sources.length)return result;
       }
       if (!agencyRoom() || options.roundup || options.appraisal?.organization) return answer(options);
       const last=options.history?.at(-1)?.briefTurn;

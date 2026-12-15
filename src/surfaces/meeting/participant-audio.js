@@ -25,7 +25,11 @@ function applyParticipantEvent(session, body, policy, signed = false) {
   const recording = body.data?.recording?.id;
   const joinedAt = signed && action==='join' && zoom?.guest===false && stableId ? timestamp :
     signed && action!=='join' && previous?.present && previous.stableId===stableId && previous.recording===recording ? previous.joinedAt : null;
-  roster.set(id, { present, speaking, human, timestamp, stableId, joinedAt, recording });
+  // A signed admission can bind an explicit, occurrence-only audience grant.
+  // It never identifies a guest as staff, even if their display name matches.
+  const admittedAt=signed && action==='join' ? timestamp :
+    signed && previous?.present && previous.recording===recording && previous.stableId===stableId ? previous.admittedAt : null;
+  roster.set(id, { present, speaking, human, timestamp, stableId, joinedAt, recording, admittedAt });
   if (present && human && !previous?.human) session.greetHuman?.();
   if ((present && !human && !previous?.present) || (previous?.present && stableId !== previous.stableId)) session.resetVoiceAudience?.();
   else session.revalidateVoiceAudience?.();
