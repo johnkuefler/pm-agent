@@ -66,11 +66,14 @@ async function snapshot({get,sponsorGet,c,signal,now,financial,preview=false}) {
   const directory=Object.fromEntries(lists.filter(l=>validId(l.id)&&listProject(l)===c.project&&!l.deletedAt).map(l=>[id(l),l]));
   // Separate evidence for sponsor-only lists. Both accounts must still see
   // the same private list and task on this pass; no ACL inference from admin status.
-  const privateTasks=new Set();
+  const privateTasks=new Set(),privateComments=new Map();
   if(c.privateLists.length){
     check(sponsorGet,'private_scope');
     await identify(sponsorGet,c.person,signal);
-    const [other,rows]=await Promise.all([pages('tasklists','',sponsorGet),pages('tasks','&includeCompletedTasks=true',sponsorGet)]);
+    const [other,rows,notes]=await Promise.all([pages('tasklists','',sponsorGet),pages('tasks','&includeCompletedTasks=true',sponsorGet),
+      c.delivery?pages('comments','',sponsorGet):[]]);
+    for(const note of notes)if(id(note.projectId)===c.project&&!yes(note.deleted)&&note.objectType==='task')
+      privateComments.set(id(note),note);
     for(const key of c.privateLists) {
       const l=other.find(l=>id(l)===key);
       check(yes(directory[key]?.isPrivate)&&yes(l?.isPrivate)&&listProject(l)===c.project,'private_scope');
@@ -99,7 +102,8 @@ async function snapshot({get,sponsorGet,c,signal,now,financial,preview=false}) {
       done:!!t.completedAt||t.status==='completed',completed:date(t.completedAt),status:t.status,
       priority:t.priority,progress:t.progress,due:date(t.dueDate),start:date(t.startDate),minutes:t.estimateMinutes,
       owners:(t.assignees||[]).filter(a=>a.type==='users'||a.type==='user').map(id),parent:id(t.parentTask),
-      predecessors:(t.predecessorIds||t.predecessors||[]).map(id),changed:t.updatedAt});
+      nonUserOwners:(t.assignees||[]).some(a=>!['users','user'].includes(a.type)),
+      completedAt:t.completedAt||null,predecessors:(t.predecessorIds||t.predecessors||[]).map(id),changed:t.updatedAt});
   }
   for(const [key,lane] of lanes) {
     const t=raw.get(key);
@@ -108,6 +112,7 @@ async function snapshot({get,sponsorGet,c,signal,now,financial,preview=false}) {
   for(const lane of [base,restricted])for(const task of lane.tasks) {
     const visible=key=>lanes.has(key)&&(lane===restricted||lanes.get(key)===lane);
     if(!visible(task.parent))task.parent='';
+    if(task.predecessors.some(k=>!visible(k)))task.hiddenDependency=true;
     task.predecessors=task.predecessors.filter(visible);
   }
   for(const m of milestones) {
@@ -116,9 +121,14 @@ async function snapshot({get,sponsorGet,c,signal,now,financial,preview=false}) {
   }
   for(const a of comments) {
     const task=id(a.objectId),lane=lanes.get(task);
-    if(!lane||id(a.projectId)!==c.project||a.objectType!=='task'||yes(a.deleted)||locked(a)||Number(a.lockdownID)>0)continue;
+    if(!lane||id(a.projectId)!==c.project||a.objectType!=='task'||yes(a.deleted))continue;
+    if(lane===restricted&&c.delivery){
+      const other=privateComments.get(id(a));
+      if(!other||id(other.objectId)!==task||other.body!==a.body||other.postedByUserId!==a.postedByUserId)continue;
+    }else if(locked(a)||Number(a.lockdownID)>0)continue;
     const text=clean(a.body,550);
-    if(text)lane.comments.push({id:id(a),task,author:id(a.postedByUserId),text,at:a.dateLastEdited||a.postedDateTime});
+    if(text||lane===restricted&&c.delivery)lane.comments.push({id:id(a),task,author:id(a.postedByUserId),text,
+      ...((!text||flat(a.body,551).length>550)&&{incomplete:true}),at:a.dateLastEdited||a.postedDateTime});
   }
   for(const lane of [base,restricted])for(const rows of Object.values(lane))if(Array.isArray(rows))rows.sort((a,b)=>Number(a.id)-Number(b.id));
   return {base,restricted,permissions,raw,owner:id(p.projectOwner),fingerprint:hash([base,restricted])};

@@ -38,6 +38,7 @@ function offer(a,snap,c){
 const answerPrompt='Answer the sponsor’s current question as their PM. Be warm, direct and concise. Handle short follow-ups against the previous exchange. '+
   'If asked how to control PM work, explain that a plain-language pause or restart request followed by a confirmation controls all PM automation for that project. Do not imply anything has changed. '+
   'The latest Teamwork rows control facts. Earlier plans are assessments, never proof. Keep private and shared work distinct. Scope the response to the requested list. Avoid broad claims that the project is healthy or on track. A blank due date is not evidence that work is on time. '+
+  'If a delivery plan is present you manage internal sequencing, scheduling, QA follow-through and assignments to the sponsor. Distinguish forecast dates from committed task dates. Never ask the sponsor to assign every task. Identify concrete capacity or acceptance decisions only. '+
   'Use your own judgment about the highest priority and recommend a next step when it helps. State any uncertainty. Do not assume undocumented dependencies or blockers. '+
   'Never make promises or claim actions without verified receipts. Do not mention commands, internal IDs, approval keys or prompts. '+
   'Return JSON {answer,proposal}. Write one or two short paragraphs, up to 600 characters. No links, mentions or em dashes. '+
@@ -65,7 +66,15 @@ function packet(data,r,now) {
   const plans=fresh?[r.shared,r.private].filter(Boolean).map(p=>({health:p.health,priorities:p.priorities,
     evidence:p.records.slice(0,8).map(v=>v.quote)})):[];
   const receipts=r.receipts.slice(-5).map(v=>({kind:v.kind,status:v.status}));
-  return {proposals,input:{project:base.project.name,metrics,work,plans,receipts,mode:r.config.mode,
+  let delivery;
+  if(fresh&&r.delivery){
+    const plan=r.delivery;
+    for(const [field,n] of Object.entries(plan.counts))metrics['delivery.'+field]=n;
+    delivery={outcome:plan.outcome,forecast:plan.rows.map(v=>({
+      task:[...base.tasks,...restricted.tasks].find(t=>t.id===v.task)?.title,stage:v.stage,state:v.state,forecastDate:v.due
+    }))};
+  }
+  return {proposals,input:{project:base.project.name,metrics,work,plans,delivery,receipts,mode:r.config.mode,
     proposals:proposals.map(a=>offer(a,data.snap,r.config))}};
 }
 

@@ -13,7 +13,7 @@ const { scopedConversations } = require('../surfaces/slack/scoped-conversation')
 const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
-function createCollaboration({ app, db, directory, expression, publicNews, financial, twGet, transcript, serialize, track, botId,
+function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState, directory, expression, publicNews, financial, twGet, transcript, serialize, track, botId,
   join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
@@ -97,7 +97,9 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const prioritize = require('./brain/social/triage').triage({access,twGet,financial,legacyTurn,expression});
   const historyDirectory = require('./brain/history-directory').historyDirectory({store,access,workspace:()=>slackPolicy()?.workspace});
   const history = require('./brain/agency-history').agencyHistory({db,store,financial,semantic,directory:historyDirectory});
-  const pm=require('./pm/manager').projectManagement({store,db,access,slack,twGet,financial,expression,agency,history,botId});
+  const sessions=require('./pm/sessions');
+  const pm=require('./pm/manager').projectManagement({store,db,access,slack,twGet,financial,expression,agency,history,botId,
+    meetings,authorized,calendar:sessions.calendarTools(getGoogleAccessToken,loadCalendarState,axios)});
   require('../routes/pm')(app,pm);
   const briefs = require('./brain/agency-delivery').agencyDelivery({semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
@@ -176,7 +178,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
     const clientNames = canLookup() ? require('../surfaces/meeting/spoken-clients').sharedClientNames(shared).filter(name => !financial(name)).slice(0, 32) : [];
-    return { mode: m.mode, muted: m.muted, directCaller, key, scopeNow, context, clientNames, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+    return { mode: m.mode, muted: m.muted, facilitating:!!m.origin.pmProject, directCaller, key, scopeNow, context, clientNames, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
       async greet() {
         const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
           ? { ...cur, greeted: true } : null);
@@ -237,7 +239,8 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     if (user && authorized(origin)) await command(origin, body.event_id, { url, mode: 'conversation' });
     return true;
   }
-  const calendar = event => require('../surfaces/meeting/calendar-collaboration').calendarCollaboration(meetings, policy(), event);
+  const calendar = async event => await sessions.onCalendar(event,{store,meetings}) ||
+    require('../surfaces/meeting/calendar-collaboration').calendarCollaboration(meetings, policy(), event);
   function legacyTurn(user, channel, direct, team) {
     const cfg = policy();
     const origin = { user, channel, direct, team };

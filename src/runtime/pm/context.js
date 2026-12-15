@@ -38,6 +38,10 @@ async function sources(c,deps,signal) {
       for(const m of pages)add('meeting',m.key,[...(m.followUps||[]).map(v=>v.quote),m.text].join(' '),m.revision);
     }
   }catch{gaps.push('brief');}
+  if(c.delivery?.meetings&&history)try{
+    const pages=await require('./sessions').discussions(c,deps,signal);
+    for(const m of pages)add('meeting-pm',m.key,['Task '+m.task,...(m.followUps||[]).map(v=>v.quote),m.text].join(' '),m.revision);
+  }catch{gaps.push('working_session');}
   signal?.throwIfAborted();
   return {rows:rows.sort((a,b)=>a.id.localeCompare(b.id)),gaps};
 }

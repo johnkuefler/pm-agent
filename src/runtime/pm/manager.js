@@ -11,6 +11,8 @@ const effects=require('./effects');
 const key=p=>keyFor('pmproject',String(p));
 const windowMs=15*60000;
 const modes=['shadow','assisted','acting'];
+const delivery=require('./delivery');
+const {loadCapacity}=require('./capacity');
 
 function configuration(input,financial) {
   const {project,nora,person,team,sponsor,mode,allow=[],lists=[],privateLists=[],channel='',channelName='',
@@ -26,14 +28,14 @@ function configuration(input,financial) {
     maxMinutes>0&&maxMinutes<=480,'limits');
   effects.hours(Date.now(),timezone);
   return {project,nora,person,team,sponsor,mode,allow,lists,privateLists,channel,channelName,broadcast:broadcast===true,
-    maxWrites,maxMinutes,timezone,charter};
+    maxWrites,maxMinutes,timezone,charter,...(input.delivery&&{delivery:delivery.settings({person,nora,lists,privateLists},input.delivery)})};
 }
 function redact(r,reason) {
-  return {...r,shared:null,private:null,actions:[],fingerprint:null,issue:reason,next:0,lease:null};
+  return {...r,shared:null,private:null,delivery:null,actions:[],fingerprint:null,issue:reason,next:0,lease:null};
 }
 function review(r) {
   return {project:r.config.project,mode:r.config.mode,channel:r.config.channelName,paused:r.paused,
-    owner:r.owner===r.config.nora,checked:r.checked,next:r.next,issue:r.issue,gaps:r.gaps,
+    owner:r.owner===r.config.nora,driving:!!r.config.delivery,deliveryChecked:r.delivery?.at,checked:r.checked,next:r.next,issue:r.issue,gaps:r.gaps,
     reconcile:r.issue==='unconfirmed'?r.receipts.at(-1)?.key:undefined,
     busy:!!r.lease,health:r.shared?.health,counts:r.shared?.counts,metrics:r.metrics,
     pending:r.actions?.filter(a=>a.authority==='approval'&&!a.state).length||0,
@@ -86,10 +88,10 @@ function projectManagement(deps){
     const actor=(await access.verifiedStaff([c.sponsor],c.team))?.[0];
     check(id(actor?.person)===c.person,'sponsor');
     const snap=await (deps.snapshot||tw.snapshot)({get:client().get,sponsorGet:deps.twGet,c,signal,now:now(),financial,preview});
-    check(c.lists.every(k=>snap.base.lists.some(l=>l.id===k)),'list_scope');
+    check([...c.lists,...(c.delivery?.watchLists||[])].every(k=>snap.base.lists.some(l=>l.id===k)),'list_scope');
     const extra=await (deps.sources||sources)(c,deps,signal);
     const restricted={...snap.base,...snap.restricted,sources:extra.rows};
-    return {snap,restricted,gaps:extra.gaps,sharedHash:hash(snap.base),privateHash:hash(restricted),
+    return {snap,restricted,actor,gaps:extra.gaps,sharedHash:hash(snap.base),privateHash:hash(restricted),
       fingerprint:hash([snap.fingerprint,extra,snap.owner,snap.permissions])};
   };
   async function configure(input,version=0) {
@@ -98,6 +100,10 @@ function projectManagement(deps){
     if(c.channel){
       check(!gaps.includes('channel'),'channel_scope');
       await room(c,deps);
+    }
+    if(c.delivery){
+      check(snap.base.people.some(p=>p.id===c.delivery.worker&&p.staff)&&tw.yes(snap.permissions['edit-all-tasks']),'delivery_scope');
+      check(c.delivery.qaLists.every(k=>snap.restricted.lists.some(l=>l.id===k)),'private_scope');
     }
     if(c.mode==='acting'){
       if(c.allow.includes('create'))check(tw.yes(snap.permissions['add-tasks']),'create');
@@ -108,7 +114,7 @@ function projectManagement(deps){
       if((old?.version||0)!==version||old?.sending)return null;
       if(old?.issue==='unconfirmed'&&!input.reconciledKey)return null;
       if(old?.issue==='unconfirmed'&&old.receipts.at(-1)?.key!==input.reconciledKey)return null;
-      return {config:c,name:snap.base.project.name,owner:snap.owner,paused:false,sending:null,receipts:old?.receipts||[],feedback:[],actions:[],
+      return {config:c,name:snap.base.project.name,owner:snap.owner,paused:false,sending:null,receipts:old?.receipts||[],feedback:old?.feedback||[],actions:[],
         metrics:old?.metrics||{},next:0};
     });
     check(result.changed,'conflict');
@@ -150,16 +156,33 @@ function projectManagement(deps){
         const result=await plan({data:body,prior:previous,config:c,now:start,financial,signal,infer,expression,restricted:name==='private'});
         return {...result,hash:h,today:body.today};
       };
-      const [shared,personal]=await Promise.all([evaluate('shared',snap.base,sharedHash),
-        restricted.tasks.length||restricted.sources.length?evaluate('private',restricted,privateHash):null]);
+      const [shared,personal,roadmap]=await Promise.all([evaluate('shared',snap.base,sharedHash),
+        restricted.tasks.length||restricted.sources.length?evaluate('private',restricted,privateHash):null,
+        c.delivery?delivery.delivery({c,snap,actor:data.actor,client:client(),deps,signal,now:start,receipts:old.receipts,
+          prior:old.delivery?.analysis,sources:restricted.sources}):null]);
       signal.throwIfAborted();
       const actions=[];
+      if(roadmap)for(const a of roadmap.actions){
+        const item=effects.bind(c,a,hash([fingerprint,roadmap.revision]),true);
+        if(!old.receipts.some(v=>v.key===item.key))actions.push({...item,expires:start+windowMs});
+      }
       for(const [p,h] of [[shared,sharedHash],[personal,privateHash]])for(let a of p?.proposals||[]){
+        if(roadmap&&a.kind==='reassign'&&a.person!==c.delivery.worker)continue;
+        if(roadmap&&a.task&&roadmap.actions.some(v=>v.task===a.task)&&
+          ['move_date','reassign','nudge','escalate'].includes(a.kind))continue;
         if(a.kind==='status'&&c.broadcast)a={...a,aggregate:true,task:'',text:effects.progress(snap.base)};
         const item=effects.bind(c,a,h,p===personal);
         if(actions.some(v=>v.subject===item.subject)||old.receipts.some(v=>v.key===item.key||item.kind==='escalate'&&v.items?.includes(item.key)))continue;
         const prior=old.actions.find(v=>v.key===item.key);
         actions.push({...item,expires:p.at+DAY,state:prior?.state||null});
+      }
+      if(roadmap?.outcome==='ready_for_signoff'&&c.allow.includes('escalate')&&
+        !old.receipts.some(v=>v.milestone==='signoff'&&v.status==='verified')){
+        const text=snap.base.project.name+' has no open work in the delivery plan or open project milestones. Can you confirm final signoff or flag anything still missing?';
+        if(!financial(text)){
+          const notice=effects.bind(c,{kind:'escalate',text,milestone:'signoff',source:'project',task:'',reason:'Delivery review'},fingerprint,true);
+          if(!old.receipts.some(v=>v.key===notice.key))actions.push({...notice,expires:start+windowMs});
+        }
       }
       // One sponsor DM covers both lanes and invites exact approval only in a signed DM.
       const escalations=actions.filter(a=>a.kind==='escalate'&&a.authority==='automatic');
@@ -170,22 +193,26 @@ function projectManagement(deps){
         const text=parts.join('\n\n');
         if(!financial(text)&&text.length<2600){
           const bundle=effects.bind(c,{kind:'escalate',text,source:'project',reason:'Sponsor review',
-            task:'',items:[...escalations,...pending].map(a=>a.key)},fingerprint,true);
+            task:'',milestone:escalations.find(v=>v.milestone)?.milestone,items:[...escalations,...pending].map(a=>a.key)},fingerprint,true);
           for(const e of escalations)actions.splice(actions.indexOf(e),1);
           if(!old.receipts.some(v=>v.key===bundle.key))actions.unshift({...bundle,expires:start+DAY});
         }
       }
-      const row=await locked(r=>({...r,name:snap.base.project.name,shared,private:personal,actions,owner:snap.owner,started:true,refresh:false,
+      const row=await locked(r=>({...r,name:snap.base.project.name,shared,private:personal,delivery:roadmap,actions,owner:snap.owner,started:true,refresh:false,
         fingerprint,metrics:measures(old,shared,start),checked:start,issue:null,gaps}));
       const a=actions.sort((a,b)=>Number(!!b.state)-Number(!!a.state))
         .find(v=>v.expires>now()&&effects.allowedNow(row,v,now())&&!(old.deferred?.[v.key]>now()));
       if(!a){await locked(r=>({...r,lease:null,next:now()+windowMs}));return;}
       candidate=a.key;
       const receipt={key:a.key,kind:a.kind,scope:a.scope,subject:a.subject,at:now(),
-        items:a.items,recipient:a.kind==='status'&&c.channel||a.person||c.sponsor};
+        items:a.items,milestone:a.milestone,task:a.task,due:a.due,recipient:a.kind==='status'&&c.channel||a.person||c.sponsor};
       const before=async verifyAudience=>{
         const fresh=await read(c,signal);
         check(fingerprint===fresh.fingerprint&&a.expires>now(),'changed');
+        if(delivery.kinds.includes(a.kind)){
+          const current=await (deps.capacity||loadCapacity)({c,snap:fresh.snap,actor:fresh.actor,client:client(),deps,signal,now:now()});
+          check(roadmap.revision===current.revision,'capacity_changed');
+        }
         if(verifyAudience)await verifyAudience();
         signal.throwIfAborted();
         await locked(r=>!r.sending&&effects.allowedNow(r,a,now())?{...r,sending:receipt}:null);
@@ -236,6 +263,15 @@ function projectManagement(deps){
   }
   async function control({action,config,project,version}) {
     if(action==='configure')return configure(config,version);
+    if(action==='preview'){
+      const c=configuration(config,financial);
+      check(c.delivery,'config');
+      const signal=AbortSignal.timeout(100000);
+      const {snap,restricted,actor,gaps}=await read(c,signal,true);
+      const old=await store.read(key(c.project));
+      const preview=await delivery.delivery({c,snap,actor,client:client(),deps,signal,now:now(),receipts:old?.receipts||[],sources:restricted.sources});
+      return {gaps,owner:snap.owner===c.nora,ready:true,kinds:[...new Set(preview.actions.map(a=>a.kind))]};
+    }
     check(validId(project)&&['pause','review','resume'].includes(action),'config');
     const result=await store.update(key(project),r=>{
       if(!r||r.version!==version||r.sending||action!=='pause'&&r.lease?.until>now())return null;

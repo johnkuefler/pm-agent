@@ -1278,7 +1278,7 @@ async function postScopedSlack(origin, message, observation) {
   await auditScopedReceipt(origin, receipt, 'scoped_reply', message, observation);
   return receipt;
 }
-const collaboration = createCollaboration({ app, db, publicNews: publicAiNews, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
+const collaboration = createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState, publicNews: publicAiNews, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
   post: postScopedSlack, statusReceipt: (origin, ts) => auditScopedReceipt(origin, {ok:true,ts}, 'meeting_status'), engage: shouldEngageInThread,
@@ -1576,7 +1576,7 @@ app.post('/webhook/recall-calendar', verifyRecallDashboard, async (req, res) => 
     const SERVER_HOST = req.get('host');
 
     for (const ev of events) {
-      if (ev.is_deleted || !ev.meeting_url) { await collaboration.calendar({ id: ev.id, cancelled: true }); continue; }
+      if (ev.is_deleted || !ev.meeting_url) { await collaboration.calendar({ id: ev.id, raw:ev.raw, cancelled: true }); continue; }
 
       // Skip past meetings (end time in the past). Slight grace window for late starts.
       const endTs = ev.end_time ? new Date(ev.end_time).getTime() : null;

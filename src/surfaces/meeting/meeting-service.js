@@ -19,7 +19,8 @@ function meetingService({ store, zoom, join, recoverBot, observe, leave, onMute,
   const roomKey = id => keyFor('room', [process.env.NORA_ZOOM_ACCOUNT_ID || 'default', id]);
   async function request({ requestId, origin, topic, url, mode = 'conversation', scheduledAt = null, resources = [] }) {
     if (!authorized(origin)) throw new Error('Meeting access is unavailable here.');
-    const parsed = url ? zoomLink(url) : null;
+    const working=origin.pmProject&&origin.calendar&&origin.meetingOnly&&scheduledAt;
+    const parsed = url ? (working?require('../../runtime/pm/sessions').meetLink(url):zoomLink(url)) : null;
     if (url && !parsed) throw new Error('Use a Zoom participant link.');
     if (!url && !ready()) throw new Error('The Zoom host is not configured for calls without a host present.');
     const requestKey = keyFor('request', [origin.team, requestId]);
