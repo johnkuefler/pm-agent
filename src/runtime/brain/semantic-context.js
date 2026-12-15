@@ -7,7 +7,7 @@ const local=require('./embedding');
 
 // Rank only inside the current resource intersection. Return pointers, never
 // vector-side text. A failed lookup still has the existing live tool path.
-function semanticContext({db,store,knowledge,financial,embed=local.embed,
+function semanticContext({db,store,knowledge,financial,github,embed=local.embed,
   vectors=semanticStore({db,model:local.model,dimensions:local.dimensions}),logger=console}) {
   async function matches(keys,question,signal,limit=6) {
     if(!keys.length || !question?.trim() || financial(question))return [];
@@ -77,6 +77,6 @@ function semanticContext({db,store,knowledge,financial,embed=local.embed,
     }catch{signal?.throwIfAborted();return sections;}
   }
   const observe=stats=>logger.info?.('Semantic retrieval '+JSON.stringify(stats));
-  return {rank,meetings,brief,observe,tick:semanticSync({db,store,knowledge,vectors,embed,financial,logger})};
+  return {rank,meetings,brief,observe,activity:matches,tick:semanticSync({github,db,store,knowledge,vectors,embed,financial,logger})};
 }
 module.exports={semanticContext};

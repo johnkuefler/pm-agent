@@ -11,7 +11,7 @@ const token=({key,id})=>key+'\n'+id;
 
 // Use the same directory the brief service validated. This is an inventory,
 // never an audience grant. A brief alone cannot authorize a raw read.
-async function inventory({bindings,shard,store,db,stamp,agency}) {
+async function inventory({bindings,shard,store,db,stamp,agency,github}) {
   const sources=new Map(),missing=new Set(),rows=new Map();
   let unknownAgency=false;
   const add=r=>sources.set(identity(r),r);
@@ -45,6 +45,7 @@ async function inventory({bindings,shard,store,db,stamp,agency}) {
       }else missing.add(key);
     }else entry(key,r,'record');
   }
+  if(github)for(const r of await github.inventory())entry(identity(r),r,'record',r.revision);
   if(agency){
     const meetings=await db.q("SELECT t.bot_id,t.updated_at FROM "+db.DB_SCHEMA+".transcripts t LEFT JOIN "+
       db.DB_SCHEMA+".app_state a ON a.key='meeting-assistance:'||t.bot_id WHERE t.ended IS NOT NULL AND t.utterance_count>0 "+
@@ -58,7 +59,7 @@ async function inventory({bindings,shard,store,db,stamp,agency}) {
   return {rows,missing,unknownAgency};
 }
 
-function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,logger=console,
+function semanticSync({store,db,knowledge,vectors,embed,financial,github,now=Date.now,logger=console,
   agency=()=>process.env.NORA_AGENCY_BRIEFS==='1'}) {
   async function update(doc,previous,stamp,signal) {
     const {key,id,r,type}=doc;
@@ -73,7 +74,7 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
       page={title:'',content:meetingText(t.transcript,financial)};
     }else{
       try {
-        page=await knowledge.indexPage(r,id,signal);
+        page=type==='github'?await github.indexPage(r):await knowledge.indexPage(r,id,signal);
         version=doc.revision+':'+fingerprint(page);
       }catch(error){
         if(error.code!=='NORA_INDEX_SKIP')throw error;
@@ -90,7 +91,7 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,now=Date.now,l
     return parts.length?'indexed':'skipped';
   }
   async function run(bindings,shard,stamp,signal,retry) {
-    const {rows,missing,unknownAgency}=await inventory({bindings,shard,stamp,store,db,agency:agency()});
+    const {rows,missing,unknownAgency}=await inventory({bindings,shard,stamp,store,db,agency:agency(),github});
     const prior=new Map((await vectors.list()).map(row=>[token(row),row]));
     const removed=[...prior].filter(([id,row])=>!rows.has(id)&&(!(unknownAgency||missing.has(row.key))||row.checkedAt<stamp-24*HOUR)).map(([,v])=>v);
     await vectors.remove(removed);

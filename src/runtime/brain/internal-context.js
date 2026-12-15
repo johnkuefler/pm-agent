@@ -37,7 +37,7 @@ function compile(rows) {
   }
   return {rows,postings};
 }
-function internalContext({store, directory, semantic, bindings=configured, now=Date.now, logger=console}) {
+function internalContext({store, directory, semantic, github, bindings=configured, now=Date.now, logger=console}) {
   const shards = new Map();
   async function refresh(key, resource, signal) {
     const stamp=now();
@@ -58,6 +58,9 @@ function internalContext({store, directory, semantic, bindings=configured, now=D
     if (row?.updated && row.updated !== shards.get(key)?.updated) shards.set(key,{...compile(row.records),updated:row.updated});
   }
   async function tick({signal}={}) {
+    await Promise.all([index(signal),github?.refresh(signal||AbortSignal.timeout(48000)).catch(()=>logger.warn('GitHub refresh deferred'))]);
+  }
+  async function index(signal) {
     const grants=bindings();
     for (const key of shards.keys()) if (!grants.has(key)) shards.delete(key);
     const entries=[...grants];

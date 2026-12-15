@@ -39,7 +39,7 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
-function agencyDelivery({semantic,personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
+function agencyDelivery({github,semantic,personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal,prior,options={}) {
     const {detail,route,citing}=options;
     const prep=detail==='prepare';
@@ -175,7 +175,8 @@ function agencyDelivery({semantic,personal,briefs,access,history,documents,store
       const active=prev?.expires>Date.now();
       if(!direct && e.type!=='app_mention' && !active)return false;
       const intent=briefIntent(prepare?{route:'brief',detail:'prepare'}:decision,active && prev);
-      if(!code && !intent.asking){
+      const activity=!code&&!prepare&&github?.requested(decision,active&&prev);
+      if(!code && !activity && !intent.asking){
         if(active)await store.update(topic,()=>({expires:0}));
         return false;
       }
@@ -192,6 +193,18 @@ function agencyDelivery({semantic,personal,briefs,access,history,documents,store
       let deliveryStarted=false;
       try {
         if(code){const ok=await access.redeem(code[1],origin);await post(origin,ok?'Your signed-in Zoom account is linked.':'That link could not be verified.');return true;}
+        if(activity){
+          const result=await github.respond(q,decision,active&&prev,async()=>({
+            team:origin.team,direct,channel:origin.channel,users:await access.slackAudience(origin,botId())
+          }),AbortSignal.timeout(26000));
+          const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
+          const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+          deliveryStarted=true;
+          const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
+          await store.update(topic,()=>delivered?.ok&&result.briefTurn?
+            {...result.briefTurn,expires:Date.now()+3600000}:{expires:0});
+          return true;
+        }
         if(!client){await post(origin,'Which client is this for? I need a verified client and audience to share a brief.');return true;}
         const audience=async()=>{
           const users=direct ? await access.slackAudience(origin,botId()).catch(()=>[]) : [];

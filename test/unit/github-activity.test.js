@@ -1,0 +1,158 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const {project,query,githubClient}=require('../../src/integrations/github-activity');
+const {activitySync,repoKey,signalKey,resource}=require('../../src/runtime/brain/github-sync');
+const {githubAnswers,requested,rosterRevision}=require('../../src/runtime/brain/github-answers');
+const {identity}=require('../../src/runtime/brain/semantic-passages');
+const {semanticSync}=require('../../src/runtime/brain/semantic-sync');
+const {voiceLookup}=require('../../src/surfaces/meeting/live-lookup');
+const {agencyDelivery}=require('../../src/runtime/brain/agency-delivery');
+const {verifySlackRequest}=require('../../src/runtime/source-attestation');
+const financial=s=>s.includes('budget');
+const repo={id:42,node:'foo',fullName:'Org/abc-shop',owner:10};
+const date='2026-12-12T12:24:00Z',sha='a'.repeat(40);
+const node={id:'foo',databaseId:42,nameWithOwner:repo.fullName,owner:{databaseId:10},
+  refs:{nodes:[{name:'dev',target:{history:{nodes:[{committedDate:date,oid:sha,messageHeadline:'Improve checkout'}]}}}]},
+  releases:{nodes:[{tagName:'v1',publishedAt:date},{isDraft:true,tagName:'hidden',publishedAt:date}]},
+  deployments:{nodes:[{environment:'dev',databaseId:33,commitOid:sha,createdAt:date,latestStatus:{state:'SUCCESS',createdAt:date}}]},
+  pullRequests:{nodes:[{number:1,title:'Improve checkout',baseRefName:'dev',state:'MERGED',mergedAt:date,
+    reviews:{nodes:[{state:'APPROVED',submittedAt:date}]}}]},
+  issues:{nodes:['budget','https://evil.invalid','password: bad','test@mail.example'].map((title,n)=>({number:n+1,title,updatedAt:date}))}};
+const runs=[{id:3,repository:{id:42},updated_at:date,conclusion:'success',name:'CI',head_sha:sha}];
+const decision={route:'knowledge',sources:['github']};
+const ctx={team:'T1',direct:true,users:['U1']};
+const question='What changed in Alpha Big Co?';
+const signal=AbortSignal.timeout(20000);
+const logger={info(){},warn(){}};
+function fixture(){
+  const state=new Map();
+  const store={read:async k=>state.get(k),scan:async()=>[],update:async(k,f)=>{
+    const n=f(state.get(k));if(n)state.set(k,n);return {changed:!!n,value:state.get(k)};
+  }};
+  const policy={owner:10,team:'T1',users:{U1:{id:9,login:'ada',repos:[42]}},zoom:true};
+  const app={owner:10,secret:'secret'};
+  const f={store,stamp:Date.now(),policy,rows:[repo],batches:0,grants:0,asked:[],evidence:[],keys:[]};
+  const client={token:async()=>({value:'test'}),list:async()=>f.rows,batch:async group=>{
+    f.batches++;return group.map(r=>project(r,node,runs,financial));
+  },request:async path=>{
+    if(path==='/repos/Org/abc-shop')return {id:42,owner:{id:10},full_name:repo.fullName};
+    assert.equal(path,'/repos/Org/abc-shop/collaborators/ada/permission');
+    f.grants++;
+    return {permission:f.revoked?'none':'read',user:{id:f.wrong?99:9,login:'ada'}};
+  }};
+  const github=activitySync({app,client,store,policy,financial,logger,now:()=>f.stamp});
+  const briefs={warm:async()=>{},client:q=>q===question?{name:'Alpha Big Co',aliases:['ABC']}:null,
+    read:async()=>({sections:[{type:'teamwork',key:1,title:'Project',text:'Check the cart',at:f.stamp,url:'https://example.com/app/projects/1'}]})};
+  const service=githubAnswers({github,policy,financial,briefs,semantic:{activity:async keys=>{f.keys.push(keys);return [];}},
+    synthesize:async(_,e,gate,s,q)=>{f.asked.push(q);f.evidence=e;await f.during?.();return {text:'The checkout changed on dev.',refs:[0]};}});
+  return Object.assign(f,{github,service,briefs,client,ask:(aud=async()=>ctx,d=decision)=>service.respond(question,d,null,aud,signal)});
+}
+test('minimal GraphQL projection, resource identity, safe links and all activity kinds',()=>{
+  assert.doesNotMatch(query(false),/history\(|releases\(/);
+  assert.doesNotMatch(query(true),/\b(body|diff|email|files|logs)\b/);
+  const r=project(repo,node,runs,financial);
+  assert.equal(r.rows.length,10);
+  assert.doesNotMatch(JSON.stringify(r.rows),/evil|password|budget|test@mail|hidden/);
+  for(const type of ['commit','workflow run','PR #1','review','deployment','issue #','release'])assert.ok(r.rows.some(v=>v.text.includes(type)));
+  assert.throws(()=>project(repo,{...node,owner:{databaseId:20}},runs,financial));
+  assert.notEqual(identity(resource(repo)),identity(resource({...repo,owner:20})));
+});
+test('installation refuses extra write scope, suspension and a different organization',async()=>{
+  const pem=crypto.generateKeyPairSync('rsa',{modulusLength:2048}).privateKey;
+  for(const overrides of [{suspended_at:date},{permissions:{issues:'write'}},{account:{id:11}}]){
+    const app={owner:10,org:'Org',app:1,pem};
+    const api=githubClient(app,financial,{request:async()=>({data:{account:{id:10},app_id:1,id:2,permissions:{issues:'read'},...overrides}})});
+    await assert.rejects(api.list(signal),/installation scope/);
+  }
+});
+test('signed webhook is only an invalidation, duplicate and foreign notifications cannot introduce facts',async()=>{
+  const f=fixture();await f.github.refresh(signal);await f.github.refresh(signal);assert.equal(f.batches,1);
+  for(const owner of [22,10]){
+    const raw=Buffer.from(JSON.stringify({repository:{id:42,owner:{id:owner}},body:'untrusted text'}));
+    const sig='sha256='+crypto.createHmac('sha256','secret').update(raw).digest('hex');
+    assert.equal(await f.github.webhook(Buffer.from('wrong'),sig),false);
+    await f.github.webhook(raw,sig);await f.github.webhook(raw,sig);
+    assert.doesNotMatch(JSON.stringify(await f.store.read(signalKey(10))),/untrusted/);
+    await f.github.refresh(signal);assert.equal(f.batches,owner===10?2:1);
+  }
+  f.stamp+=3600001;await f.github.refresh(signal);assert.equal(f.batches,3);
+});
+test('semantic sync embeds once, preserves an unchanged revision and prunes removed grants',async()=>{
+  const f=fixture(),index=new Map();
+  const vectors={list:async()=>[...index.values()],touch:async()=>{},replace:async r=>index.set(r.key,r),remove:async rows=>rows.forEach(r=>index.delete(r.key))};
+  const run=semanticSync({github:f.github,store:f.store,agency:()=>false,embed:async parts=>parts.map(()=>[1]),vectors,financial,logger,now:()=>f.stamp});
+  await f.github.refresh(signal);
+  assert.equal((await run(new Map(),null,signal)).indexed,1);
+  assert.ok(index.get(identity(resource(repo))).chunks.length);
+  f.stamp+=3600001;await f.github.refresh(signal);
+  assert.equal((await run(new Map(),null,signal)).indexed,0);
+  f.rows=[];f.stamp+=3600001;await f.github.refresh(signal);
+  assert.equal((await run(new Map(),null,signal)).removed,1);
+  assert.equal(index.size,0);
+});
+test('unknown users, cross-workspace, unauthorized Zoom listeners and unapproved channels never search',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  for(const c of [{...ctx,users:[]},{...ctx,team:'T2'},{...ctx,direct:false,channel:'C1'},
+    {...ctx,direct:false,spoken:true,users:['U1','U2']},{...ctx,users:['U2']}]){
+    assert.equal((await f.ask(async()=>c)).sources.length,0);
+  }
+  f.policy.users.U1.repos=[];
+  assert.equal((await f.ask()).sources.length,0);
+  assert.equal(f.keys.length,0);assert.equal(f.asked.length,0);
+});
+test('changed GitHub identity or revoked access blocks retrieval and audience drift blocks delivery',async()=>{
+  for(const change of ['wrong','revoked','during','audience','stale','revision','removed']){
+    const f=fixture();await f.github.refresh(signal);f[change]=true;
+    f.during=async()=>{
+      if(change==='during')f.revoked=true;
+      if(change==='stale')f.stamp+=7200001;
+      if(change==='revision')await f.store.update(repoKey(10,42),v=>({...v,revision:'new'}));
+      if(change==='removed'){f.rows=[];f.stamp+=3600001;await f.github.refresh(signal);}
+    };
+    const result=await f.ask(async()=>change==='audience'&&f.asked.length?{...ctx,users:['U2']}:ctx);
+    assert.equal(result.sources.length,0,change);assert.doesNotMatch(result.text,/checkout|abc-shop/);
+    if(['wrong','revoked'].includes(change))assert.equal(f.asked.length,0);
+  }
+});
+test('an authorized DM can combine shared Teamwork and GitHub evidence',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const result=await f.ask(undefined,{...decision,sources:['github','teamwork']});
+  assert.equal(result.sources.length,1);assert.equal(f.grants,2);
+  assert.ok(f.evidence.some(s=>s.type==='teamwork'));assert.ok(f.evidence.some(s=>s.type==='github'));
+  assert.equal(requested({route:'followup',sources:['wiki']},result.briefTurn),false);
+});
+test('signed Slack DM, event retry, cited reply and scoped follow-up use the same topic',async t=>{
+  for(const env of ['NORA_AGENCY_BRIEFS','NORA_KNOWLEDGE_ENABLED']){
+    const old=process.env[env];process.env[env]='1';t.after(()=>{if(old==null)delete process.env[env];else process.env[env]=old;});
+  }
+  const f=fixture(),sent=[];await f.github.refresh(signal);
+  const service=agencyDelivery({github:f.service,briefs:f.briefs,store:f.store,workspace:()=>ctx.team,
+    serialize:(_,fn)=>fn(),botId:()=> 'B',access:{slackAudience:async()=>ctx.users},post:async(_,msg)=>{sent.push(msg);return {ok:true};}});
+  for(const [i,text] of [question,'And is that live?'].entries()){
+    const event={type:'message',channel_type:'im',channel:'D1',user:'U1',text,ts:(Date.now()/1000+i).toFixed(6)};
+    const body={event,event_id:'Ev'+i,team_id:'T1'},timestamp=String(Math.floor(Date.now()/1000)),rawBody=JSON.stringify(body);
+    const signature='v0='+crypto.createHmac('sha256','key').update('v0:'+timestamp+':'+rawBody).digest('hex');
+    const proof=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'key'}).attestation;
+    await require('../helpers/appraised')(event,i?'followup':'knowledge','ordinary',{sources:i?[]:['github']});
+    assert.equal(await service.inbound(body,null),false);
+    for(let n=0;n<2;n++)assert.equal(await service.inbound(body,proof),true);
+  }
+  assert.equal(sent.length,2);assert.match(sent[0],/https:\/\/github.com\/Org\/abc-shop/);assert.match(f.asked[1],/Alpha Big Co.*\nFollow-up/);
+});
+test('Zoom bridge uses checked evidence and discards an answer if a guest enters',async()=>{
+  for(const join of [true,false]){
+    const f=fixture(),sent=[],people=new Map([['1',{stableId:'a',present:true,joinedAt:1}]]);
+    people.fromAdmission=true;
+    await f.github.refresh(signal);
+    if(join)f.during=()=>people.set('2',{present:true});
+    const live=voiceLookup({store:f.store,bot:'bot',available:()=>true,scopeNow:()=>({revision:rosterRevision(people)}),
+      appraisal:()=>decision,send:e=>sent.push(e),references:async()=>'',logger,
+      answer:o=>f.service.respond(o.question,o.decision,null,async()=>({...ctx,direct:false,spoken:true}),o.signal)});
+    live.hear({type:'session.input_transcript.delta',delta:question,start_ms:0,end_ms:500});
+    await live.delegate({delegation:{id:'q',target:'client'}});
+    assert.equal(sent.some(s=>s.content?.includes('checkout changed')),!join);
+    assert.doesNotMatch(JSON.stringify(sent),/github.com/);
+  }
+});
