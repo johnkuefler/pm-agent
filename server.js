@@ -3645,7 +3645,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     ?? await timeBilling.inbound(event,sourceAttestation)
     ?? await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
-      collaboration.personal.profile(sourceAttestation),await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS),FINANCIAL_PATTERNS)
+      {...collaboration.personal.profile(sourceAttestation),pm:await collaboration.pm.prepare(event,sourceAttestation)},await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS),FINANCIAL_PATTERNS)
+    ?? await collaboration.pm.converse(event,sourceAttestation)
     ?? (await collaboration.guide(body,sourceAttestation) ? '' : null)
     ?? await privateVideo.inbound(event, sourceAttestation)
     ?? await assignments.handle(event, sourceAttestation)

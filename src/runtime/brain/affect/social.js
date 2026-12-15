@@ -43,7 +43,7 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
       if(assessment.focus!=='current')signals.priorReference=true;
     }
     if (['chat','listen','celebrate','reflect'].includes(result.kind)) signals.socialOnly=true;
-    return {...result,...state,quiet,signals,...(review && {projectLabel:assessment.projectLabel}),hint:hints.join(' '),route:assessment?.route,focus:assessment?.focus,detail:assessment?.detail,sources:assessment?.sources,complex:assessment?.complex===true};
+    return {...result,...state,quiet,signals,...(assessment?.management&&{management:assessment.management}),...(review && {projectLabel:assessment.projectLabel}),hint:hints.join(' '),route:assessment?.route,focus:assessment?.focus,detail:assessment?.detail,sources:assessment?.sources,complex:assessment?.complex===true};
   }
 
   function safe(text) {
@@ -59,12 +59,20 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
     // durable transcript, settings or model-selected identities.
     const recent=history.slice(-6).flatMap(t=>typeof t?.content==='string' ?
       [{speaker:t.role==='assistant'?'Nora':'participant',text:safe(project.markLinks(t.content)).slice(-300)}] : []);
+    const pm=profile?.pm;
+    if(pm?.previous>=0){
+      recent.length=0;
+      const project=pm.projects[pm.previous];
+      recent.push({speaker:'Nora',text:'Private project management exchange for '+project+'. '+
+        (pm.awaitingDecision?'I showed one exact proposed change. Should I go ahead with that change?':
+          pm.recentAction?'I just delivered a project management alert.':'I just gave the sponsor a project review.')});
+    }
     // Finish one Slack routing decision under load. An early timeout skips the eligible
     // handlers and forces a second appraisal further down the reply path.
     const timeout=AbortSignal.timeout(timeoutMs);
     const signal=parent ? AbortSignal.any([timeout,parent]) : timeout;
     try {
-      const value=await Promise.race([assess({dialogue:{recent,latestUtterance},signal,recording}),
+      const value=await Promise.race([assess({dialogue:{recent,latestUtterance,...(profile?.pm&&{management:profile.pm})},signal,recording}),
         new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}))]);
       return render(signal.aborted?null:value,profile);
     }catch{return render(null,profile);}
