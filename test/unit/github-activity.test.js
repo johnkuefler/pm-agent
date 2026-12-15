@@ -124,6 +124,20 @@ test('changed GitHub identity or revoked access blocks retrieval and audience dr
     if(['wrong','revoked'].includes(change))assert.equal(f.asked.length,0);
   }
 });
+test('a source-specific knowledge follow-up stays inside the previously cited repository',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const prior=await f.ask();
+  const original=f.github.catalog;
+  f.policy.users.U1.repos='all';
+  f.github.catalog=async()=>[...await original(),{...repo,id:12,fullName:'Org/different-shop'}];
+  const result=await f.service.respond('Which commit was the date format one?',decision,prior.briefTurn,async()=>ctx,signal);
+  assert.deepEqual(f.keys.at(-1),[identity(resource(repo))]);
+  assert.equal(result.sources.length,1);
+  f.policy.users.U1.repos=[12];
+  const blocked=await f.service.respond('What about that commit?',decision,prior.briefTurn,async()=>ctx,signal);
+  assert.equal(blocked.sources.length,0);
+  assert.equal(f.keys.length,2);
+});
 test('an authorized DM can combine shared Teamwork and GitHub evidence',async()=>{
   const f=fixture();await f.github.refresh(signal);
   const result=await f.ask(undefined,{...decision,sources:['github','teamwork']});

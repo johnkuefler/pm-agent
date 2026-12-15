@@ -63,12 +63,15 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
       if(!first.users?.length||first.users.length>12)return denied;
       const repos=(await github.catalog()).filter(r=>granted(r,first));
       if(!repos.length)return denied;
-      const prior=decision.route==='followup'&&previous?.github?previous:null;
+      // Repeating a source can produce a fresh knowledge classification.
+      // Resolve the resource independently from that conversational label.
+      const prior=previous?.github?previous:null;
       await briefs.warm();
       const client=briefs.client(question);
       const pool=select(repos,question,client,prior);
       if(!pool.length)return unavailable;
-      const q=prior&&!client?prior.question+'\nFollow-up: '+question:question;
+      const same=prior&&!client&&pool.every(r=>prior.keys.includes(key(r)));
+      const q=same?prior.question+'\nFollow-up: '+question:question;
       const authorized=new Map(pool.map(r=>[key(r),r]));
       const hits=await semantic?.activity([...authorized.keys()],q,signal,6)||[];
       const ordered=new Set(hits.map(h=>authorized.get(h.key)).filter(Boolean));
@@ -103,7 +106,8 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
       if(JSON.stringify(last)!==JSON.stringify(first))return denied;
       for(const r of selected)if(!await permitted(r,last,signal)||!await github.read(r))return denied;
       signal?.throwIfAborted();
-      return {text:result.text,sources,briefTurn:{github:true,keys:selected.map(key),question:(prior&&!client?prior.question:question).slice(0,500)}};
+      const keys=[...new Set(sources.filter(s=>s.resource.startsWith('agency:github:')).map(s=>s.documentId))];
+      return {text:result.text,sources,briefTurn:{github:true,keys,question:(same?prior.question:question).slice(0,500)}};
     }catch{return unavailable;}
   }
   return {respond,requested};

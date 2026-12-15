@@ -202,7 +202,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
           deliveryStarted=true;
           const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
           await store.update(topic,()=>delivered?.ok&&result.briefTurn?
-            {...result.briefTurn,expires:Date.now()+3600000}:{expires:0});
+            {...result.briefTurn,ts:e.ts,expires:Date.now()+3600000}:{expires:0});
           return true;
         }
         if(!client){await post(origin,'Which client is this for? I need a verified client and audience to share a brief.');return true;}

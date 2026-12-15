@@ -24,7 +24,14 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
     const current=scope(origin);
     if(!current)return fallback;
     const key=keyFor('conversation',[team,channel,user]);
-    const row=await store.read(key).catch(()=>null);
+    const [row,topic]=await Promise.all([store.read(key).catch(()=>null),
+      store.read(keyFor('agencytopic',[team,channel,user])).catch(()=>null)]);
+    // A topic marker lets the classifier interpret references without copying
+    // any private repository details, evidence or grants into conversation history.
+    if(topic?.github && topic.expires>now() && Number(topic.ts)<Number(event.ts) &&
+      Number(topic.ts)*1000>Math.max(last||0,row?.last||0)){
+      return [{role:'assistant',content:'I just answered from GitHub activity for an identified repository.'}];
+    }
     const prior=row?.turns?.at(-1);
     if(!prior?.sources?.length || prior.user!==user || prior.thread || !prior.ts ||
       Number(prior.ts)>=Number(event.ts) || row.last<=(last||0) || row.last<=now()-3600000 ||
