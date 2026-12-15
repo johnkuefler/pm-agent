@@ -36,11 +36,12 @@ async function classify({snap,c,prior,receipts,financial,signal,infer=ask,now,so
     .map(({task,kind,at})=>({task,kind,at}));
   const input={today:snap.base.today,end:snap.base.project.end,owner:c.person,qaLists:c.delivery.qaLists,charter:c.charter,
     tasks:visible.map(t=>({...t,description:t.description.slice(0,180)})),latestComments:last,attempts,
+    engineering:sources.filter(s=>s.id.startsWith('github-')).map(s=>s.text),
     discussion:sources.filter(s=>s.id.startsWith('meeting-')||s.id.startsWith('channel-')).slice(-12)};
   check(JSON.stringify(input).length<190000,'delivery_capacity');
   const revision=hash(input);
   if(prior?.revision===revision&&now-prior.at<4*3600000)return prior;
-  const decision=await infer(prompt,input,signal);
+  const decision=await infer(prompt+(c.github?' '+require('./github').guide:''),input,signal);
   check(Array.isArray(decision?.order)&&Array.isArray(decision.qa),'delivery_model');
   const order=[...new Set(decision.order.map(String).filter(k=>tasks.some(t=>t.id===k&&!t.done)))];
   const qa={};

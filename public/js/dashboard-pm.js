@@ -12,6 +12,7 @@ function pmPage(state){
       (n?'<p>Shared tasks only. '+esc(n.open)+' open, '+esc(n.late)+' past due, '+esc(n.dueToday)+' due today, '+esc(n.unassigned)+' unassigned.</p>':'')+
       (m?'<p>'+esc(m.closed)+' closures observed, '+esc(m.reopened)+' reopened. '+esc(m.previouslyFlagged)+' closures had a prior risk flag.</p>':'')+
       (r.driving?'<p>Delivery planning enabled. Last plan '+esc(when(r.deliveryChecked))+'.</p>':'')+
+      (r.githubChecked?'<p>GitHub activity observed '+esc(when(r.githubChecked))+'.</p>':'')+
       '<p>Last review '+esc(when(r.checked))+'. '+esc(r.pending)+' pending decisions. Ask Nora how the project is going in your Slack DM.</p>'+
       '<p>'+r.recent.map(v=>esc(when(v.at)+' '+v.kind+' '+v.status)).join('<br>')+'</p>'+
       (r.paused?(r.issue==='unconfirmed'?'Reconcile the unconfirmed action before reconfiguring.':controls('Resume','resume')):

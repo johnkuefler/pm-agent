@@ -53,11 +53,19 @@ Add an optional delivery object to the operator configuration. First POST `{"act
 
 The model ranks live work. The scheduler respects existing owners, dependencies, the project deadline, weekdays, days off, calendar conflicts and estimated workload across projects. Only minutes are retained from unrelated projects. It can give unowned work to the verified sponsor, with at most one item awaiting an estimate. It dates ready work and replans missed dates it previously set. Forecasts are tentative until verified in Teamwork. Ask for the plan or capacity gaps in the sponsor DM.
 
-For private QA both accounts must retain access. A fix prompts retesting. Closing needs an explicit successful retest and acceptance from the assigned sponsor on that task, independently checked. A later confirmed regression can reopen it. A private signoff request follows completion of the tracked work and project milestones. No GitHub connection is implied.
+For private QA both accounts must retain access. A fix prompts retesting. Closing needs an explicit successful retest and acceptance from the assigned sponsor on that task, independently checked. A later confirmed regression can reopen it. A private signoff request follows completion of the tracked work and project milestones. GitHub evidence cannot replace this acceptance step.
 
 If Nora's calendar lacks scheduling rights, the verified worker's existing calendar connection supplies only their own free/busy intervals. The calendar_invites gap disables working sessions. Staff tokens never create project invitations. Reconnect Nora's own Google account in Admin to restore that permission.
 
 When enabled, an unresolved written attempt at least a day old can lead to a 20-minute internal Google Meet with the sponsor, at most once in a rolling week. Nora uses her own mailbox and the existing Recall meeting service. The invite links to the task. The spoken opening uses no private QA text. Post-call evidence is subject to the existing attendee checks. An unverified transcript cannot supply acceptance.
+
+## Optional GitHub progress
+
+Bind one private repository in the operator configuration with `github: {repo, id, owner}`. Use the exact owner/name and numeric repository and owner IDs. The verified Teamwork sponsor is the sole DM audience. Remove the binding to disconnect. No GitHub credentials are stored in Nora.
+
+The repository's `.github/workflows/nora-progress.yml` submits a bounded view of recent commits, pull requests, workflow results and deployment statuses. GitHub signs the body digest in the OIDC audience. The receiver at `POST /webhook/pm-github` checks GitHub's signature and issuer, repo, owner, branch, workflow path and time window. It rejects altered payloads and ignores older snapshots. It never accepts an API URL, executable operation or credential from a report.
+
+Conduity sends a snapshot on pushes to branches with the workflow and rechecks after the build. The hourly and completion triggers begin once the workflow reaches the default branch. A two-hour gap marks progress stale. The sponsor can ask about historical evidence for up to seven days. Stale snapshots do not inform new assignments. Check the last observation time under Projects. A merged change, a successful build and a specific environment deployment are distinct observations. Use explicit Teamwork references to link records and verify other matches before relying on them.
 
 ## Monitoring
 
