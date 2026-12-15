@@ -195,7 +195,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         if(code){const ok=await access.redeem(code[1],origin);await post(origin,ok?'Your signed-in Zoom account is linked.':'That link could not be verified.');return true;}
         if(activity){
           const result=await github.respond(q,decision,active&&prev,async()=>({
-            team:origin.team,direct,channel:origin.channel,users:await access.slackAudience(origin,botId())
+            team:origin.team,direct,requester:origin.user,channel:origin.channel,users:await access.slackAudience(origin,botId())
           }),AbortSignal.timeout(26000));
           const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
           const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');

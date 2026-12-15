@@ -3,7 +3,7 @@ const {identity,passageRead,hash}=require('./semantic-passages');
 const {resource,page}=require('./github-sync');
 const {norm}=require('./agency-directory');
 const {summarize}=require('./agency-summary');
-const denied={text:'I can’t verify GitHub access for everyone here. I can check in a private DM with a linked account.',sources:[]};
+const denied={text:'I can’t verify GitHub access for everyone here. Verified LimeLight staff can ask me in a private DM.',sources:[]};
 const unavailable={text:'I couldn’t verify a current GitHub update for that request. Which repository should I check?',sources:[]};
 const key=r=>identity(resource(r));
 function requested(decision,prior){
@@ -26,9 +26,13 @@ function select(repos,question,client,prior){
   return repos;
 }
 function githubAnswers({github,semantic,briefs,policy,financial,access,synthesize=summarize,now=Date.now}){
+  // Only Slack's verified one-person DM path supplies a requester.
+  const staffDm=ctx=>policy.staffDms===true && ctx.direct===true && !ctx.spoken &&
+    ctx.team===policy.team && ctx.users.length===1 && ctx.requester && ctx.users[0]===ctx.requester;
   function granted(r,ctx){
     if(r.sponsor)return ctx.direct && ctx.team===r.team && ctx.users.length===1 && ctx.users[0]===r.sponsor;
     if(r.owner!==policy.owner||ctx.team!==policy.team||!ctx.users.length)return false;
+    if(staffDm(ctx))return r.bootstrap ? r.bootstrap===policy.bootstrapOwner && policy.until>now() : !!github.client;
     if(!ctx.direct && !(ctx.spoken?policy.zoom:policy.channels?.includes(ctx.channel)))return false;
     return ctx.users.every(id=>{
       const u=policy.users?.[id];
@@ -50,6 +54,7 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
     // A deleted or transferred repository name can be reused.
     const live=await get('');
     if(live.id!==r.id||live.owner?.id!==r.owner||live.full_name!==r.fullName||live.disabled)return false;
+    if(staffDm(ctx))return true;
     for(const id of ctx.users){
       const u=policy.users[id],check=await get('/collaborators/'+u.login+'/permission');
       if(check.user?.id!==u.id||check.user.login!==u.login||!['admin','maintain','write','triage','read'].includes(check.permission))return false;

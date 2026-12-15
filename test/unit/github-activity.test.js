@@ -110,6 +110,49 @@ test('unknown users, cross-workspace, unauthorized Zoom listeners and unapproved
   assert.equal((await f.ask()).sources.length,0);
   assert.equal(f.keys.length,0);assert.equal(f.asked.length,0);
 });
+test('staff DM permission needs the same verified requester twice and never grants shared access',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  f.policy.staffDms=true;
+  const dm={team:'T1',direct:true,requester:'U2',users:['U2']};
+  for(const invalid of [{users:[]},{requester:'U3'},{users:['U2','U3']},{team:'T2'},{spoken:true},{direct:false,channel:'C1'}]){
+    const result=await f.ask(async()=>({...dm,...invalid}));
+    assert.equal(result.sources.length,0);
+  }
+  assert.equal(f.keys.length,0);
+  let checks=0;
+  const ok=await f.ask(async()=>{checks++;return dm;});
+  assert.equal(checks,2);assert.equal(ok.sources.length,1);assert.equal(f.grants,0);
+  checks=0;
+  const revoked=await f.ask(async()=>++checks===1?dm:{...dm,users:[]});
+  assert.equal(revoked.sources.length,0);
+  f.client.request=async()=>({id:99,owner:{id:10},full_name:repo.fullName});
+  assert.equal((await f.ask(async()=>dm)).sources.length,0);
+});
+test('approved shared destinations still require live individual repo access',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  Object.assign(f.policy,{channels:['C1'],staffDms:true});
+  for(const destination of [{channel:'C1'},{spoken:true}]){
+    const audience={...ctx,direct:false,...destination};
+    f.revoked=false;
+    assert.equal((await f.ask(async()=>audience)).sources.length,1);
+    assert.equal((await f.ask(async()=>({...audience,users:['U1','U2']}))).sources.length,0);
+    f.revoked=true;
+    assert.equal((await f.ask(async()=>audience)).sources.length,0);
+  }
+});
+test('staff cannot use the private sponsor feed or an expired temporary grant',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  Object.assign(f.policy,{staffDms:true,bootstrapOwner:9,until:Date.now()+60000});
+  const dm=async()=>({team:'T1',direct:true,requester:'U2',users:['U2']});
+  const [r]=await f.github.catalog();
+  f.github.client=null;
+  f.github.catalog=async()=>[{...r,bootstrap:9}];
+  assert.equal((await f.ask(dm)).sources.length,1);
+  f.policy.until=0;
+  assert.equal((await f.ask(dm)).sources.length,0);
+  f.github.catalog=async()=>[{...r,sponsor:'U1',team:'T1'}];
+  assert.equal((await f.ask(dm)).sources.length,0);
+});
 test('changed GitHub identity or revoked access blocks retrieval and audience drift blocks delivery',async()=>{
   for(const change of ['wrong','revoked','during','audience','stale','revision','removed']){
     const f=fixture();await f.github.refresh(signal);f[change]=true;
