@@ -29,6 +29,26 @@ test('onboarding latency counts only confirmed, timed guide replies',async()=>{
   assert.equal(result.daily.guideMs,1500);
 });
 
+test('review can find a lost subject and an embellishment before the last exchange without storing text',async t=>{
+  const old=process.env.ANTHROPIC_API_KEY;
+  t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});
+  process.env.ANTHROPIC_API_KEY='test';
+  const store=memory(),seen=[];
+  const rows=['How do you feel about it?','We are excited.','We announced an exhibit.'].map((text,i)=>turn(20,{
+    received_at:new Date(received-i*1000),responded_at:new Date(received-i*1000+20),interaction_id:i,channel_type:'im',
+    inbound_text:text,response_text:'Thanks',metadata:i?{assessment:{}}:{quality:{socialOnly:true}}}));
+  const db={listSlackConversationAudit:async()=>rows,updateSlackConversationAudit:async()=>true};
+  await interactionQuality({db,store,financial:()=>false,now:()=>now,review:async sample=>{
+    seen.push(sample);
+    return {continuity:'no',warmth:'yes',groundedReaction:'no'};
+  }}).tick();
+  assert.equal(seen[0].earlier[0].question,rows[2].inbound_text);
+  const report=await store.read(reportKey);
+  assert.equal(report.slack.reviews.groundedReaction.no,1);
+  assert.equal(report.slack.reviews.continuity.no,1);
+  assert.ok(!JSON.stringify(report).includes(rows[2].inbound_text));
+});
+
 test('busy review drains oldest eligible requests behind corrections with a hard cap, no duplication or spam',async t=>{
   const old=process.env.ANTHROPIC_API_KEY;
   t.after(()=>{if(old)process.env.ANTHROPIC_API_KEY=old;else delete process.env.ANTHROPIC_API_KEY;});

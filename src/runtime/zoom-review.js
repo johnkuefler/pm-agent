@@ -74,6 +74,7 @@ function score(r, prior) {
   if (r.followThrough==='stopped_short') flags.push('zoomStoppedShort');
   if (r.followThrough==='promise_only') flags.push('zoomPromiseOnly');
   if (prior && r.advanced==='no') flags.push('zoomNoProgress');
+  if (r.groundedReaction==='no') flags.push('zoomEmbellishment');
   if (prior && r.continuity==='no') flags.push('zoomContinuityLoss');
   if (r.warmth==='no' || r.appropriateTone==='no' || r.unwantedOffer==='yes') flags.push('zoomTone');
   return {flags, counts:['zoomReviewed',...flags,

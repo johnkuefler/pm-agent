@@ -192,6 +192,26 @@ test('foreground preemption leaves preparation queued and does not spend a retry
   assert.equal(f.runtime.peek('bot-1').prep.status, 'pending');
 });
 
+test('the final pass selects immutable evidence, rejects missing ids and revalidates the source',async()=>{
+  const transcript=[{speaker:'Ada',text:'I will send the layout.'},{is_assistant:true,text:'I will send it.'}];
+  const drafts=transcript.map((line,source_index)=>({summary:'Layouts',todos:[{
+    text:'Send layout',source_index,quote:line.text}]}));
+  let keep=[1,2,1];
+  const model=require('../../src/surfaces/meeting/assistance-model').createMeetingModel({
+    apiKey:()=>'test',post:async()=>({data:{content:[{type:'text',text:JSON.stringify({summary:'Combined',keep})}]}})});
+  const result=await model.reconcile({},drafts,transcript);
+  assert.equal(result.todos.length,1);
+  assert.equal(result.todos[0].owner,'Ada');
+  assert.equal(result.todos[0].quote,transcript[0].text);
+  keep=[3];
+  await assert.rejects(model.reconcile({},drafts,transcript),/evidence selection/);
+  const lines=Array.from({length:48},(_,i)=>({speaker:'Ada',text:'I will check sign '+i}));
+  const todos=lines.map(({text},source_index)=>({text,source_index,quote:text}));
+  keep=lines.map((_,i)=>i+1);
+  const merged=await model.reconcile({},[{todos:todos.slice(0,24)},{todos:todos.slice(24)}],lines);
+  assert.equal(merged.todos.length,48);
+});
+
 test('a truncated draft retries in smaller chunks and a failed legacy job resumes once', async t => {
   const result={ summary:'complete', decisions:[], todos:[], open_questions:[], risks:[] };
   let calls=0;
@@ -215,11 +235,18 @@ test('a truncated draft retries in smaller chunks and a failed legacy job resume
   await next.init();
   assert.equal(record().chunkSize,12000);
   assert.equal(record().status,'pending');
-  for (let i=0;i<3;i++) await next.tick();
+  await next.tick();
+  await next.tick();
+  Object.assign(record(),{status:'failed',attempts:3,error:'timeout of 45000ms exceeded'});
+  const resumed=createMeetingAssistance(f.deps);
+  await resumed.init();
+  assert.equal(record().cursor,2);
+  assert.equal(record().selectionRetry,true);
+  await resumed.tick();
   assert.equal(record().status,'ready');
   assert.equal(record().transcript_hash,hash);
-  await next.finished('bot-1');
-  await next.tick();
+  await resumed.finished('bot-1');
+  await resumed.tick();
   assert.equal(calls,3);
 });
 

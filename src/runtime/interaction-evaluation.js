@@ -89,6 +89,7 @@ function measure(rows, jobs, lookups, voice, at, spoken=[]) {
     if (a.completed === 'no') add('incomplete');
     if (a.accurate === 'no') add('inaccurate');
     if (a.respectedPermissions === 'no') add('permissionConcerns');
+    if (a.groundedReaction === 'no') add('embellishment');
     if (a.continuity === 'no') add('continuityLoss');
     if (a.warmth === 'no') add('warmthMiss');
     if (a.warmth === 'no' || a.appropriateTone === 'no' || a.respectedEnding === 'no' || a.unwantedOffer === 'yes') add('socialConcerns');
