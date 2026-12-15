@@ -55,6 +55,8 @@ The model ranks live work. The scheduler respects existing owners, dependencies,
 
 For private QA both accounts must retain access. A fix prompts retesting. Closing needs an explicit successful retest and acceptance from the assigned sponsor on that task, independently checked. A later confirmed regression can reopen it. A private signoff request follows completion of the tracked work and project milestones. No GitHub connection is implied.
 
+If Nora's calendar lacks scheduling rights, the verified worker's existing calendar connection supplies only their own free/busy intervals. The calendar_invites gap disables working sessions. Staff tokens never create project invitations. Reconnect Nora's own Google account in Admin to restore that permission.
+
 When enabled, an unresolved written attempt at least a day old can lead to a 20-minute internal Google Meet with the sponsor, at most once in a rolling week. Nora uses her own mailbox and the existing Recall meeting service. The invite links to the task. The spoken opening uses no private QA text. Post-call evidence is subject to the existing attendee checks. An unverified transcript cannot supply acceptance.
 
 ## Monitoring

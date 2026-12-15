@@ -23,8 +23,8 @@ function blocks(cal){
   });
 }
 // Work across other projects contributes only reserved minutes. Never copy its content.
-function capacity({days,calendars,mail,tasks,person,now,limit}){
-  const owner=blocks(calendars[mail]),bot=blocks(calendars.primary);
+function capacity({days,calendars,mail,tasks,person,now,limit,invites=true}){
+  const owner=blocks(calendars[mail]),bot=invites?blocks(calendars.primary):null;
   const reserved={},seen=new Set();
   for(const t of tasks){
     if(t.completedAt||t.deletedAt||t.isArchived||!t.dueDate)continue;
@@ -40,13 +40,13 @@ function capacity({days,calendars,mail,tasks,person,now,limit}){
       const end=start+20*minute;
       if(start<now+60*minute||owner.some(b=>start<b.end&&end>b.start))continue;
       free+=20;
-      if(!slot&&start>=now+2*60*minute&&!bot.some(b=>start<b.end&&end>b.start))
+      if(bot&&!slot&&start>=now+2*60*minute&&!bot.some(b=>start<b.end&&end>b.start))
         slot={start:new Date(start).toISOString(),end:new Date(end).toISOString()};
     }
     const available=Math.max(0,free-(reserved[d.day]||0)-60);
     calendar.push({day:d.day,minutes:Math.min(limit,available),slot:available>=20?slot:null});
   }
-  return {calendar,revision:hash(calendar)};
+  return {calendar,revision:hash([calendar,invites]),invites};
 }
 async function loadCapacity({c,snap,actor,client,deps,signal,now}){
   const mail=actor?.person?.email?.trim().toLowerCase();
@@ -58,9 +58,9 @@ async function loadCapacity({c,snap,actor,client,deps,signal,now}){
   const [work,availability]=await Promise.all([
     teamworkPages(deps.twGet,'/projects/api/v3/tasks.json?responsiblePartyIds='+c.person+'&includeCompletedTasks=false','tasks',signal),
     deps.calendar('calendar_get_free_busy',{time_min:new Date(days[0].start).toISOString(),time_max:new Date(days.at(-1).end).toISOString(),
-      attendee_emails:[mail],time_zone:c.timezone})
+      attendee_emails:[mail],time_zone:c.timezone},undefined,{actor:c.team+'/'+c.sponsor,hash:actor.hash})
   ]);
   signal.throwIfAborted();
-  return capacity({days,mail,person:c.person,tasks:work.rows,calendars:availability.calendars,now,limit:c.delivery.dailyMinutes});
+  return capacity({days,mail,person:c.person,tasks:work.rows,calendars:availability.calendars,invites:availability.invites,now,limit:c.delivery.dailyMinutes});
 }
 module.exports={calendarDays,capacity,loadCapacity};

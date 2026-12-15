@@ -4,14 +4,33 @@ const {deterministicEventId,createGoogleCalendarTools}=require('../../integratio
 const {hash,id,check}=require('./teamwork');
 const {DAY}=require('./planning');
 const key=v=>keyFor('pmsession',v);
-function calendarTools(getAccessToken,calendarState,http){
-  return async(name,input,interactionRef)=>{
+function calendarTools(getAccessToken,calendarState,http,store){
+  return async(name,input,interactionRef,identity)=>{
     const state=calendarState();
-    check(state?.google_email?.toLowerCase()==='nora@limelightmarketing.com'&&state.oauth_refresh_token,'calendar_identity');
-    if(name==='calendar_create_event')check(state.recall_calendar_id,'calendar_transport');
-    const tool=createGoogleCalendarTools({getAccessToken,interactionRef,http}).find(t=>t.definition.name===name);
-    check(tool,'calendar_tool');
-    return tool.execute(input);
+    const mailbox=state?.google_email?.toLowerCase();
+    const connected=mailbox==='nora@limelightmarketing.com'&&!!state.oauth_refresh_token;
+    const granted=scope=>connected&&Array.isArray(state.oauth_scopes)&&
+      state.oauth_scopes.includes('https://www.googleapis.com/auth/'+scope);
+    const invite=!!(granted('calendar.events')&&state.recall_calendar_id);
+    const tool=token=>createGoogleCalendarTools({getAccessToken:token,interactionRef,http}).find(t=>t.definition.name===name);
+    if(name==='calendar_create_event'){
+      check(connected,'calendar_identity');
+      check(invite,'calendar_transport');
+      return tool(getAccessToken).execute(input);
+    }
+    check(name==='calendar_get_free_busy','calendar_tool');
+    const [mail]=input.attendee_emails;
+    if(invite&&granted('calendar.events.freebusy')){
+      const {calendars}=await tool(getAccessToken).execute(input);
+      return {calendars:{...calendars,primary:calendars.primary||calendars[mailbox]},invites:true};
+    }
+    // A linked worker can supply only their own availability. No staff token ever reaches the invite path.
+    const {digest,calendarAuth}=require('../../integrations/requester-calendar-auth');
+    check(store&&identity?.hash===digest(mail)&&identity.actor&&input.attendee_emails.length===1,'calendar_identity');
+    const token=await calendarAuth({store,http}).token(identity.actor,identity.hash);
+    check(token,'calendar_unavailable');
+    const {calendars}=await tool(async()=>token).execute({...input,attendee_emails:[]});
+    return {calendars:{[mail]:calendars.primary||calendars[mail]},invites:false};
   };
 }
 function meetLink(value){
