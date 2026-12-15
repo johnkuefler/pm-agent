@@ -44,7 +44,7 @@ function summary(data,id,today,financial,person) {
 
 const unavailable='I couldn’t verify access to that project in Teamwork. I haven’t changed anything.';
 const clarify='Which Teamwork project should I check? A project name or link is enough.';
-async function projectReview({source,text,history,decision,access,get,financial,now=new Date()}) {
+async function projectReview({source,text,history,decision,access,pm,get,financial,now=new Date()}) {
   const event=source?.source_snapshot?.event;
   const actor=event && signedActor({...event,text},source);
   if (!actor || event.file_ids?.length || financial(text)) return {fallback:unavailable};
@@ -101,12 +101,13 @@ async function projectReview({source,text,history,decision,access,get,financial,
     }));
     const projects=allowed.filter(Boolean);
     if(!projects.length)return {fallback:unavailable};
+    let managed;
     const valid=async()=>{
       try {
         const fresh=AbortSignal.timeout(5000);
         const verify=path=>get(path,{signal:fresh,timeoutMs:3500});
         const [current,...members]=await Promise.all([identity(),...projects.map(p=>projectMember(verify,p.id,person))]);
-        return !fresh.aborted && person===current && members.every(Boolean);
+        return !fresh.aborted && person===current && members.every(Boolean) && (!managed || await managed.verify());
       } catch {return false;}
     };
     let evidence={choices:projects};
@@ -114,6 +115,8 @@ async function projectReview({source,text,history,decision,access,get,financial,
       const p=projects[0];
       const data=await read('/projects/api/v3/tasks.json?projectIds='+p.id+'&include=tasklists&includeCompletedTasks=false&pageSize=100&orderBy=taskduedate&orderMode=asc');
       evidence={project:p,...summary(data,p.id,agencyCalendar(now).today,financial,person)};
+      if(pm)managed=await pm.insight(p.id,team,user).catch(()=>null);
+      if(managed)evidence.pmReview=managed.data;
     }
     if(signal.aborted || financial(JSON.stringify(evidence)))return {fallback:unavailable};
     const clean=q=>markLinks(q).replace(links,'[link]').replace(/<[@!][^>]+>/g,'[mention]');

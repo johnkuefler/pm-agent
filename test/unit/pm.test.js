@@ -1,0 +1,329 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const {verifySlackRequest}=require('../../src/runtime/source-attestation');
+const {projectManagement,key,quality,configuration}=require('../../src/runtime/pm/manager');
+const {plan,inventory}=require('../../src/runtime/pm/planning');
+const {execute,bind,hours,allowedNow}=require('../../src/runtime/pm/effects');
+const {sources}=require('../../src/runtime/pm/context');
+const tw=require('../../src/runtime/pm/teamwork');
+process.env.TEAMWORK_BASE_URL='https://agency.teamwork.com';
+const financial=x=>/\$|secret money/i.test(x);
+const at=Date.parse('2026-12-15T16:15:00Z');
+const cfg={project:'1',nora:'2',person:'3',sponsor:'U3',team:'T1',mode:'acting',allow:['nudge','status','create','annotate','escalate'],
+  lists:['4'],privateLists:['5'],channel:'C1',channelName:'project',broadcast:true,charter:'Organize delivery',maxWrites:2,maxMinutes:60};
+const item={id:'6',title:'Review',due:'2026-12-14',start:'2026-12-14',list:'4',owners:['3'],minutes:60,predecessors:[],done:false};
+const base={project:{id:'1',name:'Demo'},today:'2026-12-15',people:[{id:'3',name:'Alex',staff:true},{id:'2',name:'Nora',staff:true}],
+  tasks:[item],lists:[{id:'4'}],comments:[],milestones:[]};
+const secret={lists:[{id:'5'}],tasks:[{...item,id:'7',title:'Confidential',list:'5'}],comments:[],milestones:[]};
+const proposal={kind:'nudge',task:'6',source:'tasks/6',reason:'Review overdue',text:'Is the review blocked?'};
+const output={health:'at_risk',summary:'Review remains open.',priorities:['Check the review.'],records:[],proposals:[proposal]};
+const permission={'edit-all-tasks':1,'add-tasks':1};
+function signed(text,user='U3',fields={}) {
+  const event={type:'message',channel:'D1',channel_type:'im',user,ts:'1.2',text,...fields};
+  const body={event,team_id:'T1',event_id:'Ev'},rawBody=Buffer.from(JSON.stringify(body));
+  const timestamp=String(Math.floor(Date.now()/1000));
+  const signature='v0='+crypto.createHmac('sha256','test').update('v0:'+timestamp+':').update(rawBody).digest('hex');
+  return [event,verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test'}).attestation];
+}
+function harness(){
+  const map=new Map(),copy=structuredClone;
+  const store={async scan(kind){return Array.from(map,([key,value])=>({key,value:copy(value)})).filter(r=>r.key.startsWith('collab:'+kind+':'));},
+    async read(k){return copy(map.get(k));},async update(k,fn){
+      const row=map.get(k),v=fn(copy(row));
+      if(v){v.version=(row?.version||0)+1;map.set(k,copy(v));}
+      return {changed:!!v,value:copy(v||row)};
+    }};
+  const env={now:at,owner:'2',messages:[],reads:0,inputs:[],base:copy(base),restricted:copy(secret),
+    actions:[copy(proposal)],row:()=>map.get(key('1')),store};
+  const deps={store,financial,now:()=>env.now,client:{get:async()=>{}},botId:()=>'B',
+    access:{verifiedStaff:async()=>[{person:{id:env.staff||3}}]},db:{getState:async()=>({workspace:'T1',ids:{U3:{person:3}}})},
+    snapshot:async({preview})=>{
+      env.reads++;
+      tw.check(preview||env.owner==='2','transferred');
+      if(env.fail)tw.check(false,env.fail);
+      if(env.changeOn===env.reads)env.base.tasks[0].title='Revised';
+      return {base:copy(env.base),restricted:copy(env.restricted),permissions:permission,owner:env.owner,
+        fingerprint:tw.hash([env.base,env.restricted]),raw:new Map()};
+    },sources:async()=>({rows:env.sources||[],gaps:[]}),
+    infer:async(prompt,input)=>{
+      env.inputs.push(input);
+      if(input.candidates)return {allow:env.veto?[]:[0,1,2]};
+      if(input.privateContext)return {...output,summary:'Confidential',proposals:env.privateActions||[]};
+      return {...output,proposals:env.actions};
+    },slack:async(method,body)=>{
+      if(method==='users.info')return {user:{id:'U3',tz:'America/Chicago'}};
+      if(method==='auth.test')return {team_id:'T1',user_id:'B'};
+      if(method==='conversations.info')return {channel:{id:'C1',name:'project',is_member:true,is_shared:!!env.external,is_private:false}};
+      if(method==='conversations.open')return {channel:{id:'D1'}};
+      if(method==='chat.postMessage'){
+        env.messages.push(body);if(env.lost)throw Error('provider lost reply');
+        return {ok:true,channel:body.channel,ts:'1.4'};
+      }
+      throw Error(method);
+    }};
+  const pm=projectManagement(deps);
+  return Object.assign(env,{deps,pm,init:(extra={})=>pm.configure({...cfg,...extra}),tick:()=>pm.tick(),dm:(...args)=>pm.inbound(...signed(...args))});
+}
+test('configuration is explicit, narrow and cannot alias a human',()=>{
+  for(const extra of [{nora:'3'},{allow:['email']},{privateLists:['4']},{maxWrites:99},{mode:'all'},{charter:'$20'},{channel:'X'}])
+    assert.throws(()=>configuration({...cfg,...extra},financial));
+  assert.throws(()=>tw.api('abc','http://x.teamwork.com'));
+  assert.throws(()=>tw.api('abc','https://teamwork.com.attacker.tld'));
+});
+test('credential is never forwarded off tenant or taken from general tools',async()=>{
+  const old=process.env.TEAMWORK_API_KEY;
+  try{
+    process.env.TEAMWORK_API_KEY='human';
+    assert.throws(()=>tw.api('human'));
+    const client=tw.api('robot',process.env.TEAMWORK_BASE_URL,async options=>{
+      assert.equal(options.maxRedirects,0);assert.equal(options.auth.username,'robot');return {data:{person:{id:3}}};
+    });
+    await assert.rejects(client.get('//x.invalid'),/tenant/);
+    await assert.rejects(tw.identify(client.get,'2'),/identity_mismatch/);
+  }finally{if(old==null)delete process.env.TEAMWORK_API_KEY;else process.env.TEAMWORK_API_KEY=old;}
+});
+test('shadow review never acts or shares private evidence with shared prompts, UI or reports',async()=>{
+  const h=harness();h.owner='3';await h.init({mode:'shadow'});await h.tick();
+  assert.equal(h.row().private.summary,'Confidential');
+  assert.equal(h.row().actions[0].authority,'shadow');
+  assert.equal(h.messages.length,0);
+  const visible=[await h.pm.view(),quality(await h.store.scan('pmproject'),at),
+    ...h.inputs.filter(i=>i.tasks?.some(t=>t.id==='6'))];
+  assert.doesNotMatch(JSON.stringify(visible),/Confidential/);
+  assert.equal(h.row().shared.counts.open,1);
+  assert.equal(await h.pm.insight('1','T1','U2'),null);
+});
+test('acting waits for assignment, single lease across concurrent ticks, then stops on transfer',async()=>{
+  const h=harness();h.owner='3';await h.init();await h.tick();assert.equal(h.row().issue,'awaiting_owner');
+  h.owner='2';h.now+=61000;await Promise.all([h.tick(),h.tick(),h.tick()]);
+  assert.equal(h.messages.length,1);assert.equal(h.row().receipts[0].status,'verified');
+  h.now+=61000;await h.tick();assert.equal(h.messages.length,1);
+  h.owner='3';h.now+=1000000;await h.tick();
+  assert.equal(h.row().paused,true);assert.equal(h.row().shared,null);
+});
+test('only the exact verified direct sponsor can approve an assisted action once',async()=>{
+  const h=harness();await h.init({mode:'assisted'});await h.tick();
+  assert.equal(h.messages.length,0);
+  const a=h.row().actions[0],text='PM approve '+a.key;
+  assert.equal(await h.dm('yes'),null);
+  assert.equal(await h.dm(text,'U3',{thread_ts:'1.1'}),null);
+  assert.match(await h.dm(text,'U4'),/No change/);
+  const [e,s]=signed('PM reject '+a.key);assert.equal(await h.pm.inbound({...e,text},s),null);
+  assert.match(await h.dm(text),/^Approved/);
+  assert.match(await h.dm(text),/No change/);
+  await h.tick();assert.equal(h.messages.length,1);
+  assert.match(await h.dm('PM helpful '+a.key),/Recorded/);
+  assert.match(await h.dm('PM helpful '+a.key),/No change/);
+  assert.equal(quality(await h.store.scan('pmproject'),at).helpful,1);
+});
+test('QA status is available only in the exact sponsor DM and vanishes on revocation',async()=>{
+  const h=harness();await h.init({mode:'assisted'});await h.tick();
+  assert.equal(await h.dm('PM status 1'),'');assert.match(h.messages[0].text,/Confidential/);
+  assert.match(await h.dm('PM status 1','U4'),/No change/);
+  h.fail='private_scope';assert.match(await h.dm('PM status 1'),/No change/);
+  h.now+=1e6;await h.tick();assert.equal(h.row().paused,true);assert.equal(h.row().private,null);
+});
+test('public channel projection is bounded to counts, with fresh workspace sharing check',async()=>{
+  for(const external of [true,false]){
+    const h=harness();h.actions=[{...proposal,kind:'status'}];
+    await h.init();h.external=external;await h.tick();
+    assert.equal(h.messages.length,external?0:1);
+    if(!external){assert.equal(h.messages[0].channel,'C1');assert.doesNotMatch(h.messages[0].text,/blocked\?|Confidential|https:/);}
+  }
+});
+test('fresh snapshot change vetoes provider call and invalidates approval',async()=>{
+  const h=harness();await h.init({mode:'assisted'});await h.tick();
+  const text='PM approve '+h.row().actions[0].key;
+  await h.dm(text);h.changeOn=h.reads+2;await h.tick();
+  assert.equal(h.row().issue,'changed');assert.equal(h.messages.length,0);
+  assert.match(await h.dm(text),/No change/);
+  h.now+=1e6;await h.tick();assert.equal(h.messages.length,0);
+});
+test('no retry after provider ambiguity, or lease expiry after send reservation',async()=>{
+  for(const lost of [true,false]){
+    const h=harness();h.lost=lost;await h.init();
+    if(!lost){h.row().sending={at,kind:'nudge',key:'x'};h.row().lease={token:'dead',until:at-1};}
+    await h.tick();h.now+=1e6;await h.tick();
+    assert.equal(h.messages.length,lost?1:0);
+    assert.equal(h.row().paused,true);assert.equal(h.row().receipts[0].status,'uncertain');
+    await assert.rejects(h.pm.control({action:'resume',project:'1',version:h.row().version}),/conflict/);
+  }
+});
+test('quiet hours, recipient dedupe, daily limits, owner and duration grants',()=>{
+  assert.equal(hours(Date.parse('2026-12-13T16:00Z')),false);assert.equal(hours(at),true);
+  const a=bind(cfg,{...proposal,person:'3'},'v1');
+  assert(!allowedNow({config:cfg,receipts:[{at,recipient:'3',kind:'escalate'}]},a,at+6000));
+  assert(!allowedNow({config:cfg},a,Date.parse('2026-12-16T03:00Z')));
+  const create={kind:'create',person:'2',list:'4',minutes:60};
+  assert.equal(bind(cfg,create,'v').authority,'automatic');
+  for(const extra of [{list:'5'},{person:'3'},{minutes:61},{kind:'move_date'},{kind:'client'},{kind:'budget'}])
+    assert.equal(bind(cfg,{...create,...extra},'v').authority,'approval');
+  assert(!allowedNow({config:cfg,receipts:[{at,kind:'create'},{at,kind:'annotate'}]},bind(cfg,create,'v'),at));
+});
+test('independent veto, no repeated inference on unchanged work, closure and reopening metrics',async()=>{
+  const h=harness();h.veto=true;await h.init();await h.tick();
+  const size=h.inputs.length;h.now+=1e6;await h.tick();assert.equal(h.inputs.length,size);
+  h.base.tasks[0].done=true;h.now+=1e6;await h.tick();assert.equal(h.row().metrics.closed,1);
+  h.base.tasks[0].done=false;h.now+=1e6;await h.tick();assert.equal(h.row().metrics.reopened,1);
+  assert.equal(h.messages.length,0);
+});
+
+test('inventory calculates blocked dependencies, dated load and newly closed work',()=>{
+  const data={...base,tasks:[item,{...item,id:'8',start:'2026-12-12',predecessors:['6']}]};
+  const before=inventory(data,at);
+  assert.equal(before.counts.blocked,1);assert.equal(before.dependencies[0].overlap,true);
+  assert.equal(before.load['3/2026-12-14'].minutes,120);
+  const after=inventory({...data,tasks:[{...item,done:true},data.tasks[1]]},at+60000,before);
+  assert.equal(after.counts.blocked,0);assert.equal(after.changes[0].kind,'closed');
+});
+test('invented quotes, unsupported owners and dates, links, financial and private writes are withheld',async()=>{
+  const record={kind:'risk',task:'6',source:'tasks/6',quote:'Review',text:'Check',owner:'Mallory',due:'2030-01-01',state:'open'};
+  const infer=async()=>({...output,records:[record,{...record,quote:'invented'}],
+    proposals:[{...proposal,text:'$50'},{...proposal,text:'https://evil.invalid'},{...proposal,source:'tasks/77'},proposal]});
+  const p=await plan({data:base,config:cfg,now:at,financial,infer,restricted:true});
+  assert.equal(p.records.length,1);assert.equal(p.records[0].owner,null);assert.equal(p.records[0].due,null);
+  assert.deepEqual(p.proposals,[]);
+});
+test('sponsor-only source adapter uses verified attendance, fresh agency mapping, no bot or financial text',async()=>{
+  const h=harness(),slack=h.deps.slack;
+  const deps={...h.deps,slack:async(m,b)=>m==='conversations.members'?{members:['U3']}:
+    m==='conversations.history'?{messages:[{user:'U3',text:'hello',ts:'1'},{user:'B',text:'bot'},{user:'U3',text:'$500'}]}:slack(m,b),
+    agency:{warm:async()=>{},clients:()=>[{id:'a',projects:[{id:1}]}],read:async()=>({sections:[{type:'wiki',text:'Overview'}],meetings:[{id:'m'}]})},
+    history:{pages:async(m,u)=>{assert.deepEqual(u,['U3']);return [{key:'m',revision:'1',text:'Next steps',followUps:[{quote:'Yes'}]}];}}};
+  const {rows}=await sources(cfg,deps);
+  assert.deepEqual(rows.map(r=>r.text).sort(),['Overview','Yes Next steps','hello']);
+  h.external=true;deps.agency.clients=()=>[];
+  assert.deepEqual((await sources(cfg,deps)).rows,[]);
+});
+test('channel summary, private escalation and decision receipts do not cross lanes',async()=>{
+  const h=harness();
+  h.actions=[{...proposal,kind:'escalate'},{...proposal,kind:'move_date',due:'2026-12-19'}];
+  h.privateActions=[{...proposal,kind:'escalate',task:'7',source:'tasks/7',text:'Confidential question'}];
+  await h.init();await h.tick();assert.equal(h.messages.length,1);
+  assert.equal(h.messages[0].channel,'D1');assert.match(h.messages[0].text,/Confidential question/);
+  assert.match(h.messages[0].text,/PM status/);assert.doesNotMatch(JSON.stringify(await h.pm.view()),/Confidential/);
+  const a=h.row().actions.find(a=>a.kind==='move_date');
+  assert.equal(a.authority,'approval');
+  await h.dm('PM reject '+a.key);await h.tick();
+  assert.equal(h.messages.length,1);assert.equal(h.row().receipts.at(-1).status,'declined');
+});
+test('signed pause, stale operator, invalid sponsor, and wrong workspace fail safely',async()=>{
+  const h=harness();await h.init({mode:'shadow'});await h.tick();
+  await assert.rejects(h.pm.control({action:'pause',project:'1',version:1}),/conflict/);
+  assert.match(await h.dm('PM pause 1','U4'),/No change/);
+  assert.match(await h.dm('PM pause 1'),/Paused/);assert(h.row().paused);
+  await h.pm.control({action:'resume',project:'1',version:h.row().version});
+  h.staff=5;await h.tick();assert(h.row().paused);assert.equal(h.row().issue,'sponsor');
+  await assert.rejects(h.init({team:'T2'}),/sponsor/);
+});
+test('multi-page snapshot requires dual private visibility and removes hidden cross references',async()=>{
+  const l={projectId:1,id:4,isPrivate:false},q={...l,id:5,isPrivate:true};
+  const t={id:6,name:'Shared',tasklistId:4,isPrivate:false,predecessorIds:[7],parentTask:7};
+  const privateTask={...t,id:7,name:'Private',tasklistId:5};
+  const api=(user,see=true)=>async path=>{
+    if(path.startsWith('/me.json'))return {person:{id:user}};
+    if(path.startsWith('/projects/api/v3/projects/1'))return {project:{id:1,projectOwner:{id:2},status:'active'}};
+    if(path.includes('/people'))return {people:[2,3].map(id=>({id,permissions:{'view-tasks-and-milestones':1}}))};
+    if(path.includes('/tasklists'))return {tasklists:see?[l,q]:[l]};
+    if(path.includes('/comments'))return {comments:[{id:8,projectId:1,objectId:6,objectType:'task',isPrivate:true,body:'Hidden'}]};
+    if(path.includes('/milestones'))return {milestones:[]};
+    if(path.includes('/tasks'))return path.endsWith('page=1')?{tasks:[t],meta:{page:{hasMore:true}}}:
+      {tasks:[privateTask,{...t,id:9,projectId:99},{...t,id:10,isPrivate:true}]};
+    throw Error(path);
+  };
+  const args={get:api(2),sponsorGet:api(3),c:cfg,now:at,financial};
+  const s=await tw.snapshot(args);
+  assert.equal(s.base.tasks.length,1);assert.equal(s.restricted.tasks.length,1);
+  assert.equal(s.base.tasks[0].parent,'');assert.equal(s.base.comments.length,0);assert.deepEqual(s.base.tasks[0].predecessors,[]);
+  await assert.rejects(tw.snapshot({...args,sponsorGet:api(3,false)}),/private_scope/);
+});
+function provider(){
+  let task={id:6,projectId:1,tasklistId:4,updatedAt:'abc',description:'Before',isPrivate:false,startDate:'2026-12-14',dueDate:'2026-12-14'};
+  const calls=[];
+  const get=async path=>{
+    if(path.includes('/people/'))return {people:[{id:2},{id:3}]};
+    if(path.startsWith('/tasklists/'))return {tasklist:{id:4,projectId:1}};
+    if(path.includes('/projects/1.json'))return {project:{id:1,status:'active'}};
+    return {task,included:{tasklists:{4:{id:4,projectId:1,isPrivate:false}}}};
+  };
+  const send=async(method,path,body)=>{
+    calls.push(method);
+    if(method==='patch')task={...task,...body.task};
+    if(method==='put'){
+      const x=body['todo-item'];
+      if(x['due-date'])task={...task,dueDate:'2026-12-20'};
+      if(x['responsible-party-id'])task={...task,assignees:[{type:'users',id:2}]};
+    }
+    if(method==='post'){
+      task={...task,id:99,name:body.task.name,startDate:body.task.startAt,dueDate:body.task.dueAt,
+        estimateMinutes:body.task.estimatedMinutes,assignees:[{type:'users',id:2}]};
+      return {id:99};
+    }
+  };
+  return {calls,args:{c:cfg,snapshot:{base,permissions:permission,raw:new Map([['6',task]])},client:{get,send},
+    deps:{financial},now:at,before:async()=>calls.push('reserve')}};
+}
+for(const [kind,method] of [['create','post'],['annotate','patch'],['move_date','put'],['reassign','put']])
+  test('Teamwork '+kind+' reserves, writes exactly once and checks readback',async()=>{
+    const {calls,args}=provider();
+    const a={...proposal,kind,state:'approved',scope:'shared',list:'4',person:'2',title:'Follow up',minutes:30,start:'2026-12-15',due:'2026-12-20'};
+    const receipt=await execute({...args,a});
+    assert.deepEqual(calls,['reserve',method]);assert.equal(receipt.status,'verified');
+    if(kind==='create')assert.equal(receipt.receipt,'99');
+  });
+test('refuses edits on a changed task, no private mutation, no financial or external execution',async()=>{
+  const {args,calls}=provider(),a={...proposal,scope:'shared',kind:'annotate'};
+  args.snapshot.raw.set('6',{updatedAt:'changed'});
+  await assert.rejects(execute({...args,a}),/changed/);
+  await assert.rejects(execute({...args,a:{...a,scope:'private'}}),/private_scope/);
+  await assert.rejects(execute({...args,a:{...a,text:'$500'}}),/restricted/);
+  for(const kind of ['client','budget','scope']){
+    await assert.rejects(execute({...args,a:{...a,kind}}),/approval_required/);
+    assert.equal((await execute({...args,a:{...a,kind,state:'approved'}})).status,'acknowledged');
+  }
+  assert.equal(calls.length,0);
+});
+
+test('approval keys survive database key reordering but bind the grant, source, audience and exact text',()=>{
+  const reorder=o=>Object.fromEntries(Object.entries(o).reverse());
+  const a=bind(cfg,proposal,'v');
+  assert.equal(a.key,bind(reorder(cfg),reorder(proposal),'v').key);
+  assert.notEqual(a.key,bind({...cfg,channel:'C2'},proposal,'v').key);
+  assert.notEqual(a.key,bind(cfg,{...proposal,text:'Changed'},'v').key);
+  assert.notEqual(a.key,bind(cfg,proposal,'v',true).key);
+  assert.notEqual(a.key,bind(cfg,proposal,'v2').key);
+});
+test('dashboard requires operator credentials and hides private text in markup',async()=>{
+  const app=require('express')(),h=harness();
+  await h.init({mode:'shadow'});await h.tick();
+  const old={...process.env};
+  process.env.NORA_API_KEY='local';process.env.DASHBOARD_PASSWORD='local-password';
+  require('../../src/routes/pm')(app,h.pm);
+  const server=app.listen(0,'127.0.0.1');
+  try{
+    await require('node:events').once(server,'listening');
+    const url='http://127.0.0.1:'+server.address().port+'/admin/brain/pm';
+    const headers={Authorization:'Bearer local'};
+    assert.equal((await fetch(url)).status,401);
+    assert.equal((await fetch(url,{headers})).status,401);
+    headers['X-Nora-Operator-Token']=require('../../src/middleware/auth').createOperatorToken();
+    const response=await fetch(url,{headers});assert.equal(response.status,200);
+    assert.match(response.headers.get('cache-control'),/no-store/);
+    const state=await response.json(),ctx={escHtml:String};
+    require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../../public/js/dashboard-pm.js'),'utf8'),ctx);
+    const html=ctx.pmPage(state);assert.match(html,/PM status 1/);assert.doesNotMatch(html,/Confidential/);
+  }finally{
+    server.close();
+    for(const k of ['NORA_API_KEY','DASHBOARD_PASSWORD'])if(old[k]==null)delete process.env[k];else process.env[k]=old[k];
+  }
+});
+test('a revoked sponsor or channel change between planning and delivery prevents sends',async()=>{
+  const h=harness();h.actions=[{...proposal,kind:'status'}];
+  await h.init();
+  const snap=h.deps.snapshot;
+  h.deps.snapshot=async args=>{const result=await snap(args);if(h.reads===3)h.external=true;return result;};
+  await h.tick();
+  assert.equal(h.messages.length,0);assert.equal(h.row().issue,'channel_scope');assert.equal(h.row().sending,null);
+});

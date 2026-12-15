@@ -32,6 +32,7 @@
           <button class="tab active" type="button" data-tab="tasks" aria-selected="true" onclick="showTab('tasks')">Work queue</button>
           <button class="tab" type="button" data-tab="slack" aria-selected="false" onclick="showTab('slack')">Slack log</button>
           <button class="tab" type="button" data-tab="meeting" aria-selected="false" onclick="showTab('meeting')">Meetings</button>
+          <button class="tab" type="button" data-tab="pm" aria-selected="false" onclick="showTab('pm')">Projects</button>
           <button class="tab" type="button" data-tab="learning" aria-selected="false" onclick="showTab('learning')">Learning</button>
           <button class="tab" type="button" data-tab="admin" aria-selected="false" onclick="showTab('admin')">Settings</button>
         </div>
@@ -176,6 +177,11 @@
       </section>
     </div>
 
+    <div id="page-pm" class="page">
+      <button type="button" class="btn btn-sm" onclick="loadPM()">Refresh projects</button>
+      <p id="pm-status" class="admin-meta" role="status"></p>
+      <div id="pm-body"></div>
+    </div>
     <div id="page-learning" class="page">
       <p id="learn-status" class="admin-meta" role="status"></p>
       <div id="learn-body"></div>
@@ -352,6 +358,7 @@
   <script src="/assets/js/dashboard-transcripts.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-slack-log.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-connections.js?v={{ASSET_VERSION}}"></script>
+  <script src="/assets/js/dashboard-pm.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-learning.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-admin.js?v={{ASSET_VERSION}}"></script>
   <script src="/assets/js/dashboard-init.js?v={{ASSET_VERSION}}"></script>

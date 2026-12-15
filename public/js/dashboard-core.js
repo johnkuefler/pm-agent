@@ -87,6 +87,7 @@
       tasks: ['Work queue', 'Review Nora\'s pending and scheduled work.'],
       slack: ['Slack log', 'Troubleshoot what people asked Nora and how she responded.'],
       meeting: ['Meetings', 'Join calls, manage meeting bots, and review transcripts.'],
+      pm: ['Project management', 'Monitor delegated work, decisions and delivery risks.'],
       learning: ['Learning', 'Compare proposed improvements and decide what Nora should use.'],
       admin: ['Settings', 'Manage the connections and access controls Nora needs to operate.']
     };
@@ -116,6 +117,7 @@
         loadScheduledBots();
         loadCalendarStatus();
       }
+      if (name === 'pm') loadPM();
       if (name === 'learning') loadLearning();
       if (name === 'admin') loadAdmin();
     }
