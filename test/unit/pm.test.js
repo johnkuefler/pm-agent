@@ -426,8 +426,9 @@ test('GitHub evidence is private to the sponsor, with validated citations and no
   assert.equal(h.row().issue,null);
   assert(!JSON.stringify(h.inputs.find(v=>v.privateContext===false)).includes('Internal feature'));
   assert(JSON.stringify(h.inputs.find(v=>v.privateContext)).includes('Internal feature'));
-  h.response={answer:'Merged into test. Production is unconfirmed.',github:[0,0,-1,'https://bad']};
+  h.response={answer:'Merged into test. Production is unconfirmed.',github:['src_1','src_1',-1,'https://bad']};
   await h.talk('Where did that change land?','status');
+  assert.equal(h.questions.at(-1).sponsor,'Alex');
   assert.match(h.previous.text,/github.com\/agency\/demo\/pull\/27/);
   assert.doesNotMatch(h.previous.text,/bad/);
   await h.talk('And production?','status');assert.equal(h.pmProfile.previous,0);

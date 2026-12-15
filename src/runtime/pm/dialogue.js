@@ -35,7 +35,7 @@ function offer(a,snap,c){
   return 'Should I send this to '+destination+(target?' about '+target:'')+'?\n'+a.text;
 }
 
-const answerPrompt='Answer the sponsor’s current question as their PM. Be warm, direct and concise. Handle short follow-ups against the previous exchange. '+
+const answerPrompt='Answer the sponsor’s current question as their PM. Address the sponsor directly. Never ask them to contact themselves or recheck a fact you can verify. Only request action when a real decision or human retest is needed. Be warm, direct and concise. Handle short follow-ups against the previous exchange. '+
   'If asked how to control PM work, explain that a plain-language pause or restart request followed by a confirmation controls all PM automation for that project. Do not imply anything has changed. '+
   'The latest Teamwork rows control facts. Earlier plans are assessments, never proof. Keep private and shared work distinct. Scope the response to the requested list. Avoid broad claims that the project is healthy or on track. A blank due date is not evidence that work is on time. '+
   'If a delivery plan is present you manage internal sequencing, scheduling, QA follow-through and assignments to the sponsor. Distinguish forecast dates from committed task dates. Never ask the sponsor to assign every task. Identify concrete capacity or acceptance decisions only. '+
@@ -75,11 +75,12 @@ function packet(data,r,now) {
     }))};
   }
   const github=data.engineering;
-  if(github?.observed)metrics.observed=new Date(github.observed).toISOString();
-  const engineering=github&&{unavailable:github.gap||undefined,
-    activity:github.gap?undefined:github.rows.map(v=>v.text),
-    historicalOnly:github.gap==='github_stale'?github.rows.map(v=>v.text):undefined};
-  return {proposals,input:{project:base.project.name,metrics,work,plans,delivery,receipts,engineering,mode:r.config.mode,
+  if(github?.gap&&github.observed)metrics.observed=new Date(github.observed).toLocaleString('en-US',{
+    timeZone:r.config.timezone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  const engineering=github&&{deploymentFacts:github.deploymentFacts,unavailable:github.gap||undefined,
+    activity:github.gap?undefined:github.rows.map(v=>v.fact),
+    historicalOnly:github.gap==='github_stale'?github.rows.map(v=>v.fact):undefined};
+  return {proposals,input:{project:base.project.name,sponsor:base.people.find(p=>p.id===r.config.person)?.name,metrics,work,plans,delivery,receipts,engineering,mode:r.config.mode,
     proposals:proposals.map(a=>offer(a,data.snap,r.config))}};
 }
 
@@ -155,8 +156,7 @@ function dialogue({deps,read,control,decide,key}){
         const packetNow=packet(data,r,now());
         const {proposals,input:details}=packetNow;
         const question={...input,...details};
-        const policy=answerPrompt+(details.engineering?' '+require('./github').guide+
-          ' When only historicalOnly is available and the question concerns engineering, say the last GitHub snapshot was {observed} and newer activity is unverified. If helpful, include github as a JSON array of up to two zero-based indices from engineering.activity as source citations. Never include a link in the answer itself.':'');
+        const policy=answerPrompt+(details.engineering?require('./github').speaking:'');
         let response=await respond(policy+' '+(deps.expression?.()?.instruction||''),question,signal,'fast').catch(()=>null);
         if(response&&!renderAnswer(response.answer,details.metrics,financial)&&!signal.aborted){
           response=await respond(policy+' Your previous response could not be verified. Give a concise, qualitative answer without quantities, dates or IDs, using the actual names of the relevant lists.',question,signal,'fast').catch(()=>null);
@@ -165,8 +165,8 @@ function dialogue({deps,read,control,decide,key}){
         text=renderAnswer(response?.answer,n,financial)||'For '+p.name+', I see '+n['shared.open']+' open shared tasks and '+
           n['private.open']+' open private tasks. I couldn’t verify a more detailed answer just now.';
         if(details.engineering?.activity&&Array.isArray(response?.github)&&renderAnswer(response.answer,n,financial)){
-          const links=response.github.filter(Number.isInteger).map(i=>data.engineering.rows[i]?.link).filter(Boolean);
-          if(links.length)text+='\n'+[...new Set(links)].slice(0,2).map(url=>'<'+url+'>').join('\n');
+          const links=require('./github').cite(data.engineering.rows,response.github);
+          if(links.length)text+='\n'+links.map(url=>'<'+url+'>').join('\n');
         }
         const picked=Number.isInteger(response?.proposal)?proposals[response.proposal]:null;
         if(picked){
