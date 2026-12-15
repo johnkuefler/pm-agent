@@ -12,6 +12,7 @@ const key=p=>keyFor('pmproject',String(p));
 const windowMs=15*60000;
 const modes=['shadow','assisted','acting'];
 const delivery=require('./delivery');
+const github=require('./github');
 const {loadCapacity}=require('./capacity');
 
 function configuration(input,financial) {
@@ -28,7 +29,7 @@ function configuration(input,financial) {
     maxMinutes>0&&maxMinutes<=480,'limits');
   effects.hours(Date.now(),timezone);
   return {project,nora,person,team,sponsor,mode,allow,lists,privateLists,channel,channelName,broadcast:broadcast===true,
-    maxWrites,maxMinutes,timezone,charter,...(input.delivery&&{delivery:delivery.settings({person,nora,lists,privateLists},input.delivery)})};
+    maxWrites,maxMinutes,timezone,charter,...(input.github&&{github:github.binding(input.github)}),...(input.delivery&&{delivery:delivery.settings({person,nora,lists,privateLists},input.delivery)})};
 }
 function redact(r,reason) {
   return {...r,shared:null,private:null,delivery:null,actions:[],fingerprint:null,issue:reason,next:0,lease:null};
@@ -37,7 +38,7 @@ function review(r) {
   return {project:r.config.project,mode:r.config.mode,channel:r.config.channelName,paused:r.paused,
     owner:r.owner===r.config.nora,driving:!!r.config.delivery,deliveryChecked:r.delivery?.at,checked:r.checked,next:r.next,issue:r.issue,gaps:r.gaps,
     reconcile:r.issue==='unconfirmed'?r.receipts.at(-1)?.key:undefined,
-    busy:!!r.lease,health:r.shared?.health,counts:r.shared?.counts,metrics:r.metrics,
+    githubChecked:r.githubChecked,busy:!!r.lease,health:r.shared?.health,counts:r.shared?.counts,metrics:r.metrics,
     pending:r.actions?.filter(a=>a.authority==='approval'&&!a.state).length||0,
     recent:r.receipts.slice(-10).map(({at,kind,status})=>({at,kind,status})),version:r.version};
 }
@@ -90,8 +91,15 @@ function projectManagement(deps){
     const snap=await (deps.snapshot||tw.snapshot)({get:client().get,sponsorGet:deps.twGet,c,signal,now:now(),financial,preview});
     check([...c.lists,...(c.delivery?.watchLists||[])].every(k=>snap.base.lists.some(l=>l.id===k)),'list_scope');
     const extra=await (deps.sources||sources)(c,deps,signal);
+    let engineering;
+    if(c.github){
+      const saved=await store.read(github.feed(c));
+      engineering=github.evidence(c,saved,[...snap.base.tasks,...snap.restricted.tasks],now());
+      if(engineering.gap)extra.gaps.push(engineering.gap);
+      if(!engineering.gap)extra.rows.push(...engineering.rows.map(({id,text,revision})=>({id,text,revision})));
+    }
     const restricted={...snap.base,...snap.restricted,sources:extra.rows};
-    return {snap,restricted,actor,gaps:extra.gaps,sharedHash:hash(snap.base),privateHash:hash(restricted),
+    return {snap,restricted,actor,engineering,gaps:extra.gaps,sharedHash:hash(snap.base),privateHash:hash(restricted),
       fingerprint:hash([snap.fingerprint,extra,snap.owner,snap.permissions])};
   };
   async function configure(input,version=0) {
@@ -200,7 +208,7 @@ function projectManagement(deps){
         }
       }
       const row=await locked(r=>({...r,name:snap.base.project.name,shared,private:personal,delivery:roadmap,actions,owner:snap.owner,started:true,refresh:false,
-        fingerprint,metrics:measures(old,shared,start),checked:start,issue:null,gaps}));
+        fingerprint,metrics:measures(old,shared,start),githubChecked:data.engineering?.observed,checked:start,issue:null,gaps}));
       const a=actions.sort((a,b)=>Number(!!b.state)-Number(!!a.state))
         .find(v=>v.expires>now()&&effects.allowedNow(row,v,now())&&!(old.deferred?.[v.key]>now()));
       if(!a){await locked(r=>({...r,lease:null,next:now()+windowMs}));return;}
@@ -368,7 +376,8 @@ function projectManagement(deps){
     const discovered=rows.length?await store.read(keyFor('pmdiscovery','owned')):null;
     return {projects:rows.map(({value})=>review(value)),unmanaged:(discovered?.ids||[]).filter(p=>!rows.some(r=>r.value.config.project===p))};
   }
-  return {tick,configure,view,control,inbound,insight,prepare:conversation.prepare,converse:conversation.inbound};
+  const progress=(token,raw)=>github.receive(deps,token,raw);
+  return {tick,configure,progress,view,control,inbound,insight,prepare:conversation.prepare,converse:conversation.inbound};
 }
 function quality(rows,at){
   const values=rows.map(r=>r.value);

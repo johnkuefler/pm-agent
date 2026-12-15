@@ -1,6 +1,15 @@
 'use strict';
 const {requireAuth,requireOperatorAuth}=require('../middleware/auth');
 module.exports=function register(app,pm) {
+  const hook=require('express').Router();
+  hook.post('/',async(req,res)=>{
+    try{
+      const token=/^Bearer ([\w.-]+)$/.exec(req.get('authorization')||'')?.[1];
+      const changed=await pm.progress(token,req.rawBody);
+      res.status(changed?204:200).end();
+    }catch{res.status(403).end();}
+  });
+  app.use('/webhook/pm-github',hook);
   const router=require('express').Router();
   router.use(requireAuth,requireOperatorAuth,(req,res,next)=>{
     res.set('Cache-Control','private, no-store');

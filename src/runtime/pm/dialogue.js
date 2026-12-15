@@ -74,7 +74,12 @@ function packet(data,r,now) {
       task:[...base.tasks,...restricted.tasks].find(t=>t.id===v.task)?.title,stage:v.stage,state:v.state,forecastDate:v.due
     }))};
   }
-  return {proposals,input:{project:base.project.name,metrics,work,plans,delivery,receipts,mode:r.config.mode,
+  const github=data.engineering;
+  if(github?.observed)metrics.observed=new Date(github.observed).toISOString();
+  const engineering=github&&{unavailable:github.gap||undefined,
+    activity:github.gap?undefined:github.rows.map(v=>v.text),
+    historicalOnly:github.gap==='github_stale'?github.rows.map(v=>v.text):undefined};
+  return {proposals,input:{project:base.project.name,metrics,work,plans,delivery,receipts,engineering,mode:r.config.mode,
     proposals:proposals.map(a=>offer(a,data.snap,r.config))}};
 }
 
@@ -150,13 +155,19 @@ function dialogue({deps,read,control,decide,key}){
         const packetNow=packet(data,r,now());
         const {proposals,input:details}=packetNow;
         const question={...input,...details};
-        let response=await respond(answerPrompt+' '+(deps.expression?.()?.instruction||''),question,signal,'fast').catch(()=>null);
+        const policy=answerPrompt+(details.engineering?' '+require('./github').guide+
+          ' When only historicalOnly is available and the question concerns engineering, say the last GitHub snapshot was {observed} and newer activity is unverified. If helpful, include github as a JSON array of up to two zero-based indices from engineering.activity as source citations. Never include a link in the answer itself.':'');
+        let response=await respond(policy+' '+(deps.expression?.()?.instruction||''),question,signal,'fast').catch(()=>null);
         if(response&&!renderAnswer(response.answer,details.metrics,financial)&&!signal.aborted){
-          response=await respond(answerPrompt+' Your previous response could not be verified. Give a concise, qualitative answer without quantities, dates or IDs, using the actual names of the relevant lists.',question,signal,'fast').catch(()=>null);
+          response=await respond(policy+' Your previous response could not be verified. Give a concise, qualitative answer without quantities, dates or IDs, using the actual names of the relevant lists.',question,signal,'fast').catch(()=>null);
         }
         const n=details.metrics;
         text=renderAnswer(response?.answer,n,financial)||'For '+p.name+', I see '+n['shared.open']+' open shared tasks and '+
           n['private.open']+' open private tasks. I couldn’t verify a more detailed answer just now.';
+        if(details.engineering?.activity&&Array.isArray(response?.github)&&renderAnswer(response.answer,n,financial)){
+          const links=response.github.filter(Number.isInteger).map(i=>data.engineering.rows[i]?.link).filter(Boolean);
+          if(links.length)text+='\n'+[...new Set(links)].slice(0,2).map(url=>'<'+url+'>').join('\n');
+        }
         const picked=Number.isInteger(response?.proposal)?proposals[response.proposal]:null;
         if(picked){
           text+='\n\n'+offer(picked,data.snap,c);

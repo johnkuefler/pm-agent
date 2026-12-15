@@ -414,6 +414,28 @@ function conversational(h){
   return h;
 }
 const answer={answer:'There are {shared.open} open shared tasks.',proposal:null};
+test('GitHub evidence is private to the sponsor, with validated citations and no channel leakage',async()=>{
+  const h=conversational(harness());
+  const github={repo:'agency/demo',id:123,owner:44};
+  const {feed}=require('../../src/runtime/pm/github');
+  await h.init({github});
+  const saved={observed:at,expires:at+86400000,rows:[{kind:'pr',number:27,status:'merged',title:'Internal feature',
+    tasks:[],branch:'test',sha:'a'.repeat(40),at:new Date(at).toISOString()}]};
+  await h.store.update(feed(h.row().config),()=>saved);
+  h.actions=[];await h.tick();
+  assert.equal(h.row().issue,null);
+  assert(!JSON.stringify(h.inputs.find(v=>v.privateContext===false)).includes('Internal feature'));
+  assert(JSON.stringify(h.inputs.find(v=>v.privateContext)).includes('Internal feature'));
+  h.response={answer:'Merged into test. Production is unconfirmed.',github:[0,0,-1,'https://bad']};
+  await h.talk('Where did that change land?','status');
+  assert.match(h.previous.text,/github.com\/agency\/demo\/pull\/27/);
+  assert.doesNotMatch(h.previous.text,/bad/);
+  await h.talk('And production?','status');assert.equal(h.pmProfile.previous,0);
+  await h.talk('Where is that change?','status',0,'U4');assert.equal(h.messages.length,2);
+  h.now+=7500000;await h.talk('How about now?','status');
+  assert.equal(h.questions.at(-1).engineering.unavailable,'github_stale');
+  assert(!h.previous.text.includes('github.com'));
+});
 test('natural project reviews and short follow-ups are scoped to the signed sponsor DM',async()=>{
   const h=conversational(harness());
   await h.init({mode:'assisted'});await h.tick();
