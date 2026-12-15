@@ -78,7 +78,16 @@ test('only authorized task matches, safe fields and canonical GitHub links reach
   assert.doesNotMatch(JSON.stringify(rows.map(r=>r.fact)),/123456|aaaaaaa|556677/);
   const prod={...saved.rows[2],sha:'b'.repeat(40),branch:'production',at:new Date(now-5000).toISOString()};
   const comparison=evidence(c,{...saved,rows:[...saved.rows,prod]},[],now).deploymentFacts;
-  assert.deepEqual(comparison[0],{environment:'test',status:'success',differentRevisions:['production'],newerThan:['production'],matchingEnvironments:[]});
+  assert.deepEqual(comparison[0].timing,['test deployment record is more recent than production']);
+  const compare=require('../../src/runtime/pm/github').comparison;
+  const report=evidence(c,{...saved,rows:[prod,...saved.rows]},[],now);
+  const summary=compare(report,['production','test'],'America/Chicago');
+  assert.match(summary.answer,/Different revisions.*\ntest \/ success .*\nproduction \/ success/);
+  assert.equal(summary.links[0],rows[2].link);
+  assert.equal(compare({...report,gap:'github_stale'},['test'],'UTC'),undefined);
+  assert.equal(compare(report,['unverified'],'UTC'),undefined);
+  prod.sha=commit.sha;
+  assert.match(compare(evidence(c,{...saved,rows:[prod,...saved.rows]},[],now),['production','test'],'UTC').answer,/Same revision/);
   const {cite}=require('../../src/runtime/pm/github');
   assert.deepEqual(cite(rows,['src_2','src_2','src_1','src_3','untrusted']),[rows[1].link,rows[0].link]);
   assert.doesNotMatch(JSON.stringify(rows),/556677/);

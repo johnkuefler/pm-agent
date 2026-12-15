@@ -158,17 +158,21 @@ function dialogue({deps,read,control,decide,key}){
         const question={...input,...details};
         const policy=answerPrompt+(details.engineering?require('./github').speaking:'');
         let response=await respond(policy+' '+(deps.expression?.()?.instruction||''),question,signal,'fast').catch(()=>null);
-        if(response&&!renderAnswer(response.answer,details.metrics,financial)&&!signal.aborted){
+        const comparison=v=>require('./github').comparison(data.engineering,v?.deployments,c.timezone);
+        if(response&&!comparison(response)&&!renderAnswer(response.answer,details.metrics,financial)&&!signal.aborted){
           response=await respond(policy+' Your previous response could not be verified. Give a concise, qualitative answer without quantities, dates or IDs, using the actual names of the relevant lists.',question,signal,'fast').catch(()=>null);
         }
         const n=details.metrics;
         text=renderAnswer(response?.answer,n,financial)||'For '+p.name+', I see '+n['shared.open']+' open shared tasks and '+
           n['private.open']+' open private tasks. I couldn’t verify a more detailed answer just now.';
-        if(details.engineering?.activity&&Array.isArray(response?.github)&&renderAnswer(response.answer,n,financial)){
+        const exact=comparison(response);
+        if(exact){
+          text=exact.answer+'\n'+exact.links.map(url=>'<'+url+'>').join('\n');
+        }else if(details.engineering?.activity&&Array.isArray(response?.github)&&renderAnswer(response.answer,n,financial)){
           const links=require('./github').cite(data.engineering.rows,response.github);
           if(links.length)text+='\n'+links.map(url=>'<'+url+'>').join('\n');
         }
-        const picked=Number.isInteger(response?.proposal)?proposals[response.proposal]:null;
+        const picked=!exact&&Number.isInteger(response?.proposal)?proposals[response.proposal]:null;
         if(picked){
           text+='\n\n'+offer(picked,data.snap,c);
           action=picked.key;
