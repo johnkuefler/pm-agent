@@ -17,9 +17,15 @@ async function classify(event,source,social,text,profile,history=[],financialPat
     result.route=await invitation({text},result).catch(()=>'general');
   }
   if (event.channel_type==='im' && !event.thread_ts) {
-    const recent = history.slice(-8).filter(t=>t.role==='user').map(t=>t.content);
-    if(recent.every(s=>typeof s==='string' && !/https?:\/\/|password|passcode|secret|token|Confirm time [a-f0-9]{12}/i.test(s) &&
-        !financialPatterns?.some(p=>p.test(s)))) result.recentQuestions=recent.map(s=>s.replace(/<@[^>]+>/g,'[mention]').slice(-300));
+    const recent=[];
+    for (const t of history.slice(-8).reverse()) {
+      const s=t.content;
+      if (!['user','assistant'].includes(t.role) || typeof s!=='string' ||
+          /https?:\/\/|password|passcode|secret|api key|token|Confirm time [a-f0-9]{12}/i.test(s) ||
+          financialPatterns?.some(p=>p.test(s))) break;
+      if (t.role==='user') recent.unshift(s.replace(/<[@!][^>]*>/g,'[mention]').slice(-300));
+    }
+    if (recent.length) result.recentQuestions=recent;
   }
   turns.set(event,result);
   if(source)turns.set(source,result);

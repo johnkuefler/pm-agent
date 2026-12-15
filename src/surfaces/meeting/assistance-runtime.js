@@ -233,9 +233,18 @@ function createMeetingAssistance(deps) {
       await store.load();
       // Recent legacy failures can resume once under the smaller segment budget.
       for (const r of Object.values(store.records)) {
-        if (r.deleted || r.notes?.status!=='failed' || r.notes.chunkSize ||
-            r.notes.error!=='Meeting result exceeded output budget' ||
-            !(Date.parse(r.ended)>=now()-86400000)) continue;
+        if (r.deleted || r.notes?.status!=='failed' || !(Date.parse(r.ended)>=now()-86400000)) continue;
+        const resume=n=>!n.selectionRetry && n.total_segments>1 && n.cursor===n.total_segments &&
+          n.segments?.length===n.cursor && ['timeout of 45000ms exceeded','Meeting result exceeded output budget'].includes(n.error);
+        if (resume(r.notes)) {
+          await store.update(r.bot_id,row=>{
+            if (row.deleted || row.notes?.status!=='failed' || !resume(row.notes)) return null;
+            Object.assign(row.notes,{status:'pending',attempts:0,selectionRetry:true,error:null,retry_at:null});
+            return row;
+          });
+          continue;
+        }
+        if (r.notes.chunkSize || r.notes.error!=='Meeting result exceeded output budget') continue;
         await store.update(r.bot_id,row=>{
           if (row.deleted || row.notes?.status!=='failed' || row.notes.chunkSize) return null;
           row.notes={status:'pending',transcript_hash:row.notes.transcript_hash,chunkSize:12000,
