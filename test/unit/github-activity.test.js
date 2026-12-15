@@ -161,7 +161,8 @@ test('signed Slack DM, event retry, cited reply and scoped follow-up use the sam
     assert.equal(await service.inbound(body,null),false);
     for(let n=0;n<2;n++)assert.equal(await service.inbound(body,proof),true);
   }
-  assert.equal(sent.length,2);assert.match(sent[0],/https:\/\/github.com\/Org\/abc-shop/);assert.match(f.asked[1],/Alpha Big Co.*\nFollow-up/);
+  assert.equal(sent.length,2);assert.match(sent[0],/https:\/\/github.com\/Org\/abc-shop/);
+  assert.deepEqual(f.asked[1],{previousQuestion:question,latestQuestion:'And is that live?'});
 });
 test('Zoom bridge uses checked evidence and discards an answer if a guest enters',async()=>{
   for(const join of [true,false]){
