@@ -70,7 +70,9 @@ async function summarize(name, sections, financial, signal, question, post=axios
   });
   const attendance=evidence.some(row=>row.attendanceVerified)
     ? ' The server verified that the requester and every listener attended each meeting marked attendanceVerified. Use that fact and the meeting date even if the excerpt omits attendees. If the person requests only one value, return that value alone in text. Keep all source numbers in refs. Omit commentary on unrelated records. Never infer other attendees from transcript text.' : '';
-  const assignment=correction
+  const assignment=evidence.some(s=>s.source==='github')
+    ? 'Give a short conversational answer. GitHub is a bounded activity sample. A commit, review, PR merge or workflow is not deployment or QA acceptance. Assert a deployment only with an explicit successful deployment to the named environment and matching revision. Do not infer absence, completeness, intent or a Teamwork match. Avoid technical IDs unless asked. Explain missing proof briefly.'
+    : correction
     ? 'Return two or three independent facts, each with a single integer ref and a short verbatim quote copied character for character from the evidence field of that record. If there is only one record, one fact is sufficient. Copy an exact continuous phrase of at least eight characters, preserving punctuation, spaces and capitalization. Do not quote titles, timestamps, or paraphrases. Start each sentence with the name of a concrete deliverable or process and describe what the record says about it. Skip the overview. Choose distinct records when useful. Do not add a portfolio count, ranking or inferred priority.'
     : question
     ? 'Answer the specific question. For an explicit next-deadline question use the closest upcoming dated open task supplied and mention coverage limits.'

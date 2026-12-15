@@ -21,9 +21,13 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const knowledge = knowledgeService({ financial, twGet, transcript, callKnowledgeTool });
   const agency = require('./brain/agency-brief').agencyBriefs({store,db,twGet,financial,affect,call:callKnowledgeTool});
   const documents = require('./brain/agency-documents').agencyDocuments({store,knowledge});
+  const githubPolicy=JSON.parse(process.env.NORA_GITHUB_POLICY||'null');
+  const github=githubPolicy&&require('./brain/github-sync').activitySync({store,financial,policy:githubPolicy,
+    app:require('../integrations/github-activity').config()});
+  if(github)require('../routes/agency-github')(app,github);
   const semantic = process.env.NORA_SEMANTIC_SEARCH!=='0' && db?.dbEnabled?.() ?
-    require('./brain/semantic-context').semanticContext({db,store,knowledge,financial}) : null;
-  const context = require('./brain/internal-context').internalContext({store,semantic,directory:knowledge.directory});
+    require('./brain/semantic-context').semanticContext({db,store,knowledge,financial,github}) : null;
+  const context = require('./brain/internal-context').internalContext({store,semantic,github,directory:knowledge.directory});
   const answer = options => answerKnowledge({ ...options, affect, expression, publicNews, internalContext:context, financial, lookup: knowledge });
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
@@ -101,7 +105,8 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const pm=require('./pm/manager').projectManagement({store,db,access,slack,twGet,financial,expression,agency,history,botId,
     meetings,authorized,calendar:sessions.calendarTools(getGoogleAccessToken,loadCalendarState,axios,store)});
   require('../routes/pm')(app,pm);
-  const briefs = require('./brain/agency-delivery').agencyDelivery({semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
+  const activity=github&&require('./brain/github-answers').githubAnswers({github,access,policy:githubPolicy,semantic,briefs:agency,financial});
+  const briefs = require('./brain/agency-delivery').agencyDelivery({github:activity,semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
@@ -141,15 +146,30 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     const m = await store.read(key);
     if (!m || m.ending || m.expires <= Date.now() || (m.bot && m.bot !== bot) || ['ended','cancelled','failed'].includes(m.state)) throw new Error('Meeting has ended.');
     const meetingRequest = { ...m.origin, roomId: m.room.id };
-    const scopeNow = () => m.origin.meetingOnly
+    const meetingAccess = () => m.origin.meetingOnly
       ? meetingDmScope(m.origin) && (meetingScope(policy('NORA_MEETING_DM_KNOWLEDGE_POLICY'), meetingRequest, roster()) || meetingDmScope(m.origin))
       : meetingScope(policy(), meetingRequest, roster());
+    const scopeNow=()=>{
+      const shared=meetingAccess();
+      if(!shared||!githubPolicy?.zoom)return shared;
+      const fingerprint=require('./brain/github-answers').rosterRevision(roster());
+      return {...shared,revision:shared.revision+':'+fingerprint};
+    };
     const agencyRoom = () => briefs.enabled() && m.origin.team === slackPolicy()?.workspace && m.origin.direct;
     if(agencyRoom())await agency.warm();
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
     const {briefIntent,taskPointers}=require('./brain/agency-delivery');
     async function voiceAnswer(options) {
+      if(activity?.requested(options.decision,options.history?.at(-1)?.briefTurn)){
+        return activity.respond(options.question,options.decision,options.history?.at(-1)?.briefTurn,async()=>{
+          const current=roster(),present=[...(current?.values()||[])].filter(p=>p.present);
+          const users=githubPolicy.zoom&&agencyRoom()&&current?.fromAdmission&&!current.uncertain&&
+            present.length&&present.every(p=>p.stableId&&p.joinedAt)
+            ?await access.accounts(present.map(p=>p.stableId),m.origin.team):[];
+          return {spoken:true,team:m.origin.team,users,revision:scopeNow()?.revision};
+        },options.signal);
+      }
       if (!agencyRoom() || options.roundup || options.appraisal?.organization) return answer(options);
       const last=options.history?.at(-1)?.briefTurn;
       const intent=briefIntent(options.decision,last);
@@ -194,7 +214,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       bridge: opts => voiceLookup({ ...opts, direct: opts.direct || directCaller, bot, store, answer:voiceAnswer, financial, scopeNow, canLookup,
         recap: (q, excerpts, turns, signal, context) => require('../surfaces/meeting/discussion-answer').answerDiscussion(q, excerpts, turns, signal, financial, context),
         references: async (sources, active) => {
-          if (!active() || !sources.length) return '';
+          if (!active() || !sources.length || sources.some(s=>s.resource?.startsWith('agency:github:'))) return '';
           const links = sources.map(s => s.title + ' ' + s.url).join('\n');
           if (!isDesktop) {
             try { await chat(bot, links); return 'References are in meeting chat.'; } catch {}

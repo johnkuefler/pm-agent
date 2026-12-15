@@ -289,7 +289,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if (historyRevision !== revision) history = [];
       historyRevision = revision;
       const organization=['agency','onboard'].includes(decision?.move) && !roundup && route!=='followup' && !decision?.sources?.includes('wiki');
-      const resolved = isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, prior,decision);
+      const resolved = decision?.sources?.includes('github') || prior?.briefTurn?.github && route==='followup' || isDiscussion || dateAnswer || organization || roundup ? {question} : resolveSpokenClient(question, scope, prior,decision);
       // The caller has already waited through classification. Credit that
       // wait, but leave fast reads time to finish without a second utterance.
       // A transcript check usually finishes before a progress phrase can play.
@@ -336,7 +336,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         // delegation arrives. Only transmit system names, never URLs or IDs.
         const types = result.sources.map(s=>scope.catalog?.[s.resource]?.type ||
           (s.resource?.startsWith('agency:') && s.resource.split(':')[1]));
-        const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet'].includes(t)))];
+        const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet','github'].includes(t)))];
         if (systems.length) sourceCue='Verified sources for this answer: '+systems.join(', ')+'.';
         if (sourceCue && !result.briefTurn) append('session.thinking.append',sourceCue);
       }

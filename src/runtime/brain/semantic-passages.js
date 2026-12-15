@@ -12,6 +12,7 @@ function identity(r) {
     teamwork:[String(r.projectId)],
     fleet:[r.agentSlug,r.clientName],
     meeting:[r.botId],
+    github:[r.ownerId,r.repoId],
   }[r.type];
   if(parts)return keyFor('semantic',[r.type,...parts]);
 }
