@@ -192,6 +192,37 @@ test('foreground preemption leaves preparation queued and does not spend a retry
   assert.equal(f.runtime.peek('bot-1').prep.status, 'pending');
 });
 
+test('a truncated draft retries in smaller chunks and a failed legacy job resumes once', async t => {
+  const result={ summary:'complete', decisions:[], todos:[], open_questions:[], risks:[] };
+  let calls=0;
+  const f=await fixture(t,{model:{
+    notes:async()=>{
+      if (!calls++) throw Object.assign(new Error('Meeting result exceeded output budget'),{code:'NOTES_TRUNCATED'});
+      return result;
+    },
+    reconcile:async(_meta,segments)=>{assert.equal(segments.length,2);return result;}
+  }});
+  f.docs.set('bot-1',{bot_id:'bot-1',ended:new Date(at).toISOString(),
+    transcript:Array.from({length:2},()=>({speaker:'A',text:'a'.repeat(7000)}))});
+  await f.runtime.finished('bot-1');
+  const record=()=>f.saved.get('meeting-assistance:bot-1').notes;
+  const hash=record().transcript_hash;
+  await f.runtime.tick();
+  assert.equal(record().chunkSize,12000);
+  assert.equal(record().attempts,0);
+  Object.assign(record(),{status:'failed',error:'Meeting result exceeded output budget',attempts:3,chunkSize:undefined});
+  const next=createMeetingAssistance(f.deps);
+  await next.init();
+  assert.equal(record().chunkSize,12000);
+  assert.equal(record().status,'pending');
+  for (let i=0;i<3;i++) await next.tick();
+  assert.equal(record().status,'ready');
+  assert.equal(record().transcript_hash,hash);
+  await next.finished('bot-1');
+  await next.tick();
+  assert.equal(calls,3);
+});
+
 test('a long meeting receives a final reconciliation after all segments, without duplicating segments', async t => {
   let reconciled = 0;
   const f = await fixture(t, { model: {

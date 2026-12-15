@@ -9,6 +9,30 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('a group review can silence tentative speech before release and cannot block the next turn',()=>{
+  let reviewing=true, quiet=true;
+  const sent=[];
+  const floor=createVoiceFloor({current:()=>true,reviewing:()=>reviewing,send:e=>sent.push(e.delta),
+    endTurn:()=>quiet?'quiet':undefined});
+  const speak=text=>{
+    floor.input(packet(800,160));
+    floor.hear('A turn.');
+    floor.output({type:'session.output_transcript.delta',delta:text});
+    floor.input(packet(0,1100));
+  };
+  speak('unsolicited');
+  assert.deepEqual(sent,[]);
+  reviewing=false;
+  floor.input(packet(0,300));
+  assert.equal(floor.stats.quietTurns,1);
+  assert.deepEqual(sent,[]);
+  quiet=false;
+  reviewing=true;
+  speak('invited');
+  floor.input(packet(0,800));
+  assert.deepEqual(sent,['invited']);
+});
+
 test('speech cues adjust the pause on the audio clock and late cues cannot reopen a turn', () => {
   for (const [text, pause, detail] of [['What time?', 820], ['Let me think.', 3500,'thinking'], ['and then', 2200,'unfinished'],
     ['Two things. First, the copy.', 2200,'unfinished'], ['um', 2200,'unfinished'], ['the launch is approved', 1080]]) {

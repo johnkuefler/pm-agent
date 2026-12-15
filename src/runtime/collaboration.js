@@ -90,7 +90,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
   const quality = require('./interaction-quality').interactionQuality({db,store,financial});
   const learning=require('./brain/learning').learning({store,quality,financial});
   require('../routes/learning')(app,learning);
-  const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial});
+  const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial,historyRows:db.listSlackConversationAudit});
   const guide = require('../surfaces/slack/staff-guide').staffGuide({store,access,policy:slackPolicy,financial,post,serialize,
     style:source=>affect.social.current(personal.profile(source))});
   const participation = require('./brain/social/participation').participation({store,avoidHumor:personal.avoidHumor});
@@ -174,7 +174,7 @@ function createCollaboration({ app, db, directory, expression, publicNews, finan
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
     const clientNames = canLookup() ? require('../surfaces/meeting/spoken-clients').sharedClientNames(shared).filter(name => !financial(name)).slice(0, 32) : [];
-    return { mode: m.mode, muted: m.muted, key, scopeNow, context, clientNames, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+    return { mode: m.mode, muted: m.muted, directCaller, key, scopeNow, context, clientNames, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
       async greet() {
         const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
           ? { ...cur, greeted: true } : null);

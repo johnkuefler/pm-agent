@@ -3911,7 +3911,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if (dmProfile && decision.kind === 'record' && await privateVideo.request(
       {...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision)) return;
     if (dmProfile && await collaboration.assist({...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision,profile,assignments.handle)) return;
-    claudeMessages = social.replyWindow(decision,claudeMessages,text);
+    claudeMessages = social.replyWindow(decision,claudeMessages,text,Boolean(dmProfile) && !rootThreadTs);
     // URL READING: gather links from the current message + the thread, fetch their real
     // content server-side, and feed it to her. This is what lets her actually read a page
     // someone shares instead of guessing from the link text.
@@ -3966,7 +3966,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         cacheSplit: true, directMention,
       });
     latencyStages.prompt_ms = Date.now() - promptStartedAt;
-    let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation,decision);
+    let tail = slackVolatile + '\n' + collaboration.personal.prompt(sourceAttestation,decision)
+      + await collaboration.personal.dayContext(sourceAttestation,decision);
     if (decision.route==='filing') {
       tail += '\nFor PDF filing, ask the sender to DM the PDF with the client and folder name or the Drive folder link. Slack file intake handles the binary upload. Only report completion after a verified Drive link is available.';
     }

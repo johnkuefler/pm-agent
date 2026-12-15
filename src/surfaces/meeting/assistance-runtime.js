@@ -127,13 +127,13 @@ function createMeetingAssistance(deps) {
     if (!doc?.ended || !doc.transcript?.some(line => !line.is_assistant)) return;
     const hash = digest(doc.transcript);
     if (record.notes.transcript_hash !== hash) { await finished(record.bot_id); return; }
-    const chunks = transcriptChunks(doc.transcript);
+    const chunks = transcriptChunks(doc.transcript,record.notes.chunkSize);
     const cursor = record.notes.cursor || 0;
     if (cursor >= chunks.length) {
       const result = await model.reconcile(record.meta, record.notes.segments, doc.transcript, signal);
       await store.update(record.bot_id, r => {
         if (r.deleted || r.notes?.transcript_hash !== hash) return null;
-        r.notes = { ...r.notes, status: 'ready', result, segments: [], attempts: 0,
+        r.notes = { transcript_hash:hash, cursor, total_segments:chunks.length, status:'ready', result, segments:[], attempts:0,
           prepared_at: new Date(now()).toISOString() };
         return r;
       });
@@ -150,7 +150,7 @@ function createMeetingAssistance(deps) {
           [`${item.source_index}:${item.text}`, item])).values()];
       }
       r.notes = { status: done ? 'ready' : 'pending', transcript_hash: hash,
-        cursor: cursor + 1, total_segments: chunks.length, segments: done ? [] : segments,
+        chunkSize:record.notes.chunkSize, cursor: cursor + 1, total_segments: chunks.length, segments: done ? [] : segments,
         result, attempts: 0, prepared_at: new Date(now()).toISOString() };
       return r;
     });
@@ -193,6 +193,13 @@ function createMeetingAssistance(deps) {
         if (field === 'prep' && digest(r.meta) !== digest(selected.meta)) return null;
         if (field === 'notes' && r.notes?.transcript_hash !== selected.notes?.transcript_hash) return null;
         const state = r[field];
+        // A smaller window changes all cursor offsets. Rebuild only the drafts.
+        if (field==='notes' && error.code==='NOTES_TRUNCATED' && (state.chunkSize||24000)>6000 &&
+            (!state.total_segments || state.cursor<state.total_segments)) {
+          r.notes={status:'pending',transcript_hash:state.transcript_hash,attempts:0,
+            chunkSize:(state.chunkSize||24000)/2,cursor:0,segments:[]};
+          return r;
+        }
         state.attempts = (state.attempts || 0) + 1;
         state.status = state.attempts >= 3 ? 'failed' : 'pending';
         state.error = health.last_error;
@@ -222,7 +229,22 @@ function createMeetingAssistance(deps) {
     peek: id => store.records[id], snapshot: () => ({ ...health, busy,
       pending_preparation: Object.values(store.records).filter(r => r.prep?.status === 'pending' && !r.ended).length,
       pending_notes: Object.values(store.records).filter(r => r.notes?.status === 'pending').length }),
-    init: async () => { await store.load(); initialized = true; }, drain: store.drain };
+    init: async () => {
+      await store.load();
+      // Recent legacy failures can resume once under the smaller segment budget.
+      for (const r of Object.values(store.records)) {
+        if (r.deleted || r.notes?.status!=='failed' || r.notes.chunkSize ||
+            r.notes.error!=='Meeting result exceeded output budget' ||
+            !(Date.parse(r.ended)>=now()-86400000)) continue;
+        await store.update(r.bot_id,row=>{
+          if (row.deleted || row.notes?.status!=='failed' || row.notes.chunkSize) return null;
+          row.notes={status:'pending',transcript_hash:row.notes.transcript_hash,chunkSize:12000,
+            cursor:0,segments:[],attempts:0};
+          return row;
+        });
+      }
+      initialized = true;
+    }, drain: store.drain };
 }
 
 module.exports = { createMeetingAssistance };

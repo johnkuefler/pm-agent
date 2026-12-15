@@ -158,11 +158,11 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     // In direct calls the last word often arrives around a second after
     // the audio. Use that pause to stabilize it instead of classifying a
     // partial name. Punctuation and provider requests can still start early.
-    if (holding && paused===1 && quietMs>=Math.min(direct ? pauseMs : 900,normal)) {paused=2;pause?.(true);}
+    if (holding && paused===1 && quietMs>=Math.min(direct ? pauseMs : 450,normal)) {paused=2;pause?.(true);}
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     // Delay the provider's go-ahead only while the current question is
     // being assessed. A delegation already in progress owns its own wait.
-    const assessing=holding && paused===2 && direct && !lookupPending && !waitingForLine?.() && reviewing?.();
+    const assessing=holding && paused===2 && !lookupPending && !waitingForLine?.() && reviewing?.();
     if (holding && !extended && quietMs >= pauseMs && threshold > pauseMs) {
       // Count the pause even if the caller continues and finishes with a question.
       stats.extendedPauses++;
@@ -170,7 +170,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     }
     // A current assessment has its own 3.5s deadline, measured from
     // request start. Keep the shorter caption wait for unsent work.
-    const waiting=assessing && quietMs < (inFlight?.() ? 5000 : 2600);
+    const waiting=assessing && quietMs < (!direct ? 1800 : inFlight?.() ? 5000 : 2600);
     if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
       holding = false;

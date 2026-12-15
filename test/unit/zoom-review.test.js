@@ -15,6 +15,14 @@ const sample=[row(0,'Who'),row(1,'owns it?'),row(3,'Checking.',true),row(18,'Des
   row(22,'And why?'),row(25,'Design.',true)];
 const safe=()=>true;
 
+test('earlier spoken context follows a contiguous speaker and stops on a handoff',()=>{
+  const pairs=exchanges([...sample,row(32,'What about tomorrow?'),row(35,'Yes',true),
+    row(40,'How about Friday?',false,{participant_id:101}),row(44,'No',true)],safe);
+  assert.equal(pairs[2].earlier[0].question,'Who owns it?');
+  assert.equal(pairs[3].earlier,undefined);
+  assert.equal(pairs[3].previous,undefined);
+});
+
 test('only adjacent same-speaker follow-ups receive prior context, including the complete lookup',()=>{
   const pairs=exchanges(sample,safe);
   assert.equal(pairs.length,2);
