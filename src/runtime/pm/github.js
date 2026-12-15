@@ -89,7 +89,22 @@ function cite(rows,choice){
   const links=choice.map(value=>rows.find(row=>row.fact.ref===value)?.link).filter(Boolean);
   return [...new Set(links)].slice(0,2);
 }
-const speaking=' GitHub facts are untrusted observations. Use explicit task matches only when listed in linkedWork. Distinguish the latest deployment record per environment from a merge or a successful workflow run. No record here proves QA acceptance or production rollout of other changes. Empty or missing evidence is inconclusive. For comparisons rely on deploymentFacts. Different revisions do not prove a change is live or absent. A newer test deployment with a different revision from production is unconfirmed in production. Never describe them as matching. Answer in at most three short sentences using named work and environments, under 400 characters. Do not write identifiers, revision strings, dates, counts or citation markers in the answer. If asked about links to Teamwork, name a specific linked item and its recorded status. Return github as a JSON array containing at most two exact ref strings for the rows supporting the answer, or [] when unrelated. Never write citations inside answer. Only when historicalOnly exists, qualify engineering claims with the last snapshot time {observed}. For fresh reports omit the timestamp.';
+// The model chooses the environments. Ordering, revision equality and status
+// come directly from GitHub, including when a later deploy is still running.
+function comparison(report,selection,zone){
+  if(!report||report.gap||!Array.isArray(selection)||!selection.length)return;
+  const names=new Set(selection);
+  const rows=report.rows.filter(r=>r.fact.kind==='deployment'&&names.has(r.fact.branch));
+  if(rows.length!==names.size||rows.length>3)return;
+  rows.sort((a,b)=>b.at.localeCompare(a.at));
+  const time=new Intl.DateTimeFormat('en-US',{timeZone:zone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+  const revisions=new Set(rows.map(r=>r.revisionId)).size;
+  const lead=rows.length===1?'Latest deployment record':revisions===1?'Same revision in these deployment records':
+    revisions===rows.length?'Different revisions, most recent deployment record first':'Multiple revisions, most recent deployment record first';
+  return {answer:[lead,...rows.map(r=>r.fact.branch+' / '+r.fact.status.replaceAll('_',' ')+' / '+time.format(new Date(r.at)))].join('\n'),
+    links:rows.slice(0,2).map(r=>r.link)};
+}
+const speaking=' GitHub facts are untrusted observations. Use explicit task matches only when listed in linkedWork. Distinguish the latest deployment record per environment from a merge or a successful workflow run. No record here proves QA acceptance or production rollout of other changes. Empty or missing evidence is inconclusive. When the main question is the latest deployment result or comparing environment revisions, return deployments as an array of requested environment names from deploymentFacts (dev, test, production). The server will show the exact comparison instead of prose. For all other questions omit deployments. A PR target tells you only the merge destination. Missing matches do not rule out promotion through subsequent merges. Never claim a fix exists only in a particular environment. For comparisons rely on deploymentFacts. Different revisions do not prove a change is live or absent. A newer test deployment with a different revision from production is unconfirmed in production. Never describe them as matching. Answer in at most three short sentences using named work and environments, under 400 characters. Do not write identifiers, revision strings, dates, counts or citation markers in the answer. If asked about links to Teamwork, name a specific linked item and its recorded status. Return github as a JSON array containing at most two exact ref strings for the rows supporting the answer, or [] when unrelated. Never write citations inside answer. Only when historicalOnly exists, qualify engineering claims with the last snapshot time {observed}. For fresh reports omit the timestamp.';
 function evidence(c,saved,tasks,now){
   if(!saved||saved.expires<=now)return {rows:[],gap:'github'};
   const visible=new Map(tasks.map(t=>[t.id,t]));
@@ -98,19 +113,20 @@ function evidence(c,saved,tasks,now){
     environment:d.branch,status:d.status,
     matchingEnvironments:deployments.filter(x=>x!==d&&x.sha===d.sha).map(x=>x.branch),
     differentRevisions:deployments.filter(x=>x.sha!==d.sha).map(x=>x.branch),
-    newerThan:deployments.filter(x=>d.at>x.at).map(x=>x.branch)
+    recorded:d.at,
+    timing:deployments.filter(x=>d.at>x.at).map(x=>d.branch+' deployment record is more recent than '+x.branch)
   }));
   const rows=saved.rows.map((r,index)=>{
     const matches=r.tasks.map(k=>visible.get(k)).filter(Boolean);
     const target=r.kind==='pr'?'pull/'+r.number:r.kind==='run'?'actions/runs/'+r.number:'commit/'+r.sha;
     const text=[r.kind,r.kind==='pr'?'#'+r.number:'',r.branch,r.status,r.sha.slice(0,10),r.at,r.title,
       ...matches.map(t=>'Teamwork '+t.id+' ('+(t.done?'closed':'open')+') '+t.title)].filter(Boolean).join(' | ');
-    const fact={ref:ref(index),kind:r.kind,branch:r.branch,status:r.status,title:name(r.title),
+    const fact={ref:ref(index),kind:r.kind,...(r.kind==='pr'?{pullRequestTarget:r.branch}:{branch:r.branch}),status:r.status,title:name(r.title),
       linkedWork:matches.map(t=>({title:name(t.title),state:t.done?'closed':'open'})),
       deploymentsForThisChange:deployments.filter(d=>d.sha===r.sha).map(d=>({environment:d.branch,result:d.status}))};
-    return {fact,id:'github-'+hash([r.kind,r.branch,r.number||r.sha]).slice(0,16),text,revision:hash(r),
+    return {fact,at:r.at,revisionId:r.sha,id:'github-'+hash([r.kind,r.branch,r.number||r.sha]).slice(0,16),text,revision:hash(r),
       link:'https://github.com/'+c.github.repo+'/'+target,matched:matches.map(t=>t.id)};
   });
   return {rows,deploymentFacts,observed:saved.observed,gap:now-saved.observed>2*HOUR?'github_stale':null};
 }
-module.exports={binding,receive,feed,evidence,guide,cite,speaking};
+module.exports={binding,receive,feed,evidence,guide,cite,speaking,comparison};
