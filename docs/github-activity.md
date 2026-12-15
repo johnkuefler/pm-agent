@@ -10,7 +10,9 @@ Set NORA_GITHUB_APP as secret JSON containing org (login), owner (numeric organi
 
 Set NORA_GITHUB_POLICY to JSON containing owner, team (Slack workspace), users (map of approved Slack IDs to verified GitHub login, numeric id and repos), channels (approved private channel IDs), and zoom (boolean). Set repos to an array of numeric repository IDs. Reserve the string "all" for verified organization owners. Leave channels empty and zoom false for DM-only access. Keep the policy in Railway and redeploy on changes. Bootstrap records require matching operator GitHub ID and an explicit until timestamp in milliseconds. They are DM-only, expire within two hours and are disabled once an app is configured.
 
-Nora verifies active staff, checks the approved scope and checks selected repository identity and collaborator access again before delivery. Channels require every member to qualify. Zoom requires the original private invitation and verified signed participant identities linked to staff from admission. Guests or unknown listeners block disclosure. No GitHub chat links in meetings. A linked account never gives an audience private PM access.
+Set staffDms to true to allow verified LimeLight staff to read the organization's activity in one-to-one Slack DMs. Nora matches the active full Slack member to the current Teamwork employee roster before lookup and again before delivery. This grant does not require a personal GitHub account. A temporary operator import is eligible only with the matching numeric bootstrapOwner and an unexpired until timestamp.
+
+Nora checks the repository identity before retrieval and again before delivery. Shared destinations require individual GitHub bindings and live repository permissions for every listener. Channels also require explicit approval and must be private and unshared. Zoom requires the original private invitation and verified signed participant identities linked to staff from admission. Guests or unknown listeners block disclosure. No GitHub chat links in meetings. A linked account never gives an audience private PM access.
 
 ## Operations
 
