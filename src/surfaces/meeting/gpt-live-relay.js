@@ -172,11 +172,16 @@ function createGptLiveMeetingRelay({
     session.lateMeetingTranscript = lateTranscript;
     const updateDelivery = content => provider.send(JSON.stringify({ type: 'session.instructions.append',
       delegation_id: null, event_id: crypto.randomUUID(), content }));
-    const appraisal = access?.mode === 'conversation' && appraise ? createMeetingAppraisal({
+    // Calendar calls can be unmuted without changing their original entry mode.
+    // The roster informs turn taking only. Authorization still uses scopeNow.
+    const group = () => session.direct
+      ? [...(session.voiceRoster?.values() || [])].filter(p=>p.present && p.human).length>1
+      : !access?.directCaller?.();
+    const appraisal = appraise ? createMeetingAppraisal({
       classify: input => {
         if(session.direct && bridge?.prepare?.(input.signal))
           updateDelivery('Silent control: the server is reviewing this turn. Stop any tentative speech now. Wait silently for inputTurn=complete or the server result.');
-        return appraise({ ...input, apiKey,context:bridge?.context?.() });
+        return appraise({ ...input, apiKey,group:group(),context:bridge?.context?.() });
       },
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
       acoustic:true, settleMs:65, captionMs:session.direct ? 180 : 420,
@@ -191,7 +196,7 @@ function createGptLiveMeetingRelay({
     session.flushPlaybackCaptions = captions.flush;
     const floor = createVoiceFloor({ current, direct:session.direct===true, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
       waitingForLine:audible=>bridge?.waitingForLine?.(audible),
-      reviewing:()=>bridge && appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
+      reviewing:()=>appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
       onTiming:timing=>logger.info?.('Meeting first audio '+botId+' '+JSON.stringify(timing)),
       send: (event, audible) => client.send(JSON.stringify(captions.release(event, audible))),
       resume:fresh=>{appraisal?.resume(fresh);bridge?.resume?.();}, pause:final=>appraisal?.pause(final),

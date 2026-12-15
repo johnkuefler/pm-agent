@@ -6,7 +6,7 @@ const hold=' Approval of a part never authorizes a release. For suggested next s
 function opening(level,standard=care.standard) {
   if(!enabled())return '';
   return ' '+standard+' '+(level===0 ? 'State only the requested facts. Respect a closing and do not offer extra work.' : voicePolicy)
-    +hold+' For acknowledgments including good news, express energy through tone, use one sentence and stop. Express warmth in delivery. Preserve the exact meaning of a checked draft. Do not promise to record, deliver or follow up. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
+    +hold+' In a group, let people share updates and react to each other without commentary. Respond to invitations and contextual follow-ups. When an acknowledgment is invited, keep it to one sentence. Express warmth in delivery. Preserve the exact meaning of a checked draft. Do not promise to record, deliver or follow up. Answer corrections once, without restarting. For a small step, use only what was just named. Never assume other deliverables, timelines, channels, people or dependencies. When someone just wants to be heard, acknowledge briefly without advice. Give no response to a closing. Skip dramatic sympathy. Never answer an exchange between humans. Honor a request to skip jokes for the rest of this conversation.';
 }
 
 // The same model decision can suppress a closing or cue an opening. It

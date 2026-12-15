@@ -9,12 +9,17 @@ async function interpret(event,source,social,profile,history=[],financialPattern
     !signedActor(event,source)||source.source_snapshot.event.thread_ts!==(event.thread_ts||null))return;
   await classify(event,source,social,event.text,profile,history,financialPatterns);
 }
-async function classify(event,source,social,text,profile,history,financialPatterns) {
+async function classify(event,source,social,text,profile,history=[],financialPatterns) {
   const input=financialPatterns ? require('./task-intake').taskAppraisal(text,financialPatterns) : text;
   const result=await social.plan(input,profile,history);
   if(!result?.route || (input!==text && result.route!=='task_work'))return;
   if(['meet_now','join_now','take_notes'].includes(result.route)){
     result.route=await invitation({text},result).catch(()=>'general');
+  }
+  if (event.channel_type==='im' && !event.thread_ts) {
+    const recent = history.slice(-8).filter(t=>t.role==='user').map(t=>t.content);
+    if(recent.every(s=>typeof s==='string' && !/https?:\/\/|password|passcode|secret|token|Confirm time [a-f0-9]{12}/i.test(s) &&
+        !financialPatterns?.some(p=>p.test(s)))) result.recentQuestions=recent.map(s=>s.replace(/<@[^>]+>/g,'[mention]').slice(-300));
   }
   turns.set(event,result);
   if(source)turns.set(source,result);

@@ -23,8 +23,8 @@ const openingDelivery = [
 
 // One model call supplies event continuity and social judgment. The live
 // voice model already has the delivery policy before any speech arrives.
-async function appraiseMeetingEvent({apiKey,prior,context,issues=prior?[{anchor:prior}]:[],turn,signal}) {
-  const result=await judge({apiKey,voice:true,signal,dialogue:{context,recentIssues:issues,latestUtterance:turn}});
+async function appraiseMeetingEvent({apiKey,prior,context,group=false,issues=prior?[{anchor:prior}]:[],turn,signal}) {
+  const result=await judge({apiKey,voice:true,signal,dialogue:{group,context,recentIssues:issues,latestUtterance:turn}});
   return {...result,sameIssue:result.issueIndex>=0};
 }
 

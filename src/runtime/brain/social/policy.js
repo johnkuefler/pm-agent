@@ -21,6 +21,7 @@ const cues={
   recall: 'Restate only what they told you, briefly. Do not infer a project, source, meeting or client, ask for more details, or offer work.',
   compose:care.craft,
   record:'If a private clip cannot be made in this conversation, draft the words and explain that recording requires a direct message with the audience and gist. Do not claim to have made it.',
+  reflect: 'Answer the personal question in first person. Give one specific perspective about what matters to the people involved. Do not turn it into a recap, a training answer or an offer of work.',
   chat: 'Respond naturally and briefly. No unsolicited work.',
   celebrate: guidance.win, close: guidance.close, pause: guidance.pause, prepare: guidance.prep, prioritize: guidance.prioritize
 };
@@ -34,7 +35,7 @@ function plan(assessment, profile={}, standard=care.standard) {
   if((workload==='change_requested' && !['compose','record'].includes(move)) || (workload==='lookup_requested' && move!=='prepare')
      || (move==='prioritize' && (workload!=='personal_task_list'||subject!=='speaker_alone')))move='work';
   const optional=care.extra({move,event,initiative},profile);
-  const conversational=['listen','celebrate','recall','chat','pause','close'].includes(move);
+  const conversational=['listen','celebrate','recall','chat','reflect','pause','close'].includes(move);
   const standalone=['compose','record'].includes(move) || (move==='work' && workload==='none');
   const drafting=['compose','record'].includes(move);
   const hint=[standard,optional && care.initiative,optional && move==='compose' && care.scene,

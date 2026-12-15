@@ -42,7 +42,7 @@ function describe(profile) {
   return lines.length ? 'Your preferences\n'+lines.map(x=>'• '+x).join('\n') : 'You have no saved preferences.';
 }
 
-function workingMemory({ store, access, financial, actorFor = signedActor }) {
+function workingMemory({ store, access, financial, historyRows, actorFor = signedActor }) {
   // Use the signed envelope only during this request. Never accept profile fields
   // from an event, prompt, quoted document or another participant.
   const turns = new WeakMap();
@@ -78,7 +78,7 @@ function workingMemory({ store, access, financial, actorFor = signedActor }) {
     }
     const [profile, prior] = await Promise.all([store.read(key),store.read(focus)]);
     const related = prior?.expires > Date.now() && Number(prior.ts) < Number(event.ts);
-    const turn = { focus, text, ts:event.ts, style:defaultStyle };
+    const turn = { focus, text, ts:event.ts, team,user,channel:event.channel,privateDM:event.channel_type==='im' && !event.thread_ts, style:defaultStyle };
     if ((profile?.detail || profile?.format || profile?.lists || related || social.describe(profile || {}).length) && await current()) {
       turn.profile = profile || {};
       turn.style = [styles[profile?.detail] || defaultStyle,styles[profile?.format],
@@ -98,6 +98,36 @@ function workingMemory({ store, access, financial, actorFor = signedActor }) {
       return preference(event.text || '', financial) && actorFor(event,source)
         ? 'I couldn’t check your preferences. Please try again.' : null;
     }
+  }
+  // Only aggregate shared activity. No names, messages, titles or links from the audit.
+  async function dayContext(source,decision) {
+    const turn=turns.get(source);
+    if (!turn?.privateDM || decision?.kind!=='reflect' || !historyRows) return '';
+    const {user,channel,team,ts}=turn;
+    const at=Number(ts)*1000;
+    if (!Number.isFinite(at) || !channel || !user || !team) return '';
+    const {agencyCalendar}=require('../../lib/scheduling');
+    async function read() {
+      if (!await access.staff([user],team)) return '';
+      const today=agencyCalendar(new Date(at)).today;
+      const rows=await historyRows({channel,user,since:new Date(at-90000000).toISOString(),limit:25});
+      const topics=new Set();
+      for (const r of rows) {
+        if (r.channel_id!==channel || r.user_id!==user || r.channel_type!=='im' || r.thread_ts ||
+            r.handling_status!=='delivered' || !(Date.parse(r.responded_at)<at) ||
+            !(Date.parse(r.received_at)<at) || agencyCalendar(new Date(r.received_at)).today!==today) continue;
+        const q=r.metadata?.quality;
+        if (r.response_kind==='meeting_status') topics.add('coordinating a meeting');
+        if (q?.verifiedTasks>0) topics.add('verified task updates');
+        if (q?.guideReply) topics.add('onboarding guidance');
+        if (q?.celebration) topics.add('sharing good news');
+      }
+      return topics.size ? '\nOnly if asked about your day, you can draw on this earlier work together today in this DM: '+[...topics].join(', ')+'. No further details or outcomes are known.' : '';
+    }
+    let timer;
+    try {return await Promise.race([read(),new Promise(resolve=>{timer=setTimeout(()=>resolve(''),400);})]);}
+    catch {return '';}
+    finally {clearTimeout(timer);}
   }
   function prompt(source,decision) {
     const turn = turns.get(source) || {};
@@ -124,6 +154,6 @@ function workingMemory({ store, access, financial, actorFor = signedActor }) {
     const p=await store.read(keyFor('preferences',team+'/'+user));
     return p?.humor==='off' || p?.tone==='direct' || p?.initiative==='minimal';
   }
-  return {prepare, prompt, remember, profile, avoidHumor, style:source=>turns.get(source)?.style || defaultStyle};
+  return {prepare, dayContext, prompt, remember, profile, avoidHumor, style:source=>turns.get(source)?.style || defaultStyle};
 }
 module.exports = { workingMemory, preference };

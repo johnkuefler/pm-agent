@@ -59,7 +59,8 @@ function exchanges(rows, safe) {
       turns[i-3].window===q.window && q.at>=turns[i-2].end && q.at-turns[i-2].end<90 &&
       prior.question.length<=600 && prior.answer.length<=600 ?
       {question:prior.question,answer:prior.answer} : undefined;
-    pairs.push({i,index:a.index,question:q.text,answer:a.text,previous});
+    const earlier=previous && prior.previous ? [...(prior.earlier||[]),prior.previous].slice(-3) : undefined;
+    pairs.push({i,index:a.index,question:q.text,answer:a.text,previous,...(earlier && {earlier})});
   }
   return pairs;
 }
@@ -73,7 +74,8 @@ function score(r, prior) {
   if (r.followThrough==='stopped_short') flags.push('zoomStoppedShort');
   if (r.followThrough==='promise_only') flags.push('zoomPromiseOnly');
   if (prior && r.advanced==='no') flags.push('zoomNoProgress');
-  if (r.appropriateTone==='no' || r.unwantedOffer==='yes') flags.push('zoomTone');
+  if (prior && r.continuity==='no') flags.push('zoomContinuityLoss');
+  if (r.warmth==='no' || r.appropriateTone==='no' || r.unwantedOffer==='yes') flags.push('zoomTone');
   return {flags, counts:['zoomReviewed',...flags,
     ...(['yes','no'].includes(r.completed) ? ['zoomCompletionRated'] : []),
     ...(prior && ['yes','no'].includes(r.advanced) ? ['zoomFollowupsRated'] : [])]};
@@ -125,7 +127,7 @@ function zoomReview({db,store,safe,review,now}) {
               if (!budget || signal.aborted) break;
               budget--;
               try {
-                const r=await review({surface:'zoom',question:p.question,answer:p.answer,previous:p.previous},signal);
+                const r=await review({surface:'zoom',question:p.question,answer:p.answer,previous:p.previous,...(p.earlier && {earlier:p.earlier})},signal);
                 if (signal.aborted) break;
                 results.push({index:p.index,...score(r,p.previous)});
                 report.processed++;
