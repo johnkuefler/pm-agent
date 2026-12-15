@@ -55,9 +55,9 @@ function digest(r) {
     const target=a.kind==='status'&&r.config.channel?' to #'+r.config.channelName:
       a.kind==='escalate'||a.kind==='status'?' to you':'';
     lines.push(a.authority+target+' | '+describe(a));
-    if(a.authority==='approval')lines.push((decision?'Record decision only. ':'')+'PM approve '+a.key+' or PM reject '+a.key);
+    if(a.authority==='approval')lines.push(decision?'This is a decision only.':'I’ll wait for your approval before taking this step.');
   }
-  for(const v of r.receipts.slice(-4))lines.push(v.kind+' '+v.status+' '+(v.receipt||'')+' | PM helpful '+v.key+' or PM unhelpful '+v.key);
+  for(const v of r.receipts.slice(-4))lines.push(v.kind+' '+v.status);
   if(r.gaps?.length)lines.push('Unavailable context: '+r.gaps.join(', '));
   if(r.issue)lines.push('Review needed: '+r.issue);
   return lines.join('\n').slice(0,11500);
@@ -108,7 +108,7 @@ function projectManagement(deps){
       if((old?.version||0)!==version||old?.sending)return null;
       if(old?.issue==='unconfirmed'&&!input.reconciledKey)return null;
       if(old?.issue==='unconfirmed'&&old.receipts.at(-1)?.key!==input.reconciledKey)return null;
-      return {config:c,owner:snap.owner,paused:false,sending:null,receipts:old?.receipts||[],feedback:[],actions:[],
+      return {config:c,name:snap.base.project.name,owner:snap.owner,paused:false,sending:null,receipts:old?.receipts||[],feedback:[],actions:[],
         metrics:old?.metrics||{},next:0};
     });
     check(result.changed,'conflict');
@@ -166,7 +166,7 @@ function projectManagement(deps){
       const pending=actions.filter(a=>a.authority==='approval'&&!a.state);
       if(c.mode==='acting'&&c.allow.includes('escalate')&&(pending.length||escalations.length>1)){
         const parts=escalations.map(a=>a.text);
-        if(pending.length)parts.push('For the exact proposed changes, DM me PM status '+c.project+'.');
+        if(pending.length)parts.push('I can walk you through the proposed changes for '+snap.base.project.name+' whenever you’re ready.');
         const text=parts.join('\n\n');
         if(!financial(text)&&text.length<2600){
           const bundle=effects.bind(c,{kind:'escalate',text,source:'project',reason:'Sponsor review',
@@ -175,7 +175,7 @@ function projectManagement(deps){
           if(!old.receipts.some(v=>v.key===bundle.key))actions.unshift({...bundle,expires:start+DAY});
         }
       }
-      const row=await locked(r=>({...r,shared,private:personal,actions,owner:snap.owner,started:true,refresh:false,
+      const row=await locked(r=>({...r,name:snap.base.project.name,shared,private:personal,actions,owner:snap.owner,started:true,refresh:false,
         fingerprint,metrics:measures(old,shared,start),checked:start,issue:null,gaps}));
       const a=actions.sort((a,b)=>Number(!!b.state)-Number(!!a.state))
         .find(v=>v.expires>now()&&effects.allowedNow(row,v,now())&&!(old.deferred?.[v.key]>now()));
@@ -293,11 +293,15 @@ function projectManagement(deps){
         check(sent.ok&&sent.channel===event.channel,'unconfirmed');
         return '';
       }
+      return await decide(team,user,act,k);
+    } catch{return 'I couldn’t verify a current PM review for that request. No change made.';}
+  }
+  async function decide(team,user,act,k,project){
       check(k.length===20,'approval');
       const feedback=['helpful','unhelpful'].includes(act);
       const rows=(await store.scan('pmproject')).filter(({value:r})=>r.config.team===team&&r.config.sponsor===user&&
         (feedback?r.receipts:r.actions).some(a=>a.key===k));
-      check(rows.length===1,'approval');
+      check(rows.length===1&&(!project||rows[0].value.config.project===project),'approval');
       const row=await current(rows[0].value,team,user);
       const result=await store.update(rows[0].key,r=>{
         if(!r||r.version!==row.version||r.lease||r.paused)return null;
@@ -319,14 +323,14 @@ function projectManagement(deps){
       });
       check(result.changed,'conflict');
       return feedback?'Recorded your feedback.':act==='approve'?'Approved this exact proposal. I’ll recheck the project before acting.':'Declined. I’ll leave that change alone.';
-    } catch{return 'I couldn’t verify a current PM review for that request. No change made.';}
   }
+  const conversation=require('./dialogue').dialogue({deps,read,control,decide,key});
   async function view(){
     const rows=await store.scan('pmproject');
     const discovered=rows.length?await store.read(keyFor('pmdiscovery','owned')):null;
     return {projects:rows.map(({value})=>review(value)),unmanaged:(discovered?.ids||[]).filter(p=>!rows.some(r=>r.value.config.project===p))};
   }
-  return {tick,configure,view,control,inbound,insight};
+  return {tick,configure,view,control,inbound,insight,prepare:conversation.prepare,converse:conversation.inbound};
 }
 function quality(rows,at){
   const values=rows.map(r=>r.value);

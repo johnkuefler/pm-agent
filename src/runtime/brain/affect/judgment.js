@@ -52,6 +52,11 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
       care.recording
     ].join(' '));
   if(!video)Object.assign(properties,routing.schema(voice));
+  const managed=!video&&!voice&&dialogue.management?.projects?.length;
+  if(managed)properties.management={type:'object',description:routing.management,additionalProperties:false,required:['intent','index'],properties:{
+    intent:{type:'string',enum:['none','status','pause','resume','approve','reject','helpful','unhelpful','clarify']},
+    index:{type:'integer',minimum:-1,maximum:dialogue.management.projects.length-1}
+  }};
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:150,

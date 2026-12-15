@@ -37,7 +37,8 @@ function harness(){
     }};
   const env={now:at,owner:'2',messages:[],reads:0,inputs:[],base:copy(base),restricted:copy(secret),
     actions:[copy(proposal)],row:()=>map.get(key('1')),store};
-  const deps={store,financial,now:()=>env.now,client:{get:async()=>{}},botId:()=>'B',
+  env.questions=[];
+  const deps={store,financial,respond:async(_,input)=>{env.questions.push(input);return env.response||answer;},now:()=>env.now,client:{get:async()=>{}},botId:()=>'B',
     access:{verifiedStaff:async()=>[{person:{id:env.staff||3}}]},db:{getState:async()=>({workspace:'T1',ids:{U3:{person:3}}})},
     snapshot:async({preview})=>{
       env.reads++;
@@ -203,7 +204,7 @@ test('channel summary, private escalation and decision receipts do not cross lan
   h.privateActions=[{...proposal,kind:'escalate',task:'7',source:'tasks/7',text:'Confidential question'}];
   await h.init();await h.tick();assert.equal(h.messages.length,1);
   assert.equal(h.messages[0].channel,'D1');assert.match(h.messages[0].text,/Confidential question/);
-  assert.match(h.messages[0].text,/PM status/);assert.doesNotMatch(JSON.stringify(await h.pm.view()),/Confidential/);
+  assert.match(h.messages[0].text,/proposed changes/);assert.doesNotMatch(h.messages[0].text,/PM status/);assert.doesNotMatch(JSON.stringify(await h.pm.view()),/Confidential/);
   const a=h.row().actions.find(a=>a.kind==='move_date');
   assert.equal(a.authority,'approval');
   await h.dm('PM reject '+a.key);await h.tick();
@@ -313,7 +314,7 @@ test('dashboard requires operator credentials and hides private text in markup',
     assert.match(response.headers.get('cache-control'),/no-store/);
     const state=await response.json(),ctx={escHtml:String};
     require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../../public/js/dashboard-pm.js'),'utf8'),ctx);
-    const html=ctx.pmPage(state);assert.match(html,/PM status 1/);assert.doesNotMatch(html,/Confidential/);
+    const html=ctx.pmPage(state);assert.match(html,/Ask Nora/);assert.doesNotMatch(html,/PM status/);assert.doesNotMatch(html,/Confidential/);
   }finally{
     server.close();
     for(const k of ['NORA_API_KEY','DASHBOARD_PASSWORD'])if(old[k]==null)delete process.env[k];else process.env[k]=old[k];
@@ -348,4 +349,109 @@ test('only evidence-backed metrics, dates and IDs survive the second review',asy
     {...output,proposals:['1 missing both.','There are 5 builds.','There are five builds.'].map(text=>({...proposal,kind:'escalate',text}))};
   const p=await plan({data,config:cfg,now:at,financial,infer});
   assert.deepEqual(p.proposals.map(a=>a.text),['1 missing both.']);
+});
+
+function conversational(h){
+  const {interpret}=require('../../src/surfaces/slack/turn');
+  const slack=h.deps.slack;
+  let time=at/1000;
+  h.deps.slack=async(method,body)=>{
+    if(method==='conversations.history')return {messages:[h.previous]};
+    if(method==='chat.postMessage'){
+      h.messages.push(body);
+      h.previous={text:body.text,ts:String(++time),user:'B'};
+      return {...h.previous,channel:body.channel,ok:true};
+    }
+    return slack(method,body);
+  };
+  h.pm=projectManagement(h.deps);
+  h.talk=async(text,intent,index=0,user='U3',fields={})=>{
+    const [event,source]=signed(text,user,{ts:String(++time),...fields});
+    const pm=await h.pm.prepare(event,source);
+    h.pmProfile=pm;
+    const social={plan:async()=>({route:'general',management:{intent,index}})};
+    await interpret(event,source,social,{pm});
+    return h.pm.converse(event,source);
+  };
+  return h;
+}
+const answer={answer:'There are {shared.open} open shared tasks.',proposal:null};
+test('natural project reviews and short follow-ups are scoped to the signed sponsor DM',async()=>{
+  const h=conversational(harness());
+  await h.init({mode:'assisted'});await h.tick();
+  assert.equal(await h.talk('How are things looking on Demo?','status'),'');
+  assert.match(h.previous.text,/1 open shared/);
+  assert.doesNotMatch(h.previous.text,/PM status|[a-f0-9]{20}/);
+  assert.equal(await h.talk('Why?','status'),'');assert.equal(h.pmProfile.previous,0);
+  assert.equal(h.questions.at(-1).previous,'There are 1 open shared tasks.');
+  assert.equal(await h.talk('How is Demo?','status',0,'U4'),null);
+  assert.equal(await h.talk('What about QA?','status',0,'U3',{thread_ts:'1.0'}),null);
+  assert.equal(await h.talk('Different client','none'),null);
+  assert.equal(h.messages.length,2);
+  assert.match(await h.talk('what about that other one','clarify',-1),/Which project/);
+});
+test('natural pause and resume require a direct request and verified sponsor',async()=>{
+  const h=conversational(harness());await h.init();await h.tick();
+  h.response={speechAct:'information',intent:'pause'};
+  assert.match(await h.talk('How do I stop you?','pause'),/left things/);assert(!h.row().paused);
+  h.response={speechAct:'request',intent:'pause'};
+  assert.equal(await h.talk('Stop managing Demo please','pause'),'');assert(!h.row().paused);
+  assert.match(h.previous.text,/Should I pause/);
+  h.response={speechAct:'decision',intent:'approve'};
+  assert.equal(await h.talk('yes','approve'),'');assert(h.row().paused);
+  h.response={speechAct:'request',intent:'resume'};
+  assert.equal(await h.talk('start up again','resume'),'');assert(h.row().paused);
+  h.response={speechAct:'decision',intent:'approve'};
+  assert.equal(await h.talk('go ahead','approve'),'');assert(!h.row().paused);
+  h.staff=9;h.response={speechAct:'request',intent:'pause'};
+  assert.match(await h.talk('Pause Demo','pause'),/couldn’t confirm/);assert(!h.row().paused);
+});
+test('a plain reply applies only to the one exact proposal just shown and cannot be reused',async()=>{
+  for(const intent of ['approve','reject']){
+    const h=conversational(harness());await h.init({mode:'assisted'});await h.tick();
+    h.response={speechAct:'decision',intent};
+    assert.match(await h.talk('yes',intent),/specific change/);
+    h.response={...answer,proposal:0};
+    await h.talk('What change did you want to make?','status');
+    assert.match(h.previous.text,/Should I send this to Alex/);
+    assert.doesNotMatch(h.previous.text,/PM approve|[a-f0-9]{20}/);
+    h.response={speechAct:'decision',intent};
+    assert.equal(await h.talk(intent==='approve'?'yep go ahead':'no thanks',intent),'');
+    assert.equal(h.pmProfile.awaitingDecision,true);
+    if(intent==='approve')assert.equal(h.row().actions[0].state,'approved');
+    else assert.equal(h.row().receipts[0].status,'declined');
+    assert.match(await h.talk('yes',intent),/specific change/);
+  }
+});
+test('changes, stale evidence, intervening replies, edited offers and wrong projects cannot authorize',async()=>{
+  for(const type of ['change','stale','intervening','edited','wrong']){
+    const h=conversational(harness());await h.init({mode:'assisted'});await h.tick();
+    h.response={...answer,proposal:0};await h.talk('what’s next','status');
+    h.response={speechAct:'decision',intent:'approve'};
+    if(type==='change')h.response.speechAct='unclear';
+    if(type==='stale')h.base.tasks[0].title='Different';
+    if(type==='intervening')h.previous.ts='8';
+    if(type==='edited')h.previous.text='Different offer';
+    const result=await h.talk('yes','approve',type==='wrong'?2:0);
+    assert(result.length>0);assert.equal(h.row().actions[0].state,null);
+  }
+});
+test('an earlier PM alert can receive feedback, and loss of access stops private delivery',async()=>{
+  const h=conversational(harness());h.actions=[{...proposal,kind:'escalate'}];await h.init();await h.tick();
+  h.response={intent:'helpful',speechAct:'feedback'};
+  assert.equal(await h.talk('that heads up was useful','helpful'),'');
+  assert.equal(h.row().feedback[0].value,'helpful');
+  const n=h.messages.length;h.response=answer;h.changeOn=h.reads+2;
+  assert.match(await h.talk('what’s new?','status'),/couldn’t confirm/);assert.equal(h.messages.length,n);
+  h.fail='private_scope';
+  assert.match(await h.talk('did the QA work move?','status'),/couldn’t confirm/);assert.equal(h.messages.length,n);
+});
+test('outbound sponsor replies only substitute measured values and never expose approval tokens',()=>{
+  const {renderAnswer,offer}=require('../../src/runtime/pm/dialogue');
+  assert.equal(renderAnswer('Active {shared.open}',{'shared.open':4},financial),'Active 4');
+  for(const text of ['5 builds','{unknown}','<@here>','https://site','$50'])assert.equal(renderAnswer(text,{},financial),'');
+  const snap={base};
+  assert.match(offer({...proposal,kind:'move_date',due:'2026-12-30'},snap,cfg),/Review.*2026-12-30/);
+  assert.match(offer({...proposal,kind:'reassign',person:'2'},snap,cfg),/replace.*Nora/);
+  assert.match(offer({...proposal,kind:'budget'},snap,cfg),/record this decision/);
 });
