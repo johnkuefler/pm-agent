@@ -193,17 +193,20 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       let deliveryStarted=false;
       try {
         if(code){const ok=await access.redeem(code[1],origin);await post(origin,ok?'Your signed-in Zoom account is linked.':'That link could not be verified.');return true;}
-        if(activity){
+        const automatic=direct && client && !prepare && github?.overview?.(decision);
+        if(activity || automatic){
           const result=await github.respond(q,decision,active&&prev,async()=>({
             team:origin.team,direct,requester:origin.user,channel:origin.channel,users:await access.slackAudience(origin,botId())
-          }),AbortSignal.timeout(26000));
-          const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
-          const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-          deliveryStarted=true;
-          const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
-          await store.update(topic,()=>delivered?.ok&&result.briefTurn?
-            {...result.briefTurn,ts:e.ts,expires:Date.now()+3600000}:{expires:0});
-          return true;
+          }),AbortSignal.timeout(automatic?9000:26000));
+          if(!automatic || result.sources.length){
+            const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
+            const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+            deliveryStarted=true;
+            const delivered=await post(origin,[plain,links.join(' · ')].filter(Boolean).join('\n'));
+            await store.update(topic,()=>delivered?.ok&&result.briefTurn?
+              {...result.briefTurn,ts:e.ts,expires:Date.now()+3600000}:{expires:0});
+            return true;
+          }
         }
         if(!client){await post(origin,'Which client is this for? I need a verified client and audience to share a brief.');return true;}
         const audience=async()=>{

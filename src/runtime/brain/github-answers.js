@@ -7,7 +7,12 @@ const denied={text:'I can’t verify GitHub access for everyone here. Verified L
 const unavailable={text:'I couldn’t verify a current GitHub update for that request. Which repository should I check?',sources:[]};
 const key=r=>identity(resource(r));
 function requested(decision,prior){
-  return decision?.sources?.includes('github') || (prior?.github && decision?.route==='followup' && !decision.sources?.length);
+  return decision?.sources?.includes('github') || (prior?.github && !prior.combined && decision?.route==='followup' && !decision.sources?.length);
+}
+// The classifier identifies open-ended progress questions. Source-specific
+// requests and other kinds of briefs keep their existing lookup paths.
+function overview(d){
+  return d?.route==='brief' && ['overview','ordinary'].includes(d.detail) && !d.sources?.length;
 }
 function select(repos,question,client,prior){
   // Punctuation is significant in a GitHub slug. Normalizing it like prose
@@ -30,11 +35,14 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
   const staffDm=ctx=>policy.staffDms===true && ctx.direct===true && !ctx.spoken &&
     ctx.team===policy.team && ctx.users.length===1 && ctx.requester && ctx.users[0]===ctx.requester;
   function granted(r,ctx){
+    if(ctx.share && (!ctx.spoken || ctx.direct || ctx.share.repo!==r.id ||
+        ctx.share.expires<=now() || r.sponsor || !github.client))return false;
     if(r.sponsor)return ctx.direct && ctx.team===r.team && ctx.users.length===1 && ctx.users[0]===r.sponsor;
-    if(r.owner!==policy.owner||ctx.team!==policy.team||!ctx.users.length)return false;
+    if(r.owner!==policy.owner||ctx.team!==policy.team)return false;
     if(staffDm(ctx))return r.bootstrap ? r.bootstrap===policy.bootstrapOwner && policy.until>now() : !!github.client;
     if(!ctx.direct && !(ctx.spoken?policy.zoom:policy.channels?.includes(ctx.channel)))return false;
-    return ctx.users.every(id=>{
+    const readers=ctx.share?[ctx.share.sponsor]:ctx.users;
+    return readers.length>0 && readers.every(id=>{
       const u=policy.users?.[id];
       return Number.isSafeInteger(u?.id)&&/^[-\w]+$/.test(u.login)&&
         (u.repos==='all'||Array.isArray(u.repos)&&u.repos.includes(r.id))&&
@@ -52,33 +60,54 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
     const path='/repos/'+r.fullName;
     const get=suffix=>github.client.request(path+suffix,auth.value,signal);
     // A deleted or transferred repository name can be reused.
-    const live=await get('');
+    const [live,...checks]=await Promise.all([get(''),...(
+      staffDm(ctx)?[]:ctx.share?[ctx.share.sponsor]:ctx.users
+    ).map(id=>get('/collaborators/'+policy.users[id].login+'/permission'))]);
     if(live.id!==r.id||live.owner?.id!==r.owner||live.full_name!==r.fullName||live.disabled)return false;
     if(staffDm(ctx))return true;
-    for(const id of ctx.users){
-      const u=policy.users[id],check=await get('/collaborators/'+u.login+'/permission');
+    for(const [i,check] of checks.entries()){
+      const u=policy.users[ctx.share?.sponsor||ctx.users[i]];
       if(check.user?.id!==u.id||check.user.login!==u.login||!['admin','maintain','write','triage','read'].includes(check.permission))return false;
     }
     return true;
+  }
+  async function tasksFor(client,ctx,signal){
+    const allowed=s=>s.type==='teamwork' && (ctx.direct && !ctx.spoken || ctx.projects?.includes(String(s.key)))
+      && !financial(s.text) && !financial(s.title);
+    const brief=await briefs.read(client.id);
+    const sections=(brief?.sections||[]).filter(allowed).slice(0,3);
+    if(!sections.length)return [];
+    const current=await briefs.currentSections(sections,client,signal,'',null,'overview');
+    return current.filter(allowed);
   }
   async function respond(question,decision,previous,audience,signal){
     try{
       if(financial(question))return denied;
       const first=await audience();
-      if(!first.users?.length||first.users.length>12)return denied;
+      if(!first?.users || (!first.users.length&&!first.share)||first.users.length>12)return denied;
+      const automatic=overview(decision);
+      const combine=automatic || decision.sources?.includes('teamwork');
+      await briefs.warm();
+      const named=briefs.client(question);
+      const previousName=previous?.clientName || previous?.client;
+      const client=named || (!automatic && previousName && decision.detail!=='correction' && briefs.client(previousName));
+      if(automatic&&!client)return unavailable;
       const repos=(await github.catalog()).filter(r=>granted(r,first));
       if(!repos.length)return denied;
       // Repeating a source can produce a fresh knowledge classification.
       // Resolve the resource independently from that conversational label.
       const prior=previous?.github?previous:null;
-      await briefs.warm();
-      const client=briefs.client(question);
-      const pool=select(repos,question,client,prior);
+      // Never attach one client's tasks to another repository, or use
+      // organization-wide similarity to guess a client for an overview.
+      const pool=combine && client ? select(repos,'',client).filter(r=>!r.archived && !r.sponsor &&
+        !(briefs.clients?.()||[]).some(c=>c.id!==client.id && select([r],'',c).length))
+        : select(repos,question,named || (!prior && client),prior);
       if(!pool.length)return unavailable;
-      const same=prior&&!client&&pool.every(r=>prior.keys.includes(key(r)));
+      const same=prior&&!named&&pool.every(r=>prior.keys.includes(key(r)));
       const q=same?prior.question+'\nFollow-up: '+question:question;
       const authorized=new Map(pool.map(r=>[key(r),r]));
-      const hits=await semantic?.activity([...authorized.keys()],q,signal,6)||[];
+      const tasks=combine && client ? tasksFor(client,first,signal).catch(()=>[]) : [];
+      const hits=automatic && pool.length<=6 ? [] : await semantic?.activity([...authorized.keys()],q,signal,6)||[];
       const ordered=new Set(hits.map(h=>authorized.get(h.key)).filter(Boolean));
       if(pool.length<=6)for(const r of pool)ordered.add(r);
       const evidence=[],selected=[];
@@ -99,29 +128,32 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
         }
       }
       if(!evidence.length)return unavailable;
-      if(client&&first.direct&&decision.sources?.includes('teamwork')){
-        const brief=await briefs.read(client.id);
-        evidence.push(...(brief?.sections||[]).filter(s=>s.type==='teamwork'&&!financial(s.text)&&!financial(s.title)).slice(0,3));
-      }
+      evidence.push(...await tasks);
+      const combined=evidence.some(s=>s.type==='teamwork');
+      if(automatic&&!combined)return unavailable;
       const prompt=same?{previousQuestion:prior.question,latestQuestion:question}:question;
-      const result=await synthesize('GitHub',evidence,financial,signal,prompt);
+      const result=await synthesize(combined?client.name:'GitHub',evidence,financial,signal,prompt);
       const sources=[...new Map(result.refs.map(i=>evidence[i]).filter(Boolean).map(s=>[s.url,{
         title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key
       }])).values()];
       if(!sources.some(s=>s.resource.startsWith('agency:github:'))||financial(result.text))return unavailable;
+      if(combined&&!sources.some(s=>s.resource.startsWith('agency:teamwork:')))return unavailable;
       const last=await audience();
       if(JSON.stringify(last)!==JSON.stringify(first))return denied;
       for(const r of selected)if(!await permitted(r,last,signal)||!await github.read(r))return denied;
+      if(last.share && last.share.expires<=now())return denied;
       signal?.throwIfAborted();
       const keys=[...new Set(sources.filter(s=>s.resource.startsWith('agency:github:')).map(s=>s.documentId))];
       const refs=result.refs.map(i=>evidence[i]).filter(s=>s?.type==='github').map(s=>hash(s.url,s.text));
-      return {text:result.text,sources,briefTurn:{github:true,keys,refs,question:question.slice(0,500)}};
+      return {text:result.text,sources,briefTurn:{github:true,keys,refs,combined,
+        ...(client && {client:client.name,clientName:client.name}),route:decision.route,detail:decision.detail,
+        urls:sources.map(s=>s.url),question:question.slice(0,500)}};
     }catch{return unavailable;}
   }
-  return {respond,requested};
+  return {respond,requested,overview};
 }
 function rosterRevision(roster){
   return require('./semantic-passages').hash(roster?.fromAdmission,roster?.uncertain,
-    [...(roster?.entries()||[])].filter(([,p])=>p.present).map(([id,p])=>[id,p.stableId,p.joinedAt]));
+    [...(roster?.entries()||[])].filter(([,p])=>p.present).map(([id,p])=>[id,p.stableId,p.joinedAt,p.recording,p.admittedAt]));
 }
 module.exports={githubAnswers,requested,select,rosterRevision};
