@@ -1,5 +1,5 @@
 'use strict';
-const {identity,passageRead}=require('./semantic-passages');
+const {identity,passageRead,hash}=require('./semantic-passages');
 const {resource,page}=require('./github-sync');
 const {norm}=require('./agency-directory');
 const {summarize}=require('./agency-summary');
@@ -86,7 +86,8 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
         if(pool.length>6&&!excerpt)continue;
         selected.push(r);
         const recent=record.rows.slice(0,5);
-        const rows=new Set([...recent,...record.rows.filter(s=>excerpt?.content.includes(s.text))]);
+        const cited=same?record.rows.filter(s=>prior.refs?.includes(hash(s.url,s.text))):[];
+        const rows=new Set([...cited,...recent,...record.rows.filter(s=>excerpt?.content.includes(s.text))]);
         for(const row of [...rows].slice(0,11)){
           if(!row.url.startsWith('https://github.com/'+r.fullName+'/')||financial(row.text)||financial(row.url))continue;
           evidence.push({type:'github',title:r.fullName+(r.archived?' (archived)':''),key:key(r),at:record.checked,text:row.text,url:row.url});
@@ -97,7 +98,8 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
         const brief=await briefs.read(client.id);
         evidence.push(...(brief?.sections||[]).filter(s=>s.type==='teamwork'&&!financial(s.text)&&!financial(s.title)).slice(0,3));
       }
-      const result=await synthesize('GitHub activity sample',evidence,financial,signal,q);
+      const prompt=same?{previousQuestion:prior.question,latestQuestion:question}:question;
+      const result=await synthesize('GitHub',evidence,financial,signal,prompt);
       const sources=[...new Map(result.refs.map(i=>evidence[i]).filter(Boolean).map(s=>[s.url,{
         title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key
       }])).values()];
@@ -107,7 +109,8 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
       for(const r of selected)if(!await permitted(r,last,signal)||!await github.read(r))return denied;
       signal?.throwIfAborted();
       const keys=[...new Set(sources.filter(s=>s.resource.startsWith('agency:github:')).map(s=>s.documentId))];
-      return {text:result.text,sources,briefTurn:{github:true,keys,question:(same?prior.question:question).slice(0,500)}};
+      const refs=result.refs.map(i=>evidence[i]).filter(s=>s?.type==='github').map(s=>hash(s.url,s.text));
+      return {text:result.text,sources,briefTurn:{github:true,keys,refs,question:question.slice(0,500)}};
     }catch{return unavailable;}
   }
   return {respond,requested};
