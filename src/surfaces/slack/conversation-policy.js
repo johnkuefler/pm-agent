@@ -15,7 +15,7 @@ function slackEmptyReplyFallback(text, conversationPolicy, {
 
 function slackConversationPolicy(decision) {
   const lightweightSocial = decision?.conversational === true;
-  const boundedConversation = lightweightSocial || decision?.kind==='project_review' || decision?.route==='video_help' || decision?.organization === true || ['compose','record'].includes(decision?.kind);
+  const boundedConversation = lightweightSocial || decision?.kind==='project_review' || ['video_help','capability'].includes(decision?.route) || decision?.organization === true || ['compose','record'].includes(decision?.kind);
   return {
     lightweightSocial,
     boundedConversation,

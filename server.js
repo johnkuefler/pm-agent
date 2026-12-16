@@ -2971,8 +2971,10 @@ function verifySlackRequest(req) {
     signingSecret: process.env.SLACK_SIGNING_SECRET, now: new Date() });
 }
 
+const capabilities = () => require('./src/surfaces/slack/capabilities').slackCapabilities({
+  teamwork:teamworkEnabled() ? TEAMWORK_TOOLS : [],calendar:staffScheduling,video:privateVideo,filing:slackPdfFiling});
 const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
-  groupAssistant: collaboration.group,
+  groupAssistant: collaboration.group, capabilities,
   botId: () => noraBotUserId, active: isThreadActive, joined: markThreadJoined,
   revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent, participation:collaboration.participation,
   store: collaboration.store, historyRows: db.listSlackConversationAudit, auditLog: slackConversationAudit,
@@ -3546,7 +3548,7 @@ async function drainSlackWebhookEvents({ timeoutMs = 20000 } = {}) {
   }
 }
 
-const ambientBanter = createAmbientBanter({ expression:emotionControl.current, loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
+const ambientBanter = createAmbientBanter({ capabilities, expression:emotionControl.current, loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
   participation:collaboration.participation,
   enabled: () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false' && (!process.env.DATABASE_URL || _dbReady) });
 
@@ -3907,7 +3909,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
 
     const team = sourceAttestation?.source_snapshot?.team_id;
     const profile = dmProfile || (await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {});
-    const decision = await (appraisal || social.plan(text,profile,claudeMessages.slice(0,-1)));
+    const decision = await (appraisal || social.plan(text,{...profile,directMention},claudeMessages.slice(0,-1)));
     const conversationPolicy = slackConversationPolicy(decision);
     if (dmProfile && decision.kind === 'record' && await privateVideo.request(
       {...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision)) return;
@@ -4111,7 +4113,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     if(attachLiveTools)tail += SLACK_TABLE_FORMATTING_INSTRUCTION;
     if (calendarEdit) tail += '\nThe current request targets a calendar event. Use the connected calendar to find that event before reporting its status or changing it. Match any title constraint the requester gave. If calendar access is unavailable, say so. A prior task search cannot establish anything about the calendar.';
     if (attendeeHash) tail += '\nCalendar access is read-only. Use calendar_list_events now to search the events shared with this requester. Report the search result. If a matching event needs changing, ask the requester to DM “connect calendar” to schedule using their own account.';
-    tail += '\n' + decision.hint + (dmProfile || decision.route==='video_help' ? privateVideo.capability(decision) : '');
+    tail += '\n' + decision.hint + (['capability','video_help'].includes(decision.route) ? capabilities() : '')
+      + (dmProfile || decision.route==='video_help' ? privateVideo.capability(decision) : '');
     const fittedSlackPrompt = fitSlackSystemPrompt(slackStable, tail, urlBlock);
     tail = fittedSlackPrompt.tail;
     if (fittedSlackPrompt.context_compacted || fittedSlackPrompt.linked_content_truncated

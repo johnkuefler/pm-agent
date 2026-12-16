@@ -17,6 +17,34 @@ function reply(content,finish_reason='stop'){
   return {ok:true,json:async()=>({choices:[{finish_reason,message:{content:JSON.stringify(content)}}]})};
 }
 
+test('direct appreciation retains its tag context without forcing an acknowledgment',async()=>{
+  const decisions=['chat','close','close','pause','work'];
+  const s=layer(async({dialogue})=>{
+    assert.equal(dialogue.directMention,true);
+    return action(decisions.shift());
+  });
+  for(const [text,line,expected=line] of [['I love this! Thank you!', 'Glad it helped!'],
+    ['This made my morning, thanks!', 'Glad it helped!'],['Thanks','[silence]'],
+    ['Thanks but no reply please','Glad it helped!','[silence]'],['Thanks, who approves it?', 'The director.']]){
+    const decision=await s.plan(text,{directMention:true});
+    if(decision.kind==='chat'){
+      assert.match(decision.hint,/thanks alone/);
+      assert.equal(decision.quiet,false);
+      assert.equal(decision.conversational,true);
+    }
+    assert.equal(s.finish(text,line,decision,false),expected);
+  }
+});
+test('capability questions stay informational even with a contradictory predicted move',()=>{
+  const {slackConversationPolicy}=require('../../src/surfaces/slack/conversation-policy');
+  const {slackCapabilities}=require('../../src/surfaces/slack/capabilities');
+  const s=layer();
+  const d=s.render(action('compose',{route:'capability',workload:'change_requested'}));
+  assert.equal(slackConversationPolicy(d).attachLiveTools,false);
+  assert.match(s.dialoguePrompt(d).stable,/supplied capability/);
+  assert.doesNotMatch(slackCapabilities({teamwork:[]}),/create projects|calendar|videos|Drive/);
+  assert.equal(slackConversationPolicy(s.render(action('work',{route:'task_work',workload:'change_requested'}))).attachLiveTools,true);
+});
 test('strict appraisal has no tools, generated text, private settings or model-chosen authority',async()=>{
   const dialogue={latestUtterance:'hello'};
   const v=await judge({apiKey:'test',dialogue,post:async(_,opts)=>{

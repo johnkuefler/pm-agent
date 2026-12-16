@@ -43,6 +43,20 @@ function setup(event=base, overrides={}) {
   const run=(proof=attestation)=>threadTurns(services)([],event.text||'',body,proof);
   return {sent,marks,prompts,joined,edits,run,rows,original,services};
 }
+test('a capability answer in an active exchange stays read-only and is delivered once',async()=>{
+  const line='I can create Teamwork projects. DM me the project name, client and scope.';
+  const capabilities=()=> 'Enabled facts';
+  const decide=packet=>chooseTurn(packet,async(_,body)=>{
+    assert.equal(body.tools,undefined);
+    assert.match(body.system,/Enabled facts/);
+    return {data:{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({decision:'ABILITY',line})}]}};
+  },capabilities);
+  const f=setup({...base,text:'Can Nora create a Teamwork project?'},{capabilities,decide});
+  assert.equal(await f.run(),false);
+  assert.equal(await f.run(),false);
+  assert.deepEqual(f.sent,[['G1',line]]);
+  assert.equal(f.marks[0].metadata.reason,'capability');
+});
 test('an untagged teammate can continue a live joke after restart without access to tools',async()=>{
   const f=setup();
   assert.equal(await f.run(),false);

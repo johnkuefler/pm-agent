@@ -258,6 +258,8 @@ for(const [name,patch] of Object.entries({
   const f=fixtures();patch(f);assert.equal(await deadlineNote(f.base),'');
 });
 test('live first-person priority check is bounded and never uses another person’s tasks',async t=>{
+  // Keep Review due today and Prerequisite tomorrow, regardless of the host date.
+  t.mock.method(require('../../src/lib/scheduling'),'agencyCalendar',()=>({today:'2026-12-15'}));
   const old=process.env.TEAMWORK_BASE_URL;
   process.env.TEAMWORK_BASE_URL='https://example.test';
   t.after(()=>{if(old)process.env.TEAMWORK_BASE_URL=old;else delete process.env.TEAMWORK_BASE_URL;});

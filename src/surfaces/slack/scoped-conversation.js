@@ -95,7 +95,7 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       if (!claim.changed) return;
       const routing=require('./turn');
       const decision=routing.turn(event) || appraisal || (!origin.direct && social ?
-        await routing.classify(event,attestation,social,text,{},(history?.turns||[]).flatMap(t=>[
+        await routing.classify(event,attestation,social,text,{directMention:mention},(history?.turns||[]).flatMap(t=>[
           {role:'user',content:t.question},{role:'assistant',content:t.answer}])) : undefined);
       if(scopeNow()?.revision!==current.revision)return;
       const intent = meetingIntent(text,false,decision);
