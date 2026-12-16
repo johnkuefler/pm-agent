@@ -35,6 +35,8 @@ const slack=[
   ['Someone said "prepare a briefing for Oak and Maple"','!portfolio'],
   ['Please don’t send a briefing for Oak and Maple','!portfolio'],
   ['Can you record a tutorial video or just write a script?','video_help'],
+  ['Has Nora been upgraded to build projects yet?','capability'],
+  ['Are you able to create Teamwork projects or just tasks?','capability'],
   ['Book my weekly standup','calendar_book','series'],
   ['What did we decide in the last Oak meeting?','history'],
   ['What was decided on the previous client call?','history'],

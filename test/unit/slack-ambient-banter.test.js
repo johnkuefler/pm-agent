@@ -34,6 +34,29 @@ function fixture(overrides = {}) {
   };
 }
 
+test('capability answers never grant tools or bypass claim checks',async()=>{
+  const capabilities=()=>require('../../src/surfaces/slack/capabilities').slackCapabilities({
+    teamwork:[{definition:{name:'teamwork_create_project',description:'hidden'}}]
+  });
+  const line='I can create Teamwork projects. DM me the client, project name and scope.';
+  const draft=async(packet,options)=>draftBanter(packet,{...options,post:async(_,body)=>{
+    assert.match(body.system,/create projects/);
+    assert.doesNotMatch(body.system,/hidden|create milestones/);
+    assert.equal(body.tools,undefined);
+    return {data:{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({participation:'capability',reply:line})}]}};
+  }});
+  for(const text of ['Has Nora been upgraded to build projects?', 'Can Nora create a Teamwork project?']){
+    const f=fixture({capabilities,draft});
+    assert.equal((await f.runtime.handle(f.event({text}),BOT)).status,'sent');
+    assert.equal(f.sent[0][1],line);
+  }
+  for(const result of [funny,{participation:'capability',reply:'I created a project.'},null]){
+    const f=fixture({capabilities,draft:async()=>result});
+    await f.runtime.handle(f.event({text:'Nora please create a project for me'}),BOT);
+    assert.equal(f.sent.length,0);
+  }
+});
+
 test('ambient routing is additive, after the normal DM, mention, and active work thread gate', () => {
   const source = sourceRegion('async function processSlackWebhookEvent', 'async function handleSlack');
   assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{[\s\S]*?await ambientBanter.handle\(event, noraBotUserId, body.team_id\)/);

@@ -28,7 +28,7 @@ function centralDay(now) {
     year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
 }
 
-function eligibleEvent(event, botId, now) {
+function eligibleEvent(event, botId, now, capabilityOnly = false) {
   const age = now - Number(event?.ts) * 1000;
   const text = String(event?.text || '').trim();
   return event?.type === 'message' && event.channel === PM_TEAM_CHANNEL
@@ -36,7 +36,7 @@ function eligibleEvent(event, botId, now) {
     && !event.bot_id && !event.subtype && !event.files?.length
     && Number.isFinite(age) && age >= -5000 && age <= 5 * MINUTE
     && text.length >= 8 && text.length <= 1500
-    && requestedFamilies(text).length === 0
+    && (capabilityOnly || requestedFamilies(text).length === 0)
     && !/<@|<!|https?:\/\//i.test(text)
     && !/\b(?:urgent|outage|layoffs?|harassment|suicid\w*|bereavement|confidential)\b/i.test(text);
 }
@@ -60,10 +60,11 @@ function replyAllowed(state, { now, addressed, named = false, conversation }) {
     || now - (state.last_send_at || 0) >= CONTEXT_MS || (state.streak || 0) < 2;
 }
 
-async function draftBanter(packet, { post = axios.post } = {}) {
+async function draftBanter(packet, { post = axios.post, capabilities } = {}) {
   // No tools, persona memory, linked documents, or operational session history enter this call.
   const response = await post('https://api.anthropic.com/v1/messages', {
-    ...require('../../runtime/models').claude('conversation'), max_tokens: 200, system: SYSTEM,
+    ...require('../../runtime/models').claude('conversation'), max_tokens: 200, system: SYSTEM + (capabilities ?
+      '\nOne informational exception: for an open question about Nora’s abilities, including third person, use participation "capability" and plain text without a GIF ONLY if explicitly supported below. For unsupported abilities, requests to do work or questions to another teammate, return {"reply":null}. '+capabilities() : ''),
     messages: [{ role: 'user', content: JSON.stringify(packet) }],
   }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY,
     'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' }, timeout: 10000 });
@@ -80,7 +81,7 @@ function safeReply(reply, financialContent) {
   return text;
 }
 
-function createAmbientBanter({ expression, participation, loadMarkers, mutateMarkers, financialContent,
+function createAmbientBanter({ capabilities, expression, participation, loadMarkers, mutateMarkers, financialContent,
   readChannel = fetchSlackChannelHistory, readThread = fetchSlackThread,
   draft = draftBanter, send = postSlackMessageReceipt, clock = Date.now, random = Math.random,
   enabled = () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false',
@@ -89,7 +90,9 @@ function createAmbientBanter({ expression, participation, loadMarkers, mutateMar
   let busy = false;
   return {
     async handle(event, botId, team) {
-      if (expression?.().allowBanter === false || !enabled() || !botId || !eligibleEvent(event, botId, clock())) return { status: 'ineligible' };
+      const named = /\bnora\b/i.test(event?.text);
+      const capabilityOnly = Boolean(capabilities && named && requestedFamilies(event.text).length);
+      if (expression?.().allowBanter === false || !enabled() || !botId || !eligibleEvent(event, botId, clock(), capabilityOnly)) return { status: 'ineligible' };
       // Drop overlapping chatter instead of building a queue of stale jokes behind work.
       if (busy) return { status: 'busy' };
       busy = true;
@@ -104,7 +107,6 @@ function createAmbientBanter({ expression, participation, loadMarkers, mutateMar
           return finish({ status: 'evaluation_limit' });
         }
         const conversation = event.thread_ts || 'channel';
-        const named = /\bnora\b/i.test(event.text);
         // Reply threads may address Nora without her name. Look only in this channel/thread.
         const raw = event.thread_ts ? await readThread(event.channel, event.thread_ts)
           : await readChannel(event.channel, event.ts, 12);
@@ -139,10 +141,11 @@ function createAmbientBanter({ expression, participation, loadMarkers, mutateMar
         const offeredGifs = random() < (expression?.().gifProbability ?? 0.3) ? availableBanterGifs(state, now) : [];
         const decision = await draft({ expression:expression?.().instruction, recent_conversation: messages,
           current_message: { speaker: event.user, text: event.text },
-          available_gifs: offeredGifs.map(gif => ({ id: gif.id, description: gif.alt, use: gif.use })) });
-        const reply = ['invited', 'unprompted'].includes(decision?.participation)
+          available_gifs: offeredGifs.map(gif => ({ id: gif.id, description: gif.alt, use: gif.use })) }, {capabilities});
+        const info = capabilities && decision?.participation === 'capability';
+        const reply = info || (!capabilityOnly && ['invited', 'unprompted'].includes(decision?.participation))
           ? safeReply(decision.reply, financialContent) : null;
-        const addressed = invitationPossible && decision?.participation === 'invited';
+        const addressed = invitationPossible && (info || decision?.participation === 'invited');
         const repeated = reply && messages.some(message => message.speaker === 'Nora'
           && message.text.trim().toLowerCase() === reply.toLowerCase());
         if (!reply || repeated) {
@@ -157,7 +160,7 @@ function createAmbientBanter({ expression, participation, loadMarkers, mutateMar
         const { result: reserved } = await mutateMarkers(markers => {
           const latest = currentState(markers[STATE_KEY], sendAt);
           if (latest.disabled || expression?.().allowBanter === false || !enabled() || !replyAllowed(latest, { now: sendAt, addressed, named, conversation })) return false;
-          gif = offeredGifs.some(item => item.id === decision.gif)
+          gif = !info && offeredGifs.some(item => item.id === decision.gif)
             ? availableBanterGifs(latest, sendAt).find(item => item.id === decision.gif) || null : null;
           markers[STATE_KEY] = { ...latest, status: 'sending', last_send_at: sendAt,
             total_count: (latest.total_count || 0) + 1,

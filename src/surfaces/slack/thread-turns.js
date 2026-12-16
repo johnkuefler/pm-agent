@@ -18,20 +18,23 @@ REPLY followed by one short funny line only when allowBanter is true and a playf
 SKIP for a simple acknowledgment, emoji, closing, human side conversation, unrelated topic, update with no request, sensitive issue, gossip about a real person or unclear relevance. If allowBanter is false, skip social replies. No other output.`;
 
 const choices=['SKIP','WORK','PAUSE','REPLY','CARE','REACT tada','REACT heart'];
-async function chooseTurn(packet, post = axios.post) {
+async function chooseTurn(packet, post = axios.post, capabilities) {
+  const info=capabilities && packet.allowBanter && social.enabled();
   const { data } = await post('https://api.anthropic.com/v1/messages', {
     ...require('../../runtime/models').claude(packet.allowBanter || packet.groupDM?'conversation':'fast'),
     system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+social.threadPolicy : '') +
       (packet.groupDM ? '\n'+groupJudgment : '') +
-      '\nUse the decision field for the label. Put only the spoken line in line for REPLY or CARE, otherwise use an empty string.',
+      (info ? '\nFor an open question about Nora’s own capabilities, even in third person, use ABILITY with a concise factual answer only if explicitly supported. Actual requests still require WORK. '+capabilities() : '') +
+      '\nUse the decision field for the label. Put only the spoken line in line for REPLY, CARE or ABILITY, otherwise use an empty string.',
     max_tokens: 150,
     output_config:{format:{type:'json_schema',schema:{type:'object',additionalProperties:false,
-      properties:{decision:{type:'string',enum:choices},line:{type:'string'}},required:['decision','line']}}},
+      properties:{decision:{type:'string',enum:info?[...choices,'ABILITY']:choices},line:{type:'string'}},required:['decision','line']}}},
     messages: [{ role: 'user', content: JSON.stringify(packet) }],
   }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 6000 });
   if(data.stop_reason!=='end_turn')return 'SKIP';
   try {
     const {decision,line}=JSON.parse(data.content.find(b=>b.type==='text').text);
+    if(info && decision==='ABILITY')return typeof line==='string' && line.trim() ? 'ABILITY '+line.trim() : 'SKIP';
     if(!choices.includes(decision) || typeof line!=='string')return 'SKIP';
     if(['REPLY','CARE'].includes(decision))return line.trim() ? decision+' '+line.trim() : 'SKIP';
     return line==='' ? decision : 'SKIP';
@@ -47,9 +50,9 @@ function freshEdit(event, now) {
     && !before.files?.length && !/<@|<!/.test(before.text || '') && age >= -5000 && age <= 120000;
 }
 
-function threadTurns({ groupAssistant, botId, active, joined, revision, expression, financial, store, historyRows, auditLog,
+function threadTurns({ capabilities, groupAssistant, botId, active, joined, revision, expression, financial, store, historyRows, auditLog,
   participation, react=require('./web-api').trySlackReaction,
-  read = fetchSlackThread, readChannel = fetchSlackChannelHistory, identity = getSlackUserIdentity, send = postSlackMessageReceipt, decide = chooseTurn, clock = Date.now }) {
+  read = fetchSlackThread, readChannel = fetchSlackChannelHistory, identity = getSlackUserIdentity, send = postSlackMessageReceipt, decide = packet=>chooseTurn(packet,axios.post,capabilities), clock = Date.now }) {
   // True hands an ordinary request to the existing, permission-checked work path.
   // Edited messages can never take that path or authorize an action.
   async function engage(history, text, body, attestation) {
@@ -87,8 +90,9 @@ function threadTurns({ groupAssistant, botId, active, joined, revision, expressi
     if (assistant && !groupRequest) return false;
     const message = groupRequest ? text.replaceAll('<@'+bot+'>','@Nora') : text;
     const addressed = groupRequest && /\bnora\b/i.test(message);
+    const operational = requestedFamilies(text).length>0;
     const eligible = fresh && style.allowBanter && (!group || social.enabled())
-      && text.length <= 1500 && !requestedFamilies(text).length
+      && text.length <= 1500 && (!operational || capabilities)
       && !/<@|<!|https?:\/\/|\b(?:urgent|confidential|harassment|layoffs?|password|token|passcode|secret|api key)\b/i.test(message);
     if (shared && !eligible && !groupRequest) return false;
     if (groupRequest) await auditLog.recordInbound({channelId:e.channel,channelType:e.channel_type,userId:user,
@@ -168,7 +172,8 @@ function threadTurns({ groupAssistant, botId, active, joined, revision, expressi
     }
     const work = decision === 'WORK' && groupRequest;
     if (decision === 'WORK' && !work) return !shared && !edit && (!grant || current() === grant);
-    const candidate=allowBanter && socialReply(decision);
+    const candidate=allowBanter && (capabilities && decision.startsWith('ABILITY ')
+      ? {line:decision.slice(8),ability:true} : !operational && socialReply(decision));
     if (!work && !candidate) return false;
     if (work && current() !== grant) return false;
     const reply = work ? await groupAnswer({answer:assistant.answer,scopeNow,recent,speakerName,question:message,financial})
@@ -198,7 +203,7 @@ function threadTurns({ groupAssistant, botId, active, joined, revision, expressi
     const ok = Boolean(result?.ok && result.ts);
     if (ok) joined(e.channel,focus);
     await auditLog.mark(id,{handling_status:ok?'delivered':'unconfirmed',response_kind:'channel_reply',
-      metadata:{reason:work?'group_answer':candidate.care?'support':edit?'edited_callback':'thread_callback'},responded:ok,
+      metadata:{reason:work?'group_answer':candidate.ability?'capability':candidate.care?'support':edit?'edited_callback':'thread_callback'},responded:ok,
       ...(!group && {response_text:reply}),response_slack_timestamps:ok?[result.ts]:[]});
     return 'handled';
   }
