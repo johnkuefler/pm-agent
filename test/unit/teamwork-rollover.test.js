@@ -59,7 +59,7 @@ function fixture() {
       [f.person]: {active:true,inOwnerCompany:true,canAccess:true,isArchived:false,projectAdministrator:f.admin,
         canManageProjectBudget:f.manage, canViewProjectBudget:true} }} };
     if (p==='/projects/budgets.json') return { budgets:clone(f.budgets), meta:page(f.budgets.length) };
-    if (p.startsWith('/projects/')) return { project:{id:Number(p.split('/')[2].split('.')[0]),name:'Retainer',status:'active',
+    if (p.startsWith('/projects/')) return { project:{id:Number(p.split('/')[2].split('.')[0]),name:p.endsWith('/1.json')?'Retainer 2026':'Retainer 2027',status:'active',
       activePages:{ finance:true, table:true }, budgetCount:0} };
     if (p==='/me/dataviews.json') {
       assert.equal(url.searchParams.get('userId'),'0');
@@ -70,8 +70,11 @@ function fixture() {
       const rows = [...tasks.values()].filter(t => t.tasklist.id===11 && !t.deletedAt);
       return { tasks:clone(rows), meta:page(rows.length+Number(!!f.partial)), included:{taskSequences:clone(series)} };
     }
-    if (p.startsWith('/tasklists/')) return {tasklist:{id:Number(p.split('/')[2].split('.')[0]),projectId:f.wrongList?1:2,
-      status:'new',name:'Tasks'}};
+    if (p.startsWith('/tasklists/')) {
+      const id=Number(p.split('/')[2].split('.')[0]);
+      return {tasklist:{id,projectId:f.wrongList||id===10?1:2,status:'new',
+        name:id===10?(f.sourceList||'Backlog - 10'):id===12?'Backlog':'Admin'}};
+    }
     const id = Number(p.match(/^\/tasks\/(\d+)/)?.[1]);
     for (const [endpoint,field] of [['subtasks','tasks'],['comments','comments'],['time','timelogs']]) {
       if (p.endsWith('/'+endpoint+'.json')) {
@@ -316,7 +319,7 @@ test('ambiguous or invented totals revoke the earlier review, never silently res
   for(const change of [{intent:'clarify'},{intent:'revise',monthly:999,omit:[]}]){
     const f=fixture(),old=command(await f.review(all));
     f.classify=()=>change;
-    assert.match((await f.dm('That total is wrong')).reply,/invalidated/);
+    assert.match((await f.dm('That total is wrong')).reply,/monthly dollar amount/);
     f.classify=()=>({intent:'refresh'});
     assert.equal(command((await f.dm('show me again')).reply),undefined);
     await f.dm(old);
@@ -326,6 +329,124 @@ test('ambiguous or invented totals revoke the earlier review, never silently res
     assert.match(result,/4500\.00/);
     assert.doesNotMatch(result,/Copy the shared Table/);
   }
+});
+
+const request='remove the duplicate am and pm tasks. make the january one set to recur monthly. then move the 2026 backlog tasks to the 2027 backlog.';
+const taskChange={intent:'tasks',operations:['cleanup','monthly','moves'],labels:['AM','PM'],list:'backlog',monthly:null,omit:[],keepOthers:false};
+
+test('a concrete answer to a clarification previews only the named work, then verifies it in one job',async()=>{
+  const f=fixture();
+  for (let id=20;id<44;id++) f.tasks.get(id).name='Web Retainer - '+f.tasks.get(id).name;
+  const old=command(await f.review(all));
+  f.classify=()=>({intent:'clarify'});
+  await f.dm('Change the rollover');
+  f.classify=args=>{
+    assert.equal(args.needsClarification,true);
+    assert.equal(args.text,request);
+    return taskChange;
+  };
+  const reply=(await f.dm(request)).reply;
+  assert.match(reply,/January AM and PM tasks already repeat monthly/);
+  assert.match(reply,/13 selected tasks.*2026.*Backlog/);
+  assert.match(reply,/Delete 22 duplicate/);
+  assert.doesNotMatch(reply,/invalidated|budget|Table|what exactly/i);
+  assert.ok(command(reply));
+  assert.doesNotMatch(reply,/100, 101/);
+  const details=(await f.dm('show task IDs')).reply;
+  assert.match(details,/Move 100, 101/);
+  assert.match(details,/Keep 20, 21/);
+  assert.match(details,/Delete 22, 23/);
+  assert.equal(command(details),undefined);
+  await f.dm(old);
+  assert.equal(f.jobs.length,0);
+  assert.equal(f.writes.length,0);
+  await f.dm(command(reply));
+  assert.equal(f.jobs.length,1);
+  const result=await f.api.execute(f.jobs[0]);
+  assert.equal(result.verified,true,result.message);
+  assert.deepEqual(result.deleted,cleanup.delete_duplicate_ids);
+  assert.deepEqual(result.moved,move.move_task_ids);
+  assert.equal(f.writes.length,35);
+  assert.ok(f.writes.every(w=>w.method==='DELETE'||w.method==='PUT'));
+});
+
+test('a single named group stays narrowed after refresh and unrelated DM turns pass through',async()=>{
+  const f=fixture();
+  await f.review(all);
+  f.classify=()=>({...taskChange,operations:['cleanup'],labels:['AM'],list:null});
+  const reply=(await f.dm('Only delete the duplicate AM tasks.')).reply;
+  assert.match(reply,/Delete 11 duplicate/);
+  f.classify=()=>({intent:'other'});
+  assert.equal((await f.dm('What meetings are on my calendar?')).reply,undefined);
+  f.classify=()=>({intent:'refresh'});
+  const next=(await f.dm('show it again')).reply;
+  await f.dm(command(next));
+  const result=await f.api.execute(f.jobs[0]);
+  assert.deepEqual(result.deleted,cleanup.delete_duplicate_ids.filter(id=>id%2===0));
+  assert.deepEqual(result.moved,[]);
+});
+
+test('a schedule request alone verifies the series without offering deletion or another approval',async()=>{
+  const f=fixture(), old=command(await f.review(all));
+  f.classify=()=>({...taskChange,operations:['monthly'],list:null});
+  const reply=(await f.dm('Make the January AM and PM tasks repeat monthly')).reply;
+  assert.match(reply,/already repeat monthly/);
+  assert.doesNotMatch(reply,/delete|confirm|budget|move/i);
+  f.classify=()=>({intent:'refresh'});
+  assert.equal(command((await f.dm('refresh')).reply),undefined);
+  await f.dm(old);
+  assert.equal(f.jobs.length+f.writes.length,0);
+});
+
+test('a later move edit keeps verification separate from duplicate removal',async()=>{
+  const f=fixture();
+  await f.review(all);
+  f.classify=()=>({...taskChange,operations:['monthly','moves']});
+  const first=(await f.dm('Make January AM and PM recur monthly and move the backlog')).reply;
+  assert.ok(command(first));
+  assert.doesNotMatch(first,/Delete/);
+  f.classify=()=>({...taskChange,operations:['moves'],labels:[],keepOthers:true});
+  const next=(await f.dm('Move the 2026 backlog to the 2027 backlog and keep the rest')).reply;
+  assert.doesNotMatch(next,/Delete/);
+  await f.dm(command(next));
+  const result=await f.api.execute(f.jobs[0]);
+  assert.deepEqual(result.moved,move.move_task_ids);
+  assert.deepEqual(result.deleted,[]);
+});
+
+test('task selection cannot invent work, reverse years or ignore a missing series or list mismatch',async()=>{
+  for(const [text,change,mutate] of [
+    [request.replace('2027','2025'),taskChange],
+    [request.replace('january','february'),taskChange],
+    [request,{...taskChange,labels:['Payroll']}],
+    [request,{...taskChange,monthly:2027}],
+    [request,taskChange,f=>f.sourceList='Design'],
+    [request,taskChange,f=>f.sourceList='Backlog - 2025'],
+    [request,taskChange,f=>f.series[1020].frequency='weekly'],
+    [request,taskChange,f=>f.tasks.get(24).name='Other - AM'],
+  ]){
+    const f=fixture(),old=command(await f.review(all));
+    mutate?.(f);
+    f.classify=()=>change;
+    const result=(await f.dm(text)).reply;
+    assert.ok(result);
+    assert.equal(command(result),undefined);
+    await f.dm(old);
+    assert.equal(f.jobs.length+f.writes.length,0);
+  }
+});
+
+test('a missing model list label is recovered from the request and checked again before writes',async()=>{
+  const f=fixture();
+  await f.review(all);
+  f.classify=()=>({...taskChange,operations:['moves'],labels:[],list:null,omit:['duplicates']});
+  const reply=(await f.dm('Leave the duplicates alone and just move the backlog')).reply;
+  assert.doesNotMatch(reply,/delete|budget|Table/i);
+  await f.dm(command(reply));
+  f.sourceList='Admin';
+  const result=await f.api.execute(f.jobs[0]);
+  assert.equal(result.verified,false);
+  assert.equal(f.writes.length,0);
 });
 
 test('revision cannot cross DM, approval, expiration or concurrent confirmation boundaries',async()=>{

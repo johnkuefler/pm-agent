@@ -6,7 +6,9 @@ Start in a one-to-one Slack DM with Nora. Give the existing destination project,
 > In project 20, delete duplicate tasks 202 and 203 in Admin list 22 covered by the existing monthly series.
 > Copy the shared task Table columns from project 10. Create a repeating $3,000 monthly time and materials budget on project 20 starting January 1, 2027.
 
-Nora checks project admin access and returns a private review. Verify the project and list IDs, task IDs, surviving recurring tasks, shared columns, and any budget details. Reply in the same conversation with the exact confirmation or cancellation shown within 15 minutes. A new review replaces a pending one. The model cannot confirm the request.
+Nora checks project admin access and returns a private review. Verify the project, lists, tasks, surviving recurring tasks, shared columns, and any budget details. Reply in the same conversation with the exact confirmation shown within 15 minutes. To cancel, replace `Confirm` with `Cancel`. A new review replaces a pending one. The model cannot confirm the request.
+
+You can describe changes to a pending review in your own words. For example, “Keep January’s AM and PM tasks repeating monthly, remove the duplicates and move the selected backlog tasks to next year’s backlog.” Nora checks the existing monthly schedules and limits the new review to the requested work within the saved selection. Ask for `show task IDs` to see exactly which tasks will move, stay or be deleted. Checking a recurring schedule alone does not queue changes.
 
 ## Scope
 
