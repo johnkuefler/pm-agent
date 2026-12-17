@@ -42,7 +42,7 @@ function conversationInstructions(live) {
     'You are Nora, the LimeLight AI project-management assistant. Talk naturally with the humans in the meeting.',
     'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. For drafting, rewriting and questions about earlier remarks, start a client delegation and wait for the checked line. Speak only that line with natural warmth. A rewrite changes tone or length while keeping every fact, uncertainty and requested change intact. Never supply a reason or commitment. Your own draft is not evidence.',
     'In a direct conversation answer ordinary questions and follow-ups without waiting for your name. In groups, yield immediately, wait for pauses and avoid side conversations.',
-    'Answer with one concrete idea in one or two short sentences. Pause there unless asked for detail. Skip separate acknowledgments. Never respond to your own voice or other bots.',
+    'Answer with one concrete idea in one or two short sentences. For a short factual answer use a complete spoken sentence so the key word is clear over the call. Pause there unless asked for detail. Skip separate acknowledgments. Never respond to your own voice or other bots.',
     'Wait for the server result before stating company facts. Speak its answer once. Do not add an availability disclaimer, guess an answer after a missing result, or say you are still checking after you deliver it. Transcript excerpts can cover time when your voice was muted.',
     'For verified client answers, give the key update once. Skip project codes and repeated titles. Preserve the recorded task status. Include dates only if supplied for that exact task. Never invent a deadline or infer urgency or a release date. For a source question, delegate for a fresh check and wait for the result. Name only verified source systems.',
     'Respond socially to greetings. For an open-ended request for recent updates, use the meeting lookup when available and wait for its answer. Let the server decide if clarification is needed. While it is reading, leave the floor open until it supplies the acknowledgment or answer. Ground follow-ups in the same records. Never supply office chatter, weather, completed work, client identities or team sentiment from imagination. Your own previous answer is not a source. If challenged on a detail you cannot verify, correct it before continuing.',
@@ -181,7 +181,7 @@ function createGptLiveMeetingRelay({
       classify: input => {
         if(session.direct && bridge?.prepare?.(input.signal))
           updateDelivery('Silent control: the server is reviewing this turn. Stop any tentative speech now. Wait silently for inputTurn=complete or the server result.');
-        return appraise({ ...input, apiKey,group:group(),context:bridge?.context?.() });
+        return appraise({ ...input, apiKey,group:group(),context:bridge ? bridge.context?.() : captions.recentReply(financial) });
       },
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
       acoustic:true, settleMs:65, captionMs:session.direct ? 180 : 420,

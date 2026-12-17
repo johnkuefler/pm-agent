@@ -16,6 +16,26 @@ function fixture() {
   return { session, ...capture, advance(ms) { at += ms; }, send() { return capture.release(audio, true).playbackId; } };
 }
 
+test('unscoped follow-ups use only a recent completed reply in the same audience and voice window',()=>{
+  for(const scenario of ['muted','audience','replaced','yield','expired','window','flush']){
+    const f=fixture(),read=()=>f.recentReply(()=>false);
+    f.release(caption('The answer was Paris.'));
+    const id=f.send();
+    assert.equal(read(),undefined);
+    f.advance(250);f.played(id);
+    assert.deepEqual(read(),{lastReply:'The answer was Paris.'});
+    assert.equal(f.recentReply(()=>true),undefined);
+    assert.equal(f.recentReply(),undefined);
+    if(scenario==='audience')f.session.discussionAudience={...f.session.discussionAudience};
+    if(scenario==='window')f.session.voiceStartedAt++;
+    if(scenario==='expired')f.advance(16000);
+    if(scenario==='yield')f.release({type:'nora.yield'});
+    if(scenario==='flush')f.flush();
+    if(['muted','replaced'].includes(scenario))f.session[scenario]=true;
+    assert.equal(read(),undefined,scenario);
+  }
+});
+
 test('only completed audio aligned to the recording clock backs an assistant caption', () => {
   const f = fixture();
   f.release(caption(' Four', 'a'));
