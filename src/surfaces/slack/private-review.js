@@ -19,17 +19,58 @@ async function inspect({instructions, data, image, properties, post=fetch}) {
   return JSON.parse(c.message.content);
 }
 
-async function amendment({text,input,title}) {
-  const actions=['other','refresh','revise','clarify','hold'];
+async function amendment({text,input,title,needsClarification=false}) {
+  const actions=['other','refresh','revise','tasks','clarify','hold'];
   const sections=['moves','duplicates','budget','columns'];
   const result=await inspect({
-    instructions:'Interpret a private follow-up to a pending Teamwork rollover. Default other for unrelated work, another project, greetings, ordinary approvals, quotes and hypotheticals. Use refresh for a request to see or resume this plan, an expired review, or asking why this project is still unchanged. Use revise for a clear correction to the monthly total, even if terse, or omitting whole sections. A revised total excluding a component keeps the budget section. Keep all unmentioned sections. Never calculate or infer amounts. Copy only an explicit new total from the current text. For ambiguity, additional changes or altering specific tasks choose clarify. Use hold for a request to pause or withdraw. Never treat an agreement as authorization.',
-    data:{project:title,id:input.project_id,
+    instructions:[
+      'Interpret a private follow-up to a pending Teamwork rollover. Default other for unrelated work, another project, greetings, ordinary approvals, quotes and hypotheticals. Use hold to pause or withdraw. Never treat agreement as authorization.',
+      'Use tasks when the requester describes the work in their own words, including answers to a clarification. Combine all requested operations. Removing duplicate tasks means cleanup. Skipping cleanup means omit duplicates. The duplicates section already includes the surviving monthly series. Making the first tasks recur monthly means verify that series. A backlog transfer means moves. Keep the existing selection and exclusions. Never infer new tasks.',
+      'Use refresh to see or resume this plan or ask why it is unchanged. Use revise for a corrected monthly dollar total or omitting whole sections. Keep unmentioned sections unless explicitly excluded. Never calculate or infer amounts. Years, IDs and repeat intervals are not dollar totals.',
+      'Use clarify for ambiguous corrections, a different cadence, new tasks, different destinations or changes you cannot represent in full. Leave irrelevant fields empty or null.'
+    ].join(' '),
+    data:{project:title,id:input.project_id,needsClarification,
       sections:sections.filter((_,i)=>[input.move_task_ids,input.delete_duplicate_ids,input.monthly_usd,input.copy_shared_columns][i]),text},
     properties:{intent:{type:'string',enum:actions},monthly:{type:['number','null'],description:'New explicit total only. Null for an unrelated message or when removing the budget.'},
-      omit:{type:'array',items:{type:'string',enum:sections},description:'Entire pending sections to exclude. The shared Table layout and visible fields are the columns section.'}}
+      omit:{type:'array',items:{type:'string',enum:sections},description:'Entire pending sections to exclude. The shared Table layout and visible fields are the columns section.'},
+      operations:{type:'array',items:{type:'string',enum:['cleanup','monthly','moves']}},
+      keepOthers:{type:'boolean',description:'True only when explicitly keeping the rest of the plan alongside task changes.'},
+      labels:{type:'array',items:{type:'string'},description:'Literal names or distinctive labels of duplicate or recurring tasks, one per group, such as AM and PM. Never include the month.'},
+      list:{type:['string','null'],description:'Literal common task list name for the move, excluding project years. Null when unnamed.'}}
   });
   return result;
+}
+
+// Restating the work after a clarification must not revive a disputed budget
+// or silently add the other operations from the superseded review.
+function taskRevision(input,change,text,needsClarification,priorScope) {
+  const {operations,labels,omit,monthly}=change;
+  if(!Array.isArray(operations)||!operations.length||!Array.isArray(labels)||!Array.isArray(omit)
+    ||operations.some(op=>!['cleanup','monthly','moves'].includes(op)))return null;
+  const moves=operations.includes('moves'), cleanup=operations.includes('cleanup'), repeat=operations.includes('monthly');
+  if((moves&&!input.move_task_ids)||((cleanup||repeat)&&!input.delete_duplicate_ids)
+    ||(moves&&omit.includes('moves'))||((cleanup||repeat)&&omit.includes('duplicates')))return null;
+  const literal=s=>typeof s==='string' && /^[\p{L}\d][\p{L}\d -]{0,49}$/u.test(s)
+    && text.toLowerCase().includes(s.toLowerCase());
+  const list=change.list??(moves&&/\bbacklog\b/i.test(text)?'backlog':null);
+  if(labels.some(s=>!literal(s)) || (list!=null&&!literal(list)) || (labels.length&&!cleanup&&!repeat)
+    || (list&&!moves))return null;
+  const years=text.match(/\b20\d\d\b/g)||[];
+  if(years.length && (!moves || years.length!==2 || monthly!=null))return null;
+  const months=text.match(/\b(?:january|february|march|april|may(?!\s+(?:i|we|you)\b)|june|july|august|september|october|november|december)\b/ig)||[];
+  if(months.length>1 || (months.length&&!repeat&&!cleanup))return null;
+  const skip=new Set(omit);
+  if(needsClarification||change.keepOthers!==true){
+    if(!moves&&input.move_task_ids)skip.add('moves');
+    if(!cleanup&&!repeat&&input.delete_duplicate_ids)skip.add('duplicates');
+    if(monthly==null&&input.monthly_usd)skip.add('budget');
+    if(input.copy_shared_columns)skip.add('columns');
+  }
+  const next=skip.size||monthly!=null ? revise(input,{monthly,omit:[...skip]},text) : structuredClone(input);
+  if(!next)return null;
+  // A later edit to the moves must never turn a schedule check into deletion.
+  const verifyOnly=!cleanup && (repeat || priorScope?.verifyOnly===true);
+  return {input:next,scope:{labels,list:list||null,years,month:months[0]?.toLowerCase()||null,verifyOnly}};
 }
 
 // A model can only narrow a draft or select a literal amount. No new task IDs,
@@ -52,4 +93,4 @@ function revise(input,{monthly,omit},text) {
   return next.move_task_ids||next.copy_shared_columns||next.delete_duplicate_ids||next.monthly_usd?next:null;
 }
 
-module.exports={inspect,amendment,revise};
+module.exports={inspect,amendment,revise,taskRevision};

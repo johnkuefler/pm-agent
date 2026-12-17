@@ -61,10 +61,16 @@ async function project(get, id, personId, budget) {
   return info;
 }
 
-async function list(get, id, target) {
+async function list(get, id, target, expected) {
   const { tasklist: l } = await get(api + '/tasklists/' + id + '.json');
   check(l?.id === id && l.projectId === target && !l.isPrivate && !l.lockdown && l.status === 'new',
     'Check the destination project and open task list.');
+  if (expected) {
+    // Imported lists may have their own ID appended to the original title.
+    const title = l.name?.trim().toLowerCase();
+    check(title === expected.toLowerCase() || title === expected.toLowerCase() + ' - ' + id,
+      'The selected tasks aren’t in the requested list. Which list should I use?');
+  }
   return clean(l.name) + ' (' + id + ')';
 }
 
@@ -92,20 +98,43 @@ function duplicate(t, keeper, included) {
     && preserved(t) === preserved({ ...keeper, startDate: t.startDate, dueDate: t.dueDate });
 }
 
-async function duplicates(get, a) {
+const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function matchesLabel(task, label) {
+  const name = task?.name?.trim().toLowerCase();
+  return name === label.toLowerCase() || name?.endsWith(' - ' + label.toLowerCase());
+}
+
+async function duplicates(get, a, scope) {
   const id = a.duplicate_tasklist_id;
   const { tasks, included, meta } = await get(api + '/tasklists/' + id +
     '/tasks.json?pageSize=250&include=taskSequences&getSubTasks=true&nestSubTasks=false&includeCompletedTasks=true');
   check(Array.isArray(tasks) && meta?.page?.hasMore === false && meta.page.count === tasks.length
     && tasks.every(t => t.tasklist?.id === id && t.tasklist.meta?.projectId === a.project_id),
     'I need the complete list to verify recurring coverage. No deletion planned.');
-  return a.delete_duplicate_ids.map(id => {
-    const t = tasks.find(row => row.id === id);
-    const keepers = t ? tasks.filter(k => k.sequenceId && duplicate(t, k, included)) : [];
+  const selected = a.delete_duplicate_ids.map(id => tasks.find(row => row.id === id));
+  check(selected.every(Boolean), 'A selected task is missing. Refresh the task selection before cleanup.');
+  const labels = scope?.labels || [];
+  for (const label of labels) {
+    const names = new Set(selected.filter(t => matchesLabel(t,label)).map(t => t.name));
+    check(names.size === 1, 'I couldn’t match each label to one set of duplicates. Which task names should I use?');
+  }
+  const keepersById = new Map();
+  const entries = selected.filter(t => !labels.length || labels.some(label => matchesLabel(t,label))).map(t => {
+    const id = t.id;
+    const keepers = tasks.filter(k => k.sequenceId && duplicate(t, k, included));
     check(keepers.length === 1 && !tasks.some(row => row.parentTaskId === id || row.parentTask?.id === id),
       'Task ' + id + ' is missing, has children or lacks a unique matching monthly series. No deletion planned.');
-    return { id, stamp: stamp(t), keeper: keepers[0].id, series: keepers[0].sequenceId };
+    const keeper = keepers[0];
+    const month = months[Number(keeper.startDate.slice(5,7))-1];
+    check(!scope?.month || month.toLowerCase() === scope.month,
+      'The recurring tasks start in ' + month + '. Should I keep those monthly tasks?');
+    keepersById.set(keeper.id, month);
+    return { id, stamp: stamp(t), keeper: keeper.id, series: keeper.sequenceId };
   });
+  const starts = [...new Set(keepersById.values())].join(' and ');
+  const names = labels.length ? labels.map(label => label.length <= 3 ? label.toUpperCase() : label).join(' and ') + ' ' : '';
+  const cadence = keepersById.size === 1 ? 'task already repeats' : 'tasks already repeat';
+  return { entries, summary: 'The ' + starts + ' ' + names + cadence + ' monthly.' };
 }
 
 // The shared task Table is a project-specific temporary data view with a blank owner.
@@ -142,27 +171,50 @@ async function budgetRows(get, id) {
   return rows;
 }
 
-async function preview(get, a, personId, approved) {
+async function preview(get, a, personId, approved, scope) {
   validate(a);
   check(positive(personId) && (!a.monthly_usd || approved === true));
   const target = await project(get, a.project_id, personId, !!a.monthly_usd);
   const source = a.source_project_id && await project(get, a.source_project_id, personId, false);
   const plan = { personId, input: a, title: clean(target.name), steps: [] };
+  if (scope) plan.scope = scope;
   if (a.move_task_ids) {
-    const name = await list(get, a.destination_tasklist_id, target.id);
+    if (scope?.years.length) {
+      const [from,to] = scope.years;
+      check(source.name.match(/\b20\d\d\b/g)?.join() === from && target.name.match(/\b20\d\d\b/g)?.join() === to,
+        'Those years don’t match the saved projects. Which project should the tasks move from and to?');
+    }
+    const name = await list(get, a.destination_tasklist_id, target.id, scope?.list);
+    const sourceLists = new Set();
     plan.moves = [];
     for (const id of a.move_task_ids) {
       const t = await task(get, id, source.id);
+      sourceLists.add(t.tasklist.id);
       plan.moves.push({ id, stamp: stamp(t) });
     }
-    plan.steps.push('Move ' + plan.moves.length + ' tasks with their children from project ' + source.id +
+    if (scope?.list) {
+      check(sourceLists.size === 1, 'The selected tasks span multiple lists. Which source list should I use?');
+      await list(get, [...sourceLists][0], source.id, scope.list);
+    }
+    plan.steps.push(scope ? 'Move the ' + plan.moves.length + ' selected tasks and their children from ' + clean(source.name) +
+      ' to ' + name + '.' :
+      'Move ' + plan.moves.length + ' tasks with their children from project ' + source.id +
       ' directly into ' + name + ' as top-level tasks. IDs ' + a.move_task_ids.join(', '));
   }
   if (a.delete_duplicate_ids) {
     const name = await list(get, a.duplicate_tasklist_id, target.id);
-    plan.deletions = await duplicates(get, a);
-    plan.steps.push('Delete ' + plan.deletions.length + ' duplicate tasks in ' + name + '. IDs ' + a.delete_duplicate_ids.join(', ') +
-      '. Keep recurring tasks ' + [...new Set(plan.deletions.map(t => t.keeper))].join(', ') + '.');
+    const { entries, summary } = await duplicates(get, a, scope);
+    if (scope) {
+      plan.input = { ...a, delete_duplicate_ids: entries.map(t => t.id) };
+      plan.steps.unshift(summary);
+    }
+    if (!scope?.verifyOnly) {
+      plan.deletions = entries;
+      const action = 'Delete ' + entries.length + ' duplicate tasks in ' + name + '.';
+      if (scope) plan.steps.splice(1, 0, action);
+      else plan.steps.push(action + ' IDs ' + a.delete_duplicate_ids.join(', ') +
+        '. Keep recurring tasks ' + [...new Set(entries.map(t => t.keeper))].join(', ') + '.');
+    }
   }
   if (a.monthly_usd) {
     const { account } = await get('/account.json');
@@ -253,7 +305,7 @@ async function apply(get, send, plan, personId, approved) {
   let step = 'project and permission checks';
   try {
     // Freeze both sides of the move, the surviving series and both table layouts.
-    check(hash(await preview(get, a, personId, approved)) === hash(plan),
+    check(hash(await preview(get, a, personId, approved, plan.scope)) === hash(plan),
       'The project or selection changed since review. Request a fresh preview.');
     for (const entry of plan.moves || []) {
       const id = entry.id;
@@ -286,7 +338,7 @@ async function apply(get, send, plan, personId, approved) {
     if (error instanceof ReviewError) receipts.push(error.message);
   }
   if (a.move_task_ids) receipts.push('Verified moves ' + moved.length + ' of ' + a.move_task_ids.length + '.');
-  if (a.delete_duplicate_ids) receipts.push('Verified deletions ' + deleted.length + ' of ' + a.delete_duplicate_ids.length + '.');
+  if (plan.deletions) receipts.push('Verified deletions ' + deleted.length + ' of ' + plan.deletions.length + '.');
   if (step) receipts.push('Stopped at ' + step + '. Check Teamwork before retrying. No further writes attempted.');
   return { verified: !step, moved, deleted, message: 'Project ' + a.project_id + '\n' + receipts.join('\n') };
 }

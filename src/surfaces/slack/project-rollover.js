@@ -4,7 +4,7 @@ const { randomBytes } = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { signedActor } = require('./drive-pdfs');
-const { amendment, revise } = require('./private-review');
+const { amendment, revise, taskRevision } = require('./private-review');
 const { definition, preview, apply, ReviewError } = require('../../integrations/teamwork-rollover');
 const { NATIVE_CONNECTION } = require('../../integrations/teamwork-subtask-move');
 
@@ -18,6 +18,7 @@ const conflict = 'A newer review or an active project job already exists. Check 
 // Retain the proposal independently of the short-lived, single-use approval.
 async function saveReview(store, o, plan, now, draftVersion) {
   if (!plan.steps.length) return 'The shared Table already matches. No changes needed.';
+  if (plan.scope?.verifyOnly && !plan.moves && !plan.columns && !plan.input.monthly_usd) return plan.steps.join('\n');
   const code = randomBytes(6).toString('hex');
   const result = await store.update(key(o), p => {
     if (draftVersion !== undefined) {
@@ -26,9 +27,30 @@ async function saveReview(store, o, plan, now, draftVersion) {
     return { state:'review',code,plan,ts:o.request_ts,binding:o.binding,approveUntil:now()+900000,expires:now()+retention };
   });
   if (!result.changed) return conflict;
+  const details = plan.scope && (plan.moves || plan.deletions) ? ' Say “show task IDs” for the list.' : '';
   return ['Review for ' + plan.title + ' (' + plan.input.project_id + ')', ...plan.steps,
-    'Nothing in this review has run. Within 15 minutes reply here with `Confirm rollover ' + code +
-    '` or `Cancel rollover ' + code + '`. For a fresh review, ask me to refresh it.'].join('\n');
+    'To run this, reply `Confirm rollover ' + code + '` within 15 minutes.' + details].join('\n');
+}
+
+function taskDetails(plan) {
+  return [plan.title, plan.moves && 'Move ' + plan.moves.map(t=>t.id).join(', '),
+    plan.deletions && 'Keep ' + [...new Set(plan.deletions.map(t=>t.keeper))].join(', '),
+    plan.deletions && 'Delete ' + plan.deletions.map(t=>t.id).join(', ')].filter(Boolean).join('\n');
+}
+
+function clarification(text, draft, change) {
+  if (change.unavailable) return 'I couldn’t read that update. Nothing was queued. Please retry.';
+  if (change.intent === 'tasks' || /\b(tasks?|backlog|duplicates?|recur\w*)\b/i.test(text))
+    return 'Which of the selected tasks should I use?';
+  if (draft.plan.input.monthly_usd && /\b(total|amount|budget|dollars?)\b|\$/i.test(text))
+    return 'What monthly dollar amount should I use?';
+  if (draft.needsClarification) {
+    const input = draft.plan.input;
+    return 'I have ' + [input.delete_duplicate_ids && input.delete_duplicate_ids.length + ' duplicates',
+      input.move_task_ids && input.move_task_ids.length + ' selected moves', input.monthly_usd && 'a monthly budget',
+      input.copy_shared_columns && 'the shared Table layout'].filter(Boolean).join(', ') + '. Which parts should I keep?';
+  }
+  return 'Which part of the rollover should I change?';
 }
 
 // A cleanup checks several related resources per task. Leave room under the shared
@@ -102,30 +124,37 @@ function projectRollover({ access, store, get, send, approved, bind, queue, now 
     try {
       const o=await bind(origin,source);
       if(o.binding!==p.binding || (p.plan.input.monthly_usd && !approved(o.requester)))return;
-      const change=await interpret({text:e.text,input:p.plan.input,title:p.plan.title}).catch(()=>({intent:'clarify'}));
+      if(p.state==='review' && p.plan.scope && /^(?:show (?:me )?(?:the )?)?task ids[.?!]?$/i.test(e.text.trim())){
+        const details=taskDetails(p.plan);
+        return financial(details)&&!approved(o.requester) ? stale : details;
+      }
+      const change=await interpret({text:e.text,input:p.plan.input,title:p.plan.title,needsClarification:p.needsClarification})
+        .catch(()=>({intent:'clarify',unavailable:true}));
       if(change.intent==='other')return;
+      const selection=change.intent==='tasks' && taskRevision(p.plan.input,change,e.text,p.needsClarification,p.plan.scope);
       const input=change.intent==='refresh' && !p.needsClarification && change.monthly==null && !change.omit?.length ? p.plan.input :
-        change.intent==='revise' ? revise(p.plan.input,change,e.text) : null;
+        change.intent==='revise' ? revise(p.plan.input,change,e.text) : selection?.input;
+      const scope=selection?.scope || p.plan.scope;
       // Revoke the old approval before doing slower reads. A racing confirmation
       // or newer correction wins only by claiming this exact state first.
       const draft=await store.update(k,current=>current?.version===p.version && current.binding===o.binding
         && current.state===p.state && current.expires>now() ? {
           state:change.intent==='hold'?'cancelled':'draft',ts:o.request_ts,binding:o.binding,
-          plan:{title:p.plan.title,input:input||p.plan.input},needsClarification:!input,expires:now()+retention
+          plan:{title:p.plan.title,input:input||p.plan.input,scope},needsClarification:!input,expires:now()+retention
         }:null);
       if(!draft.changed)return conflict;
       if(change.intent==='hold')return 'I’ve withdrawn that rollover review. Nothing was queued.';
-      if(!input)return 'I’ve invalidated the old approval. What exactly should change in the rollover? I can revise the monthly total or leave out a whole section.';
-      return prepare({origin},source,input,{signal:AbortSignal.timeout(45000)},draft.value.version);
+      if(!input)return clarification(e.text,p,change);
+      return prepare({origin},source,input,{signal:AbortSignal.timeout(45000)},draft.value.version,scope);
     }catch{
       return 'I couldn’t check the pending rollover. Nothing was queued. Please ask me to refresh the review before confirming.';
     }
   }
 
-  async function prepare(ctx, source, input, request, draftVersion) {
+  async function prepare(ctx, source, input, request, draftVersion, scope) {
     try {
       const o = await bind(ctx.origin, source);
-      const plan = await preview(path => get(path, request), input, await member(o), approved(o.requester));
+      const plan = await preview(path => get(path, request), input, await member(o), approved(o.requester), scope);
       if ((await bind(ctx.origin,source)).binding!==o.binding ||
           ((input.monthly_usd || financial([plan.title,...plan.steps].join('\n'))) && !approved(o.requester))) return stale;
       return await saveReview(store,o,plan,now,draftVersion);
