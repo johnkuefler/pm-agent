@@ -1270,7 +1270,7 @@ async function auditScopedReceipt(origin, receipt, kind, message, observation) {
   });
 }
 async function postScopedSlack(origin, message, observation) {
-  const receipt = await postSlackMessageReceipt(origin.channel, message);
+  const receipt = await postSlackMessageReceipt(origin.channel, message, origin.replyThread);
   if (receipt?.ok && origin.thread && /^[CG]/.test(origin.channel)) {
     markThreadJoined(origin.channel, origin.thread);
     markThreadJoined(origin.channel, 'main');
@@ -1959,7 +1959,7 @@ const mcpManager = createMcpManager({
   resolveDns: process.env.NORA_TEST_MODE !== '1',
 });
 // ── Teamwork direct-API tools (live READ access in Slack) ───────────────────
-// Direct tools cannot delete tasks. Only the separately confirmed rollover worker can.
+// Direct tools cannot delete tasks. Only the verified rollover worker can.
 function teamworkEnabled() { return !!(process.env.TEAMWORK_API_KEY && process.env.TEAMWORK_BASE_URL); }
 async function twApiGet(pathAndQuery, { signal, timeoutMs = 12000 } = {}) {
   const twKey = process.env.TEAMWORK_API_KEY, twBase = process.env.TEAMWORK_BASE_URL;
@@ -2565,7 +2565,7 @@ const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
 const {timeBilling} = collaboration;
 const rollover = require('./src/surfaces/slack/project-rollover').projectRollover({ access: collaboration.access, store: collaboration.store,
-  get: twApiGet, send: twApiSend, approved: isFinancialApproved, financial:containsFinancialContent, bind: bindJobOrigin, queue: enqueueDeferredJob });
+  get: twApiGet, send: twApiSend, approved: isFinancialApproved, financial:containsFinancialContent, botId:()=>noraBotUserId, bind: bindJobOrigin, queue: enqueueDeferredJob });
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
   access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
 require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
@@ -3647,9 +3647,10 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
-  const privateReply = await rollover.inbound(event,sourceAttestation)
+  let taskReply = await rollover.inbound(event,sourceAttestation);
+  const privateReply = taskReply
     ?? await collaboration.pm.inbound(event,sourceAttestation)
-    ?? await timeBilling.inbound(event,sourceAttestation)
+    ?? (taskReply = await timeBilling.inbound(event,sourceAttestation))
     ?? await collaboration.personal.prepare(event, sourceAttestation)
     ?? await require('./src/surfaces/slack/turn').interpret(event,sourceAttestation,collaboration.social,
       {...collaboration.personal.profile(sourceAttestation),pm:await collaboration.pm.prepare(event,sourceAttestation)},await collaboration.conversations.routingHistory(event,sourceAttestation,slackSessions['dm:'+channel],slackSessionTouched['dm:'+channel],SLACK_SESSION_STALE_MS),FINANCIAL_PATTERNS)
@@ -3660,7 +3661,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     ?? await browserTasks.handle(event, sourceAttestation)
     ?? await staffScheduling.handle(event, sourceAttestation) ?? await slackPdfFiling.followup(event, sourceAttestation);
   if (privateReply != null) {
-    if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts}, privateReply);
+    if (privateReply) await postScopedSlack({channel,thread:event.thread_ts,inboundTs:event.ts,replyThread:isDMEvent && taskReply ? event.thread_ts : undefined}, privateReply);
     return;
   }
   if (!pdfFiling.filingEvent(event) && await collaboration.inbound(body, sourceAttestation)) {

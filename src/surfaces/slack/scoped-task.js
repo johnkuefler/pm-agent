@@ -2,7 +2,9 @@
 
 const axios = require('axios');
 const { keyFor } = require('../../runtime/collaboration-store');
-const { validateTaskSchedule } = require('../../integrations/teamwork-task-request');
+const { validateTaskSchedule, resolvePeople } = require('../../integrations/teamwork-task-request');
+const { decision: taskDecision } = require('./teamwork-reply');
+const { taskLink } = require('./verified-task-reply');
 const { buildTaskIntake } = require('./task-intake');
 
 function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identity, financial, post = axios.post }) {
@@ -17,7 +19,8 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     const reply = async msg => { if (current() && !financial(msg)) await publish(msg); };
     const stop = () => store.update(key, () => ({ expires: 1 }));
     if (/^(?:no|cancel|never mind)[.! ]*$/i.test(text)) { await stop(); await reply('Cancelled the task draft.'); return true; }
-    if (draft?.pending && /^yes[.! ]*$/i.test(text)) {
+    const answer = taskDecision(text);
+    if (draft?.pending && answer && !answer.kind && !answer.cancel) {
       if (!draft.presented || (!origin.direct && !(Number(draft.presentedTs) > Number(draft.ts)))) {
         await reply('Please request the task preview again.'); return true;
       }
@@ -35,7 +38,7 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
         loadMarkers, mutateMarkers, get: (...args) => { ensure(); return get(...args); },
         send: (...args) => { ensure(); return send(...args); } });
       const result = await tools.tools.find(t => t.definition.name === 'teamwork_create_task').execute(draft.pending, { signal: AbortSignal.timeout(18000) });
-      if (result.ok && result.verified) { await stop(); await reply('Created and verified ' + result.name + '. ' + result.url); }
+      if (result.ok && result.verified) { await stop(); await reply('Created and verified ' + taskLink(result.url,result.name) + '.'); }
       else await reply(result.error || 'I could not verify task creation.');
       return true;
     }
@@ -49,7 +52,7 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     const requests = [...(!explicit && draft ? draft.requests : []), text].slice(-5);
     // The model can draft fields. Only a later signed turn from the same actor can run the native write.
     const response = await post('https://api.anthropic.com/v1/messages', { ...require('../../runtime/models').claude('conversation'), max_tokens: 500,
-      system: 'Parse an explicitly requested task. Use only supplied facts. Return JSON {project_id,tasklist_id,name,assignee_ids,start_date,due_date,estimate_minutes,question}. Use null for missing fields. Select a project/list only from the supplied bindings. An empty assignee list means the requester. If a named assignee has no supplied ID ask for it. Do not invent dates or estimates.',
+      system: 'Parse an explicitly requested task. Use only supplied facts. Return JSON {project_id,tasklist_id,name,assignee_names,start_date,due_date,estimate_minutes,question}. Use null for missing fields. Select a project/list only from the supplied bindings. An empty assignee list means the requester. Use literal full names from the request for assignee_names. Ask for a full name if necessary. Never ask for or show internal IDs. Do not invent dates or estimates.',
       messages: [{ role: 'user', content: JSON.stringify({ requests, projects: projects.map(r => ({ name: r.title, project_id: r.projectId, lists: r.tasklists || {} })) }) }],
     }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 10000 });
     const replyText = response.data.content.filter(block => block.type === 'text').map(block => block.text).join('');
@@ -58,13 +61,22 @@ function scopedTasks({ db, store, get, send, loadMarkers, mutateMarkers, identit
     const project = projects.find(p => String(p.projectId) === String(raw.project_id));
     const list = project?.tasklists?.[String(raw.tasklist_id)];
     let pending = null;
-    if (project && typeof list === 'string' && raw.name?.trim() && Array.isArray(raw.assignee_ids) &&
-      raw.assignee_ids.every(id => /^\d+$/.test(String(id))) && !raw.question) {
-      try { pending = { ...validateTaskSchedule(raw), name: raw.name.trim().slice(0, 250), project_id: String(project.projectId),
-        tasklist_id: String(raw.tasklist_id), assignee_ids: raw.assignee_ids.map(String) }; } catch {}
+    const names = raw.assignee_names ?? (raw.assignee_ids?.length === 0 ? [] : null);
+    let assignees = [];
+    if (project && typeof list === 'string' && raw.name?.trim() && Array.isArray(names) && !raw.question) {
+      try {
+        const schedule = validateTaskSchedule(raw);
+        if (names.every(name => typeof name === 'string' && name.trim() &&
+          requests.some(r => r.toLowerCase().includes(name.toLowerCase())))) {
+          assignees = await resolvePeople(get,names.map(name => ({name})),{signal:AbortSignal.timeout(8000)});
+        }
+        if (assignees.length===names.length && assignees.every(p=>p.person_id)) pending = { ...schedule, name: raw.name.trim().slice(0, 250), project_id: String(project.projectId),
+          tasklist_id: String(raw.tasklist_id), assignee_ids: assignees.map(p=>p.person_id) };
+        else raw.question = 'Which teammate should I assign this to? Please use their full name.';
+      } catch {}
     }
     const preview = pending ? [pending.name, project.title + ' / ' + list,
-      'Assignee: ' + (pending.assignee_ids.join(', ') || 'you'), pending.start_date + ' to ' + pending.due_date,
+      'Assigned to ' + (assignees.map(p=>p.name).join(', ') || 'you'), pending.start_date + ' to ' + pending.due_date,
       pending.estimate_minutes + ' minutes', 'Create this task?'].join('\n') :
       String(raw.question || 'Which project, task list, title, assignee, start date, due date and estimate should I use?').slice(0, 500);
     if (!current() || financial(preview)) return true;

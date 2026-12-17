@@ -161,3 +161,13 @@ test('Slack registers moves as writes and defers them through the existing worke
   assert.match(source, /\[SUBTASK_MOVE_TOOL\]: 1/);
   assert.equal(MOVE_TOOL, 'teamwork_move_tasks_under_parent');
 });
+
+test('Slack shows a linked parent name and keeps technical errors out of the reply',async()=>{
+  const h=harness();
+  h.tasks.get(90).name='Landing page';
+  const p=await h.plan();
+  const result=await h.move.execute({plan_id:p.plan_id});
+  const {render}=require('../../src/surfaces/slack/job-outcome');
+  const job={connection_id:'nora-native-teamwork',tool_name:MOVE_TOOL,status:'done',result};
+  assert.equal(render(job).text,'I moved 1 task under <https://test.teamwork.com/app/tasks/90|Landing page>.');
+});

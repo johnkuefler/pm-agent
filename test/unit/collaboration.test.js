@@ -176,13 +176,16 @@ test('only the original requester can confirm a delivered task preview while it 
   const scopeNow = () => ({ revision: 'v1', actions: ['task'], resources: ['p'],
     catalog: { p: { type: 'teamwork', projectId: '1', title: 'Project', tasklists: { 2: 'Review' } } } });
   const fields = { project_id: '1', tasklist_id: '2', name: 'Review', start_date: '2026-12-10',
-    due_date: '2026-12-11', assignee_ids: ['3'], estimate_minutes: 20 };
+    due_date: '2026-12-11', assignee_names: ['Jane Doe'], estimate_minutes: 20 };
   const handle = scopedTasks({ store, financial: () => false, post: async () => ({ data: { content: [{ type: 'text', text: JSON.stringify(fields) }] } }),
+    get: async () => ({people:[{id:84321,firstName:'Jane',lastName:'Doe'}]}),
     identity: async user => { verified++; return { id: user, deleted: true }; } });
   const turn = (user, text,route) => handle({ decision:{route}, origin: { ...origin, user }, scopeNow, text,
     publish: async msg => { messages.push(msg); return { ok: true }; } });
-  await turn('U', 'Create a task','new_task');
+  await turn('U', 'Create a task for Jane Doe','new_task');
   assert.match(messages.at(-1), /Create this task/);
+  assert.match(messages.at(-1), /Assigned to Jane Doe/);
+  assert.doesNotMatch(messages.at(-1), /84321/);
   assert.equal(await turn('someone-else', 'yes'), false); assert.equal(verified, 0);
   await turn('U', 'yes'); assert.equal(verified, 1); assert.match(messages.at(-1), /verify the requester/);
   assert.equal(await turn('U', 'What about Friday?'), false);

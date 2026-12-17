@@ -27,6 +27,11 @@ async function resolveTaskRequester(get, identity, request = {}) {
   if (!identity || identity.isBot || identity.isAppUser || identity.deleted || !identity.fullMember) {
     return { error: 'Cannot verify the requester as an active teammate. Ask who to assign.' };
   }
+  return (await resolvePeople(get,[identity],request))[0];
+}
+
+async function resolvePeople(get, identities, request = {}) {
+  if (!identities.length) return [];
   const people = [];
   for (let page = 1; page <= 10; page++) {
     const d = await get(`/projects/api/v3/people.json?pageSize=200&page=${page}`, request);
@@ -34,15 +39,17 @@ async function resolveTaskRequester(get, identity, request = {}) {
     people.push(...batch.filter(p => validId(p.id) && !p.deleted && !p.deletedAt && p.isActive !== false && p.type !== 'contact'));
     const more = d.meta?.page?.hasMore ?? batch.length >= 200;
     if (!more) break;
-    if (page === 10) return { error: 'People lookup incomplete; ask for the exact Teamwork person.' };
+    if (page === 10) return identities.map(() => ({error:'People lookup incomplete.'}));
   }
   const normalize = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  let matches = identity.email ? people.filter(p => normalize(p.email) === normalize(identity.email)) : [];
-  if (!identity.email && identity.name) matches = people.filter(p =>
-    normalize(`${p.firstName} ${p.lastName}`) === normalize(identity.name));
-  return matches.length === 1
-    ? { person_id: String(matches[0].id), name: `${matches[0].firstName} ${matches[0].lastName}` }
-    : { error: 'Requester identity is ambiguous. Ask which Teamwork person; do not use a fuzzy first-name match.' };
+  return identities.map(identity => {
+    let matches = identity.email ? people.filter(p => normalize(p.email) === normalize(identity.email)) : [];
+    if (!identity.email && identity.name) matches = people.filter(p =>
+      normalize(`${p.firstName} ${p.lastName}`) === normalize(identity.name));
+    return matches.length === 1
+      ? { person_id: String(matches[0].id), name: `${matches[0].firstName} ${matches[0].lastName}` }
+      : { error: 'Requester identity is ambiguous. Ask which Teamwork person; do not use a fuzzy first-name match.' };
+  });
 }
 
 function createVerifiedTaskTool({ get, send, baseUrl = () => process.env.TEAMWORK_BASE_URL,
@@ -158,4 +165,4 @@ function taskAssigneeNames(ids, readback) {
   });
 }
 
-module.exports = { validId, isUser, taskAssigneeNames, validateTaskSchedule, resolveTaskRequester, createVerifiedTaskTool };
+module.exports = { validId, isUser, taskAssigneeNames, validateTaskSchedule, resolveTaskRequester, resolvePeople, createVerifiedTaskTool };

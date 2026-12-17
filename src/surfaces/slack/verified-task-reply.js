@@ -16,32 +16,53 @@ function verifiedTaskReply(executions, verified) {
   return lines.join('\n\n');
 }
 
+const clean = text => String(text || '').replace(/[\r\n|<>\[\]`]/g, ' ').replace(/&/g, '&amp;').trim();
+const taskLink = (url, name) => '<' + url + '|' + (clean(name) || 'the task') + '>';
+function date(value) {
+  const day = new Date(value.slice(0,10) + 'T00:00:00Z');
+  return Number.isFinite(+day) ? day.toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+  }) : value.slice(0,10);
+}
+
 function receipt(e, item) {
   if (!item || !e.audit?.complete_chain_verified || e.tool_name !== item.name) return null;
   const r = item.result;
   if (!r.url || !/^\d+$/.test(r.task_id) || !r.url.endsWith('/app/tasks/'+r.task_id)) return null;
+  if (/[<>\s|]/.test(r.url)) return null;
+  const link = title => taskLink(r.url, title);
   if (r.verified === false && e.status === 'failed') {
     const fields = r.mismatch?.length ? r.mismatch.join(', ') : 'the requested fields';
-    return 'Teamwork returned this task, but I couldn’t verify ' + fields + '. Check it here before retrying.\n' + r.url;
+    return 'I couldn’t verify ' + fields + '. Please check ' + link('the task in Teamwork') + ' before retrying.';
   }
   if (r.verified !== true || e.status !== 'succeeded') return null;
   if (e.tool_name === 'teamwork_complete_task' || e.tool_name === 'teamwork_reopen_task') {
     const complete = e.tool_name === 'teamwork_complete_task';
     if (r.status !== (complete ? 'completed' : 'reopened')) return null;
-    const status = r.unchanged ? (complete ? 'Already complete' : 'Already open') : (complete ? 'Completed' : 'Reopened');
-    return status + '\n' + r.url;
+    if (r.unchanged) return link(r.name) + (complete ? ' is already complete.' : ' is already open.');
+    return (complete ? 'I completed ' : 'I reopened ') + link(r.name) + '.';
   }
-  const fields = [
-    r.start_date ? 'Start: ' + r.start_date.slice(0,10) : '', r.due_date ? 'Due: ' + r.due_date.slice(0,10) : '',
-    r.priority ? 'Priority: ' + r.priority : '',
-    Number.isInteger(r.progress) ? 'Progress: ' + r.progress + '%' : '', r.repeating === false ? 'Repeats: Off' : '',
-    r.repeat_schedule ? 'Repeats: ' + require('../../integrations/teamwork-repeat-schedule').label(r.repeat_schedule) : '',
-    r.assignee_names?.length ? 'Assigned to: ' + r.assignee_names.join(', ') : '',
-    r.estimate_minutes ? 'Estimate: ' + r.estimate_minutes + ' min' : ''];
-  // Keep project names like 'Support Retainer' separate from dates and effort
-  // so they cannot be mistaken for a monetary amount by the egress guard.
-  const destination = r.project && r.tasklist ? r.project + ' / ' + r.tasklist : '';
-  return [r.name, destination, fields.filter(Boolean).join(' · '), r.url].filter(Boolean).join('\n');
+  const create = e.tool_name === 'teamwork_create_task';
+  const action = create ? (r.already_created ? 'I found the existing task ' : 'I created ') : 'I updated ';
+  const lines = [action + link(r.name) + '.'];
+  const title = (text, id) => id ? clean(text).replace(new RegExp(' - ' + Number(id) + '$'), '') : clean(text);
+  if (r.project && r.tasklist) lines.push(title(r.project,r.project_id) + ' / ' + title(r.tasklist,r.tasklist_id));
+  const show = key => create || !r.changed || r.changed.includes(key);
+  const details = [];
+  if (show('assignee_ids') && r.assignee_names?.length) {
+    const names = r.assignee_names.map(clean);
+    details.push(names.some(n => /^Teamwork user \d+$/i.test(n)) ? 'Assignment confirmed' : 'Assigned to ' + names.join(', '));
+  }
+  else if (!create && show('assignee_ids') && r.assignee_ids?.length === 0) details.push('Unassigned');
+  if (show('start_date') && r.start_date) details.push('Starts ' + date(r.start_date));
+  if (show('due_date') && r.due_date) details.push('Due ' + date(r.due_date));
+  if (show('priority') && r.priority) details.push(r.priority + ' priority');
+  if (show('progress') && Number.isInteger(r.progress) && (!create || r.progress)) details.push(r.progress + '% complete');
+  if (r.repeating === false) details.push('No longer repeats');
+  if (r.repeat_schedule) details.push('Repeats ' + require('../../integrations/teamwork-repeat-schedule').label(r.repeat_schedule));
+  if (r.estimate_minutes) details.push(r.estimate_minutes + ' min estimated');
+  if (details.length) lines.push(details.join(' · '));
+  return lines.join('\n');
 }
 
-module.exports = { taskWrites, verifiedTaskReply };
+module.exports = { taskWrites, verifiedTaskReply, taskLink };

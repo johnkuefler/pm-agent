@@ -1,14 +1,14 @@
 # Rolling a Teamwork project forward
 
-Start in a one-to-one Slack DM with Nora. Give the existing destination project, the source project, and only the changes you want. For example, with illustrative IDs:
+DM Nora the project names and the changes you want. For example,
 
-> Move tasks 101 and 102 from project 10 directly into Backlog list 21 in project 20.
-> In project 20, delete duplicate tasks 202 and 203 in Admin list 22 covered by the existing monthly series.
-> Copy the shared task Table columns from project 10. Create a repeating $3,000 monthly time and materials budget on project 20 starting January 1, 2027.
+> Move the selected tasks from the Website Retainer 2026 backlog to the Website Retainer 2027 backlog. Remove the duplicate AM and PM tasks in Admin and keep January’s monthly tasks.
 
-Nora checks project admin access and returns a private review. Verify the project, lists, tasks, surviving recurring tasks, shared columns, and any budget details. Reply in the same conversation with the exact confirmation shown within 15 minutes. To cancel, replace `Confirm` with `Cancel`. A new review replaces a pending one. The model cannot confirm the request.
+Nora checks access, the selected tasks and the recurring schedules. If you have already selected the tasks in this conversation, a clear instruction can start that work directly. Nora checks the selection again before making any changes.
 
-You can describe changes to a pending review in your own words. For example, “Keep January’s AM and PM tasks repeating monthly, remove the duplicates and move the selected backlog tasks to next year’s backlog.” Nora checks the existing monthly schedules and limits the new review to the requested work within the saved selection. Ask for `show task IDs` to see exactly which tasks will move, stay or be deleted. Checking a recurring schedule alone does not queue changes.
+When Nora asks “Should I go ahead?”, reply “yes” or “go ahead” in the same DM or thread. Say “no” to cancel. A short reply only applies to the question immediately above it. After 15 minutes Nora checks the project again before asking for a fresh decision. You can change the request in your own words. Nora also accepts confirmations copied from older messages, including Slack’s formatting.
+
+Use names or links to identify tasks. If you need the underlying numbers, ask “show task IDs”. Checking a recurring schedule alone never deletes anything.
 
 ## Scope
 
@@ -19,7 +19,7 @@ You can describe changes to a pending review in your own words. For example, “
 
 ## Verification and recovery
 
-Confirmation queues a single background job. The worker rechecks access and the preview, paces API calls and verifies each change by reading it back. The budget and shared layout use the request formats of Teamwork's web client. Treat any incompatible provider response as unverified.
+An authorized request queues a single background job. The worker rechecks access and the preview, paces API calls and verifies each change by reading it back. The budget and shared layout use the request formats of Teamwork's web client. Treat any incompatible provider response as unverified.
 
 A batch can finish partially. Check the result in the original DM and inspect the named step in Teamwork before requesting a fresh review for any remaining items. Prior successes are retained. A lost response, restart or uncertain write never triggers an automatic replay.
 

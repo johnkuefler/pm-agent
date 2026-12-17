@@ -21,7 +21,7 @@ function setTaskCompletion({ get, send }, complete) {
     const current = state(before);
     if (current === undefined) return { error: 'Could not verify the current task status.' };
     const target = { task_id: String(task_id), url: String(process.env.TEAMWORK_BASE_URL || '').replace(/\/$/, '') + '/app/tasks/' + task_id };
-    const result = { ...target, ok: true, verified: true, status: complete ? 'completed' : 'reopened' };
+    const result = { ...target, ...(before.name && { name: before.name }), ok: true, verified: true, status: complete ? 'completed' : 'reopened' };
     if (current === complete) return { ...result, unchanged: true };
     const permissions = before.userPermissions;
     if (permissions?.canEdit === false || permissions?.[complete ? 'canComplete' : 'canReopen'] === false)
@@ -152,7 +152,8 @@ function updateTeamworkTask({ get, send }) {
       return { uncertain_write: wrote, error: 'Teamwork accepted the update, but the task fields could not all be verified. Check the task before retrying.',
         verified:false,task_id:String(task_id),url:String(process.env.TEAMWORK_BASE_URL || '').replace(/\/$/, '') + '/app/tasks/' + task_id };
     }
-    return { ok: true, verified: true, task_id: String(actual.id), name: actual.name, start_date: actual.startDate,
+    return { ok: true, verified: true, task_id: String(actual.id),
+      changed: Object.keys(input).filter(k => k !== 'task_id' && input[k] !== undefined), name: actual.name, start_date: actual.startDate,
       due_date: actual.dueDate, priority: actual.priority, progress: actual.progress, assignee_ids: ids,
       ...(estimate_minutes !== undefined && { estimate_minutes: actual.estimateMinutes }),
       ...(repeating === false && { repeating: false }), ...(schedule && {repeating:true, repeat_schedule:schedule}),

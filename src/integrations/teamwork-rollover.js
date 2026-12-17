@@ -13,11 +13,18 @@ function check(ok, message) {
   if (!ok) throw new ReviewError(message || 'I couldn’t verify the requested Teamwork records or access.');
 }
 
+// Imports sometimes append a provider ID to a human-readable title.
+function displayName(item) {
+  const title = String(item.name || '').trim();
+  const suffix = [' - ' + item.id, ' (' + item.id + ')', ' (#' + item.id + ')'].find(s => title.endsWith(s));
+  return clean(suffix ? title.slice(0,-suffix.length) : title);
+}
+
 const numberId = { type: 'integer', minimum: 1 };
 const selection = { type: 'array', items: numberId, minItems: 1, maxItems: 50 };
 const definition = {
   name: 'teamwork_preview_project_rollover',
-  description: 'Prepare ONE private review of any combination of these changes to an existing project. Delete explicit duplicate task IDs covered by monthly recurring tasks in the same list. Move only the named open top-level tasks directly into a task list across projects, with children, without a parent. Create one monthly repeating USD time and materials budget on a project without budgets (no stop date). Copy shared Table column order and visibility from the source project for everyone. Supply only explicitly requested sections. Use the total monthly dollar amount. No write until the requester confirms the server review. Do not recreate tasks, use a placeholder parent or infer more IDs.',
+  description: 'Prepare ONE private review of any combination of these changes to an existing project. Resolve task and list IDs yourself from live names. Never ask the requester for IDs. Delete explicit duplicate task IDs covered by monthly recurring tasks in the same list. Move only the named open top-level tasks directly into a task list across projects, with children, without a parent. Create one monthly repeating USD time and materials budget on a project without budgets (no stop date). Copy shared Table column order and visibility from the source project for everyone. Supply only explicitly requested sections. Use the total monthly dollar amount. No write until the requester confirms the server review. Do not recreate tasks, use a placeholder parent or infer more IDs.',
   input_schema: { type: 'object', additionalProperties: false, required: ['project_id'], properties: {
     project_id: { ...numberId, description: 'Destination project' },
     source_project_id: { ...numberId, description: 'Required for moving tasks or copying columns' },
@@ -38,7 +45,7 @@ function validate(a) {
   for (const [ids, list] of [[move, a.destination_tasklist_id], [drop, a.duplicate_tasklist_id]]) {
     if (ids === undefined && list === undefined) continue;
     check(positive(list) && Array.isArray(ids) && ids.length && ids.length <= 50 && ids.every(positive)
-      && new Set(ids).size === ids.length, 'Specify a task list and up to 50 distinct numeric task IDs per operation.');
+      && new Set(ids).size === ids.length, 'Which list and tasks should I use? I can handle up to 50 tasks at once.');
   }
   check(!move?.some(id => drop?.includes(id)), 'A task cannot be both moved and deleted.');
   if (a.monthly_usd !== undefined || a.start_date !== undefined) {
@@ -71,7 +78,7 @@ async function list(get, id, target, expected) {
     check(title === expected.toLowerCase() || title === expected.toLowerCase() + ' - ' + id,
       'The selected tasks aren’t in the requested list. Which list should I use?');
   }
-  return clean(l.name) + ' (' + id + ')';
+  return displayName(l);
 }
 
 async function task(get, id, projectId) {
@@ -79,7 +86,7 @@ async function task(get, id, projectId) {
   check(t?.id === id && t.tasklist?.meta?.projectId === projectId && positive(t.tasklist.id)
     && t.status === 'new' && !t.parentTaskId && !t.parentTask && !t.isArchived && !t.deletedAt
     && !t.isPrivate && !t.lockdown && t.sequenceId === null && !t.sequence && t.userPermissions?.canEdit === true,
-    'Task ' + id + ' must be an editable, open, non-repeating top-level task in the specified project.');
+    'I couldn’t verify that every selected task is open, editable and independent of a recurring series.');
   return t;
 }
 
@@ -123,7 +130,7 @@ async function duplicates(get, a, scope) {
     const id = t.id;
     const keepers = tasks.filter(k => k.sequenceId && duplicate(t, k, included));
     check(keepers.length === 1 && !tasks.some(row => row.parentTaskId === id || row.parentTask?.id === id),
-      'Task ' + id + ' is missing, has children or lacks a unique matching monthly series. No deletion planned.');
+      'I couldn’t match every duplicate to one monthly task without affecting subtasks. I’ll leave those tasks in place.');
     const keeper = keepers[0];
     const month = months[Number(keeper.startDate.slice(5,7))-1];
     check(!scope?.month || month.toLowerCase() === scope.month,
@@ -176,7 +183,7 @@ async function preview(get, a, personId, approved, scope) {
   check(positive(personId) && (!a.monthly_usd || approved === true));
   const target = await project(get, a.project_id, personId, !!a.monthly_usd);
   const source = a.source_project_id && await project(get, a.source_project_id, personId, false);
-  const plan = { personId, input: a, title: clean(target.name), steps: [] };
+  const plan = { personId, input: a, title: displayName(target), steps: [] };
   if (scope) plan.scope = scope;
   if (a.move_task_ids) {
     if (scope?.years.length) {
@@ -196,24 +203,17 @@ async function preview(get, a, personId, approved, scope) {
       check(sourceLists.size === 1, 'The selected tasks span multiple lists. Which source list should I use?');
       await list(get, [...sourceLists][0], source.id, scope.list);
     }
-    plan.steps.push(scope ? 'Move the ' + plan.moves.length + ' selected tasks and their children from ' + clean(source.name) +
-      ' to ' + name + '.' :
-      'Move ' + plan.moves.length + ' tasks with their children from project ' + source.id +
-      ' directly into ' + name + ' as top-level tasks. IDs ' + a.move_task_ids.join(', '));
+    plan.steps.push('Move ' + plan.moves.length + (plan.moves.length === 1 ? ' task' : ' tasks') +
+      ' from ' + displayName(source) + ' to ' + name + ', including any subtasks.');
   }
   if (a.delete_duplicate_ids) {
     const name = await list(get, a.duplicate_tasklist_id, target.id);
     const { entries, summary } = await duplicates(get, a, scope);
-    if (scope) {
-      plan.input = { ...a, delete_duplicate_ids: entries.map(t => t.id) };
-      plan.steps.unshift(summary);
-    }
+    if (scope) plan.input = { ...a, delete_duplicate_ids: entries.map(t => t.id) };
+    plan.steps.unshift(summary);
     if (!scope?.verifyOnly) {
       plan.deletions = entries;
-      const action = 'Delete ' + entries.length + ' duplicate tasks in ' + name + '.';
-      if (scope) plan.steps.splice(1, 0, action);
-      else plan.steps.push(action + ' IDs ' + a.delete_duplicate_ids.join(', ') +
-        '. Keep recurring tasks ' + [...new Set(entries.map(t => t.keeper))].join(', ') + '.');
+      plan.steps.splice(1, 0, 'Delete ' + entries.length + (entries.length === 1 ? ' duplicate task in ' : ' duplicate tasks in ') + name + '.');
     }
   }
   if (a.monthly_usd) {
@@ -239,7 +239,7 @@ async function preview(get, a, personId, approved, scope) {
       }
       plan.columns = from;
       plan.previous = hash(to);
-      plan.steps.push('Copy the shared Table from project ' + source.id + ' for everyone. Visible columns in order are ' + visible.join(', ') + '.');
+      plan.steps.push('Copy the shared Table layout from ' + displayName(source) + ' for everyone on the project.');
     }
   }
   return plan;
@@ -256,7 +256,7 @@ async function removeDuplicate(get, send, a, entry) {
     const data = await get(api + '/tasks/' + id + '/' + endpoint + '.json?pageSize=1&includeCompletedTasks=true');
     check(data.meta?.page?.count === 0 && data.meta.page.hasMore === false
       && Array.isArray(data[field]) && data[field].length === 0,
-      'Task ' + id + ' has history, children or an incomplete lookup. I left it in place.');
+      'I couldn’t rule out task history or subtasks, so I left that task in place.');
   }
   await send('DELETE', taskPath(id));
   // Single-task reads can return a deleted task. Never infer success from lost access.
@@ -305,11 +305,14 @@ async function apply(get, send, plan, personId, approved) {
   let step = 'project and permission checks';
   try {
     // Freeze both sides of the move, the surviving series and both table layouts.
-    check(hash(await preview(get, a, personId, approved, plan.scope)) === hash(plan),
-      'The project or selection changed since review. Request a fresh preview.');
+    // Display wording changes across releases. Preserve the frozen IDs, field
+    // fingerprints, owner, source and destination, including old pending plans.
+    const comparable = p => hash({ ...p, title: displayName({name:p.title,id:p.input.project_id}), steps: undefined });
+    check(comparable(await preview(get, a, personId, approved, plan.scope)) === comparable(plan),
+      'Something in the project changed. I’ll need to check the selection again.');
     for (const entry of plan.moves || []) {
       const id = entry.id;
-      step = 'move of task ' + id;
+      step = 'moving tasks';
       const before = await task(get, id, a.source_project_id);
       check(stamp(before) === entry.stamp);
       await send('PUT', '/tasks/' + id + '/move.json',
@@ -319,28 +322,31 @@ async function apply(get, send, plan, personId, approved) {
       moved.push(id);
     }
     for (const entry of plan.deletions || []) {
-      step = 'cleanup of task ' + entry.id;
+      step = 'removing duplicates';
       await removeDuplicate(get, send, a, entry);
       deleted.push(entry.id);
     }
     if (a.monthly_usd) {
-      step = 'monthly budget';
+      step = 'setting up the monthly budget';
       await project(get, a.project_id, personId, true);
-      receipts.push('Verified monthly budget ' + await createBudget(get, send, a) + '.');
+      await createBudget(get, send, a);
+      receipts.push('I set up the monthly budget.');
     }
     if (plan.columns) {
-      step = 'shared Table';
+      step = 'copying the shared Table';
       await copyColumns(get, send, plan);
-      receipts.push('Verified shared Table columns and order.');
+      receipts.push('I copied the shared Table columns in the same order.');
     }
     step = null;
   } catch (error) {
     if (error instanceof ReviewError) receipts.push(error.message);
   }
-  if (a.move_task_ids) receipts.push('Verified moves ' + moved.length + ' of ' + a.move_task_ids.length + '.');
-  if (plan.deletions) receipts.push('Verified deletions ' + deleted.length + ' of ' + plan.deletions.length + '.');
-  if (step) receipts.push('Stopped at ' + step + '. Check Teamwork before retrying. No further writes attempted.');
-  return { verified: !step, moved, deleted, message: 'Project ' + a.project_id + '\n' + receipts.join('\n') };
+  if (plan.deletions && deleted.length) receipts.unshift('I deleted ' + deleted.length +
+    (deleted.length === 1 ? ' duplicate' : ' duplicates') + ' and kept the monthly tasks.');
+  if (a.move_task_ids && moved.length) receipts.unshift('I moved ' + moved.length + (moved.length === 1 ? ' task.' : ' tasks.'));
+  if (step) receipts.push('I stopped while ' + (step === 'project and permission checks' ? 'checking the project and permissions' : step) +
+    '. I couldn’t verify the rest, so I didn’t retry.');
+  return { verified: !step, moved, deleted, message: displayName({name:plan.title,id:a.project_id}) + '\n' + receipts.join(' ') };
 }
 
-module.exports = { definition, preview, apply, ReviewError };
+module.exports = { definition, preview, apply, ReviewError, displayName };
