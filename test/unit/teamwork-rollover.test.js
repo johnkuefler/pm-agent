@@ -103,13 +103,14 @@ function fixture() {
     } else throw Error('unexpected write');
     if(f.timeout)throw Error('lost response');
   }
-  const store = { update:async (key,fn) => {
+  const store = { read:async key=>clone(records.get(key)),update:async (key,fn) => {
     const value = fn(clone(records.get(key)));
-    if(value) records.set(key,clone(value));
+    if(value) {value.version=(records.get(key)?.version||0)+1; records.set(key,clone(value));}
     return {changed:!!value,value};
   }};
   const {bind} = privateDelivery({audience:async o=>[o.user],revision:()=>1,bot:()=>'UBOT'});
   const api = projectRollover({ store, get, send, approved:()=>f.approved, now:()=>f.time, bind,
+    interpret:async args=>f.classify ? f.classify(args) : {intent:'other'},
     sleep:async ms=>{f.time+=ms;},
     access:{ verifiedStaff:async()=>[{person:{id:f.person}}] },
     queue:async ({origin,args,connectionId,toolName})=>f.jobs.push({origin,args,connection_id:connectionId,tool_name:toolName}) });
@@ -274,6 +275,90 @@ test('personal, missing and incompatible views cannot replace a shared layout',a
   const f=fixture();
   f.views[2]=[{...clone(f.views[1][0]),projectId:'2'}];
   assert.match(await f.review(table),/already matches/);
+  assert.equal(f.writes.length,0);
+});
+
+test('a budget correction replaces only that field and the obsolete code never queues work',async()=>{
+  const f=fixture(), old=command(await f.review(all));
+  f.classify=()=>({intent:'revise',monthly:4500,omit:[]});
+  const next=(await f.dm('Make that $4,500 a month, exclude support')).reply;
+  assert.match(next,/4500\.00 USD/);
+  assert.match(next,/Move 13 tasks/);
+  assert.match(next,/Delete 22 duplicate/);
+  assert.match(next,/Copy the shared Table/);
+  assert.notEqual(command(next),old);
+  await f.dm(old);
+  await f.dm(command(next),{user:'U2'});
+  assert.equal(f.jobs.length,0);
+  assert.equal(f.writes.length,0);
+  await f.dm(command(next));
+  assert.equal(f.jobs.length,1);
+  assert.equal((await f.api.execute(f.jobs[0])).verified,true);
+  assert.equal(f.writes[35].body.budget.financialCapacity,450000);
+});
+
+test('draft survives approval expiry but requires fresh approval after live validation',async()=>{
+  const f=fixture(), old=command(await f.review(all));
+  f.time+=86400000;
+  await f.dm(old);
+  assert.equal(f.jobs.length,0);
+  f.classify=()=>({intent:'refresh'});
+  const refreshed=(await f.dm('Where did we leave this?')).reply;
+  assert.ok(command(refreshed));
+  f.manage=false;
+  assert.match((await f.dm('Can you refresh the review?')).reply,/rights/);
+  await f.dm(command(refreshed));
+  assert.equal(f.jobs.length,0);
+  assert.equal(f.writes.length,0);
+});
+
+test('ambiguous or invented totals revoke the earlier review, never silently restore it',async()=>{
+  for(const change of [{intent:'clarify'},{intent:'revise',monthly:999,omit:[]}]){
+    const f=fixture(),old=command(await f.review(all));
+    f.classify=()=>change;
+    assert.match((await f.dm('That total is wrong')).reply,/invalidated/);
+    f.classify=()=>({intent:'refresh'});
+    assert.equal(command((await f.dm('show me again')).reply),undefined);
+    await f.dm(old);
+    assert.equal(f.jobs.length,0);
+    f.classify=()=>({intent:'revise',monthly:4500,omit:['columns']});
+    const result=(await f.dm('4500 a month and skip the layout')).reply;
+    assert.match(result,/4500\.00/);
+    assert.doesNotMatch(result,/Copy the shared Table/);
+  }
+});
+
+test('revision cannot cross DM, approval, expiration or concurrent confirmation boundaries',async()=>{
+  const f=fixture(),old=command(await f.review(all));
+  let count=0;
+  f.classify=async()=>{count++;await f.dm(old);return {intent:'refresh'};};
+  for(const other of [{user:'U2'},{channel:'D2'},{thread_ts:'1.2'}])
+    assert.equal((await f.dm('refresh',other)).reply,undefined);
+  f.approved=false;
+  assert.equal((await f.dm('refresh')).reply,undefined);
+  f.approved=true;
+  assert.equal(count,0);
+  assert.match((await f.dm('refresh')).reply,/newer review/);
+  assert.equal(f.jobs.length,1);
+  assert.equal(f.writes.length,0);
+  const g=fixture();await g.review(all);g.time+=8*86400000;
+  g.classify=f.classify;
+  assert.equal((await g.dm('refresh')).reply,undefined);
+  assert.equal(count,1);
+});
+
+test('Teamwork custom-field aliases coalesce, conflicting settings and position collisions fail closed',async()=>{
+  const f=fixture();
+  const c=f.views[1][0].displaySettings.columns;
+  c.cf9={...c['cf-9']};
+  const plan=await f.plan(table);
+  assert.ok(plan.columns['cf-9']);
+  assert.equal(plan.columns.cf9,undefined);
+  c.cf9.enabled=true;
+  await assert.rejects(f.plan(table),/conflicting/);
+  delete c.cf9;
+  c.cf10={...c['cf-9']};
+  await assert.rejects(f.plan(table),/ambiguous/);
   assert.equal(f.writes.length,0);
 });
 
