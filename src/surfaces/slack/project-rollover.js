@@ -4,6 +4,7 @@ const { randomBytes } = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { signedActor } = require('./drive-pdfs');
+const { amendment, revise } = require('./private-review');
 const { definition, preview, apply, ReviewError } = require('../../integrations/teamwork-rollover');
 const { NATIVE_CONNECTION } = require('../../integrations/teamwork-subtask-move');
 
@@ -11,6 +12,24 @@ const jobName = 'teamwork_apply_project_rollover';
 const isRollover = job => job.connection_id === NATIVE_CONNECTION && job.tool_name === jobName;
 const stale = 'That project review is expired, already used or unavailable. Request a new preview.';
 const key = o => keyFor('rollover', [o.team, o.requester, o.channel, o.thread_ts]);
+const retention = 7 * 86400000;
+const conflict = 'A newer review or an active project job already exists. Check its status first.';
+
+// Retain the proposal independently of the short-lived, single-use approval.
+async function saveReview(store, o, plan, now, draftVersion) {
+  if (!plan.steps.length) return 'The shared Table already matches. No changes needed.';
+  const code = randomBytes(6).toString('hex');
+  const result = await store.update(key(o), p => {
+    if (draftVersion !== undefined) {
+      if (p?.state !== 'draft' || p.version !== draftVersion || p.binding !== o.binding || p.ts !== o.request_ts) return null;
+    } else if (p && p.expires > now() && (['queued','running'].includes(p.state) || Number(p.ts) >= Number(o.request_ts))) return null;
+    return { state:'review',code,plan,ts:o.request_ts,binding:o.binding,approveUntil:now()+900000,expires:now()+retention };
+  });
+  if (!result.changed) return conflict;
+  return ['Review for ' + plan.title + ' (' + plan.input.project_id + ')', ...plan.steps,
+    'Nothing in this review has run. Within 15 minutes reply here with `Confirm rollover ' + code +
+    '` or `Cancel rollover ' + code + '`. For a fresh review, ask me to refresh it.'].join('\n');
+}
 
 // A cleanup checks several related resources per task. Leave room under the shared
 // provider quota, retry throttled reads once, and never replay a write.
@@ -42,7 +61,8 @@ function pacedClient(get, send, signal, now, sleep) {
   };
 }
 
-function projectRollover({ access, store, get, send, approved, bind, queue, now = Date.now, sleep = wait }) {
+function projectRollover({ access, store, get, send, approved, bind, queue, now = Date.now, sleep = wait,
+  interpret=amendment, financial=()=>false }) {
   const turns = new WeakMap();
   async function member(o) {
     const users = await access.verifiedStaff([o.requester], o.team);
@@ -56,14 +76,14 @@ function projectRollover({ access, store, get, send, approved, bind, queue, now 
     const match = /^(Confirm|Cancel) rollover ([a-f0-9]{12})$/i.exec((e.text || '').trim());
     if (!match) {
       turns.set(source, { origin });
-      return;
+      return continueReview(e, source, origin);
     }
     try {
       const o = await bind(origin, source);
       const cancel = match[1].toLowerCase() === 'cancel';
       const claim = await store.update(key(o), p => p?.state === 'review' && p.code === match[2].toLowerCase()
-        && p.binding === o.binding && p.expires > now() && Number(o.request_ts) > Number(p.ts)
-        ? { ...p, state: cancel ? 'cancelled' : 'queued', confirmation: o.request_ts } : null);
+        && p.binding === o.binding && p.expires > now() && (cancel || (p.approveUntil ?? p.expires) > now()) && Number(o.request_ts) > Number(p.ts)
+        ? { ...p, state: cancel ? 'cancelled' : 'queued', confirmation: o.request_ts, expires:now()+900000 } : null);
       if (!claim.changed) return stale;
       if (cancel) return 'Cancelled. No project changes queued.';
       await queue({ origin: o, connectionId: NATIVE_CONNECTION, toolName: jobName,
@@ -74,19 +94,41 @@ function projectRollover({ access, store, get, send, approved, bind, queue, now 
     }
   }
 
-  async function prepare(ctx, source, input, request) {
+  async function continueReview(e, source, origin) {
+    const k=key({...origin,team:source.source_snapshot.team_id});
+    const p=await store.read(k).catch(()=>null);
+    if (!p || !['review','draft'].includes(p.state) || p.expires<=now() || Number(e.ts)<=Number(p.ts)
+      || !e.text || e.text.length>1800) return;
+    try {
+      const o=await bind(origin,source);
+      if(o.binding!==p.binding || (p.plan.input.monthly_usd && !approved(o.requester)))return;
+      const change=await interpret({text:e.text,input:p.plan.input,title:p.plan.title}).catch(()=>({intent:'clarify'}));
+      if(change.intent==='other')return;
+      const input=change.intent==='refresh' && !p.needsClarification && change.monthly==null && !change.omit?.length ? p.plan.input :
+        change.intent==='revise' ? revise(p.plan.input,change,e.text) : null;
+      // Revoke the old approval before doing slower reads. A racing confirmation
+      // or newer correction wins only by claiming this exact state first.
+      const draft=await store.update(k,current=>current?.version===p.version && current.binding===o.binding
+        && current.state===p.state && current.expires>now() ? {
+          state:change.intent==='hold'?'cancelled':'draft',ts:o.request_ts,binding:o.binding,
+          plan:{title:p.plan.title,input:input||p.plan.input},needsClarification:!input,expires:now()+retention
+        }:null);
+      if(!draft.changed)return conflict;
+      if(change.intent==='hold')return 'I’ve withdrawn that rollover review. Nothing was queued.';
+      if(!input)return 'I’ve invalidated the old approval. What exactly should change in the rollover? I can revise the monthly total or leave out a whole section.';
+      return prepare({origin},source,input,{signal:AbortSignal.timeout(45000)},draft.value.version);
+    }catch{
+      return 'I couldn’t check the pending rollover. Nothing was queued. Please ask me to refresh the review before confirming.';
+    }
+  }
+
+  async function prepare(ctx, source, input, request, draftVersion) {
     try {
       const o = await bind(ctx.origin, source);
       const plan = await preview(path => get(path, request), input, await member(o), approved(o.requester));
-      if (!plan.steps.length) return 'The shared Table already matches. No changes needed.';
-      const code = randomBytes(6).toString('hex');
-      const result = await store.update(key(o), p => p && p.expires > now()
-        && (p.state === 'queued' || p.state === 'running' || Number(p.ts) >= Number(o.request_ts))
-        ? null : { state: 'review', code, plan, ts: o.request_ts, binding: o.binding, expires: now() + 900000 });
-      if (!result.changed) return 'A newer review or an active project job already exists. Check its status first.';
-      return ['Review for ' + plan.title + ' (' + input.project_id + ')', ...plan.steps,
-        'Nothing in this review has run. Within 15 minutes reply here with `Confirm rollover ' + code +
-        '` or `Cancel rollover ' + code + '`.'].join('\n');
+      if ((await bind(ctx.origin,source)).binding!==o.binding ||
+          ((input.monthly_usd || financial([plan.title,...plan.steps].join('\n'))) && !approved(o.requester))) return stale;
+      return await saveReview(store,o,plan,now,draftVersion);
     } catch (error) {
       return error instanceof ReviewError ? error.message : 'I couldn’t verify the project review. No rollover queued.';
     }
@@ -132,4 +174,4 @@ function projectRollover({ access, store, get, send, approved, bind, queue, now 
   return { inbound, attach, execute, review: source => turns.get(source)?.review };
 }
 
-module.exports = { projectRollover, isRollover };
+module.exports = { projectRollover, isRollover, saveReview };

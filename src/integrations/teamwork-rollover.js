@@ -121,8 +121,17 @@ async function columns(get, id) {
   const rows = Object.entries(v.displaySettings?.columns || {});
   check(rows.length > 0 && rows.every(([key, c]) => /^[a-zA-Z][\w-]{0,60}$/.test(key)
     && typeof c?.enabled === 'boolean' && /^\d{1,4}$/.test(String(c.position))));
-  const result = Object.fromEntries(rows.map(([k, c]) => [k, { enabled: c.enabled, position: Number(c.position) }]));
-  check(result.name?.enabled && new Set(rows.map(([k]) => result[k].position)).size === rows.length);
+  // Teamwork can return both cf123 and cf-123 for the same hidden field.
+  // Only coalesce identical settings. A real collision still blocks the copy.
+  const result = Object.create(null);
+  for (const [raw, c] of rows) {
+    const key=raw.replace(/^cf(\d+)$/, 'cf-$1');
+    const setting={enabled:c.enabled, position:Number(c.position)};
+    check(!result[key] || hash(result[key])===hash(setting),'The shared Table has conflicting settings for one field.');
+    result[key]=setting;
+  }
+  check(result.name?.enabled && new Set(Object.values(result).map(c=>c.position)).size === Object.keys(result).length,
+    'The shared Table has an ambiguous column order. I haven’t copied it.');
   return result;
 }
 

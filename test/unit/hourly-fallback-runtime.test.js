@@ -97,6 +97,15 @@ test('hourly missed-mention recovery yields to a current live interaction', asyn
   assert.equal(handled, false);
 });
 
+test('an upload is not resolved by a Slack receipt or a list of outstanding work', async()=>{
+  const task={id:'attachment',metadata:{attachment_count:1}};
+  const writes=new Set(['nora_reply_to_task_origin']);
+  const {executors}=__test.nativeHourlyTaskToolset(task,writes);
+  assert.match((await executors.nora_complete_local_task({summary:'Sent reply'})).error,/Unresolved/);
+  writes.add('some_write');
+  assert.match((await executors.nora_complete_local_task({summary:'Sent reply',open_items:['Read file']})).error,/Unresolved/);
+});
+
 test('native hourly tools cannot complete a task without a successful preceding action', async () => {
   const successful = new Set();
   const task = { id: 'task-safe', status: 'pending', action: 'Draft the update',

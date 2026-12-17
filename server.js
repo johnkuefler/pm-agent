@@ -2565,7 +2565,7 @@ const { videoNotes, isVideo } = require('./src/surfaces/slack/video-note');
 const trainingBrowser = require('./src/runtime/browser-bridge').browserBridge(server);
 const {timeBilling} = collaboration;
 const rollover = require('./src/surfaces/slack/project-rollover').projectRollover({ access: collaboration.access, store: collaboration.store,
-  get: twApiGet, send: twApiSend, approved: isFinancialApproved, bind: bindJobOrigin, queue: enqueueDeferredJob });
+  get: twApiGet, send: twApiSend, approved: isFinancialApproved, financial:containsFinancialContent, bind: bindJobOrigin, queue: enqueueDeferredJob });
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
   access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
 require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
@@ -3171,24 +3171,29 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
       if (failurePost.data.ts) responseTimestamps.push(failurePost.data.ts);
     }
     await slackConversationAudit.mark(auditInteractionId, {
-      handling_status: responseTexts.length ? 'delivered' : 'failed',
+      handling_status: failurePost?.data?.ok ? 'needs_input' : 'failed',
       response_kind: 'file_intake',
       response_text: responseTexts.join('\n'),
       response_slack_timestamps: responseTimestamps,
       responded: responseTexts.length > 0,
-      error: responseTexts.length ? null : reasons || 'Slack file intake failed',
+      error: 'Slack file intake failed',
       metadata: { saved_file_count: 0, failed_file_count: failedFiles.length },
     });
     return;
   }
 
-  const filed = await slackPdfFiling.intake({
+  const {screenshot,rememberImage}=require('./src/surfaces/slack/screenshot');
+  const imageReview = await screenshot({
+    event,source:sourceAttestation,files:savedFiles,failed:failedFiles,directory:getInboxDir(),history:db.listSlackConversationAudit,
+    bind:bindJobOrigin,authorized:authorizedJob,approved:isFinancialApproved,financial:containsFinancialContent,access:collaboration.access,get:twApiGet });
+  const filed = imageReview?.text || await slackPdfFiling.intake({
     event, files: savedFiles, failed: failedFiles, source: sourceAttestation,
   });
   if (filed) {
-    const delivery = await postSlackMessageReceipt(channel, filed);
-    await slackConversationAudit.mark(auditInteractionId, { handling_status: delivery.ok ? 'delivered' : 'failed',
-      response_kind: 'file_intake', response_text: filed, responded: delivery.ok,
+    const delivery = await postSlackMessageReceipt(channel, filed, imageReview ? event.thread_ts : undefined);
+    if(delivery.ok && imageReview)rememberImage(imageReview,event,slackSessions,slackSessionTouched,SLACK_SESSION_STALE_MS);
+    await slackConversationAudit.mark(auditInteractionId, { handling_status: !delivery.ok ? 'failed' : imageReview && !imageReview.answered ? 'needs_input' : 'delivered',
+      response_kind: imageReview?'image_review':'file_intake', response_text: filed, responded: delivery.ok,
       response_slack_timestamps: [...responseTimestamps, ...(delivery.ok && delivery.ts ? [delivery.ts] : [])] });
     return;
   }
@@ -3226,6 +3231,7 @@ async function handleSlackFiles(event, channel, user, threadTs, queryText, sourc
     source_thread_ts: threadTs,
     source_external_id: event.ts,
     source_attestation: sourceAttestation,
+    metadata: { attachment_count:savedFiles.length },
     context: `[Slack file upload]\nUser said: ${queryText || '(no text — file only)'}\nFiles: ${savedFiles.map(f => f.filename).join(', ')}`
   });
 
@@ -5103,6 +5109,9 @@ function nativeHourlyTaskToolset(task, successfulActions, delivery = null) {
   tools.push(completeDefinition);
   writeToolNames.add(completeDefinition.name);
   executors[completeDefinition.name] = async ({ summary, deliverables, open_items }, options = {}) => {
+    if (open_items?.length || (task.metadata?.attachment_count && ![...successfulActions].some(name=>name!=='nora_reply_to_task_origin'))) {
+      return { error: 'Unresolved work remains. A Slack reply alone does not verify the attachment outcome.' };
+    }
     if (!successfulActions.size) {
       return { error: 'Completion refused: no successful external or delivery action is recorded in this run.' };
     }

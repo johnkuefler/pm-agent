@@ -96,8 +96,12 @@ async function projectReview({source,text,history,decision,access,pm,get,financi
         throw error;
       }))return;
       const {project:p}=await read('/projects/api/v3/projects/'+id+'.json');
-      if(String(p?.id)!==id || !p.name || financial(p.name) || /[<>\r\n@]|https?:/i.test(p.name))return;
-      return {id,name:p.name.slice(0,150),url:new URL('/app/projects/'+id,process.env.TEAMWORK_BASE_URL).href};
+      if(String(p?.id)!==id || !p.name || /[<>\r\n@]|https?:/i.test(p.name))return;
+      // A title can trip financial screening even when a member supplies
+      // the exact link. Withhold the title, not the verified task counts.
+      const restricted=financial(p.name);
+      if(restricted && !linked)return;
+      return {id,name:restricted?'the linked project':p.name.slice(0,150),url:new URL('/app/projects/'+id,process.env.TEAMWORK_BASE_URL).href};
     }));
     const projects=allowed.filter(Boolean);
     if(!projects.length)return {fallback:unavailable};

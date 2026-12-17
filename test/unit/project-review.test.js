@@ -41,8 +41,21 @@ function fixture() {
   };
   const review=(extra={})=>projectReview({source:signed(text),text,access,get,financial,
     decision:{focus:'last'},history:history(['Earlier news','Old answer',ask,'Which one?',text]),now:new Date('2026-12-15T15:00:00Z'),...extra});
-  return {state,paths,review};
+  return {state,paths,review,projects};
 }
+test('a flagged linked project title is redacted without reporting a false membership denial',async()=>{
+  for(const title of ['Website Retainer 2027','Website budget $1000']){
+    const {projects,state,review}=fixture();
+    projects[0].name=title;
+    const financial=s=>s.includes(title);
+    const r=await review({financial});
+    assert.equal(r.evidence.sharedOpen,2);
+    assert.equal(r.message.content.includes(title),false);
+    state.member=false;
+    assert.equal(await r.valid(),false);
+    assert.equal((await review({financial})).fallback,unavailable);
+  }
+});
 test('read-only perspective preserves the request, never an unrelated conversation or private list',async()=>{
   const {review,paths,state}=fixture();
   const r=await review();
