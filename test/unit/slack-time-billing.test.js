@@ -7,7 +7,7 @@ const {verifySlackRequest} = require('../../src/runtime/source-attestation');
 const {timeBilling} = require('../../src/surfaces/slack/time-billing');
 
 const all = {project_id:8,scope:'project',billable:true};
-function fixture() {
+function fixture(options={}) {
   const logs = [1,2,3].map(id=>({id,projectId:8,userId:id===2?20:10,minutes:20,updatedAt:'1',isLocked:false,
     deleted:false,verified:false,projectBillingInvoiceId:null,projectBillingInvoice:null,
     isBillable:id===3,billable:id===3,description:'private',costRate:42}));
@@ -20,6 +20,14 @@ function fixture() {
     return {changed:!!value,value};
   }};
   const get = async url=>{
+    if (url.includes('/projects/9/people/')) {
+      const id=Number(url.match(/people\/(\d+)/)[1]);
+      return {person:{id,firstName:'Taylor',lastName:'Test',timezone:'America/Chicago'},
+        included:{projectPermissions:{[id]:{projectAdministrator:state.admin,...state.permissions,...state.destination}}}};
+    }
+    if(url.endsWith('/projects/9.json'))return {project:{id:9,status:'active',name:'Opportunity',timelogRequiresTask:!!state.needsTask}};
+    if(url.endsWith('/tasks/44.json'))return {task:{id:44,name:'Intake',status:'new',isPrivate:false,tasklist:{id:51,meta:{projectId:9}},...state.task}};
+    if(url.endsWith('/tasklists/51.json'))return {tasklist:{id:51,projectId:9,status:'new',isPrivate:false,...state.list}};
     if (url.includes('/people/')) return {person:{id:state.id,isAdmin:state.site===true},
       included:{projectPermissions:{[state.id]:{projectAdministrator:state.admin,...state.permissions}}}};
     if (url.endsWith('/projects/8.json')) return {project:{name:'Learn',id:8,status:'active'}};
@@ -38,7 +46,8 @@ function fixture() {
     if (state.conflict) throw {response:{data:{errors:[{code:'TIME_APPROVAL_APPROVED'}]}}};
     const t=logs.find(t=>url==='/projects/api/v3/time/'+t.id+'.json');
     if (t.id===state.ignore) return;
-    t.billable=t.isBillable=body.timelog.isBillable;
+    if(body.timelog.projectId)Object.assign(t,body.timelog,state.after);
+    else t.billable=t.isBillable=body.timelog.isBillable;
     if (state.timeout) throw Error('timeout');
   };
   state.notices=[]; state.posts=[];
@@ -48,7 +57,7 @@ function fixture() {
       if(state.fail)throw Error('unavailable');
       state.notices.push(payload);
     },post:async(ctx,text)=>state.posts.push(text),now:()=>state.time,financial:()=>false,
-    access:{verifiedStaff:async()=>state.id?[{person:{id:state.id}}]:null}});
+    access:{verifiedStaff:async()=>state.id?[{person:{id:state.id}}]:null}, ...options});
   let n=0;
   async function dm(text,override={},tamper=false) {
     const event={type:'message',channel_type:'im',channel:'D1',user:'U1',ts:'1783960200.'+(100+n++),text,...override};
@@ -61,8 +70,8 @@ function fixture() {
     const result=await api.inbound(tamper?{...event,text:'edited'}:event,source);
     const defs=[],exec={};
     api.attach(defs,exec,source);
-    return {result,defs,async propose(input) {
-      await exec.teamwork_preview_time_billing(input);
+    return {result,defs,async propose(input,tool='teamwork_preview_time_billing') {
+      await exec[tool](input);
       const text=api.review(source);
       if(text) state.last={text,user:'UNORA',ts:String(Number(event.ts)+0.0001)};
       return text;
@@ -245,4 +254,122 @@ test('time changes need no codes in DMs and still accept copied legacy commands'
   f.last.text='Should I schedule the meeting?';
   await f.confirm('yes');
   assert.equal(f.writes.length,0);
+});
+
+const move={source_project_id:8,target_project_id:9,person_id:20,dates:['2026-12-09','2026-12-10']};
+const moveRequest='<https://example.teamwork.com/app/projects/8/time|source> Move Taylor’s time for Dec 9 and 10 to Opportunity';
+function moving(options){
+  const f=fixture(options);
+  f.logs.forEach((row,i)=>Object.assign(row,{taskId:12,timeLogged:'2026-12-'+['09','10','11'][i]+'T01:00:00Z',userId:20}));
+  f.logs.push({...f.logs[1],id:4,userId:10});
+  f.move=async(a={},text=moveRequest,o={})=>(await f.dm(text,o)).propose({...move,...a},'teamwork_preview_time_move');
+  return f;
+}
+test('project links on a new request prevent unrelated billing or move reviews',async()=>{
+  const f=moving();
+  const text=moveRequest.replace('/8/','/99/');
+  assert.match(await (await f.dm(text)).propose(all),/don’t match/);
+  assert.match(await f.move({},text),/don’t match/);
+  assert.equal(f.writes.length,0);
+});
+test('time transfer selects local days and person across pages, preserving billable and non-billable entries',async()=>{
+  const f=moving();
+  const review=await f.move();
+  assert.match(review,/2 time entries.*Taylor Test.*Learn.*Opportunity/);
+  assert.match(review,/12-09 \(20 min\), 2026-12-10 \(20 min\)/);
+  assert.match(review,/original task links/);
+  assert.doesNotMatch(review,/private|costRate/);
+  assert.equal(f.writes.length,0);
+  assert.match(await f.confirm('yes'),/verified 2 of 2/);
+  assert.deepEqual(f.writes,[2,3].map(id=>({method:'patch',url:'/projects/api/v3/time/'+id+'.json',body:{timelog:{projectId:9,taskId:0}}})));
+  await f.confirm('yes');
+  assert.equal(f.writes.length,2);
+});
+test('time move requires precise scope and rejects missing access, partial pages, invalid days or widened selection',async()=>{
+  const f=moving();
+  for(const a of [{mine:true},{person_id:null},{target_project_id:8},{target_project_id:0},{dates:[]},{dates:['2026-02-29']},
+    {dates:undefined},{all_dates:true},{end_date:'2026-12-09'},{scope:'project'},{dates:undefined,entry_ids:[4]}])
+    assert.equal(f.code(await f.move(a)),undefined);
+  for(const patch of [{partial:true},{admin:false},{destination:{canAccess:false}},{destination:{projectAdministrator:false}},{id:null}]){
+    const g=Object.assign(moving(),patch);
+    assert.equal(g.code(await g.move()),undefined);
+  }
+  assert.equal(f.writes.length,0);
+});
+test('own time supports dates, explicit selection, all dates and a range without project admin',async()=>{
+  for(const sel of [{dates:move.dates},{entry_ids:[4]},{all_dates:true},{start_date:'2026-12-09',end_date:'2026-12-09'}]){
+    const f=moving(); f.admin=false;
+    assert.match(await f.move({person_id:undefined,mine:true,dates:undefined,...sel}),/1 time entry/);
+    assert.match(await f.confirm('go ahead'),/verified 1 of 1/);
+    assert.equal(f.writes[0].url,'/projects/api/v3/time/4.json');
+  }
+});
+test('time transfers revalidate the target, owner and exact records after the private review',async()=>{
+  for(const patch of [{destination:{addTime:false}},{destination:{projectAdministrator:false}},{admin:false},{id:11},{time:600001},{needsTask:true}]){
+    const f=moving();
+    await f.move();
+    Object.assign(f,patch);
+    await f.confirm('yes');
+    assert.equal(f.writes.length,0);
+  }
+  const f=moving();
+  f.logs[1].projectBillingInvoiceId=3;
+  assert.match(await f.move(),/1 protected/);
+  f.logs[2].updatedAt='2';
+  assert.match(await f.confirm('yes'),/skipped 1/);
+  assert.equal(f.writes.length,0);
+});
+test('time move can target a verified task, never a private, mismatched or missing one',async()=>{
+  const f=moving(); f.needsTask=true;
+  assert.match(await f.move(),/requires a task/);
+  for(const patch of [{task:{isPrivate:true}},{task:{isPrivate:1}},{task:{isPrivate:null}},
+    {task:{tasklist:{id:51,meta:{projectId:8}}}},{task:{},list:{isPrivate:true}},{list:{status:'closed'}}]){
+    Object.assign(f,patch);
+    assert.equal(f.code(await f.move({target_task_id:44})),undefined);
+  }
+  f.list={};
+  f.task={isPrivate:0};
+  assert.match(await f.move({target_task_id:44}),/on task Intake/);
+  assert.match(await f.confirm('yes'),/verified 2 of 2/);
+  assert.equal(f.writes[0].body.timelog.taskId,44);
+});
+test('moves report partial failures, approval blocks, changed billing and uncertain responses without retry',async()=>{
+  for(const [patch,result] of [[{timeout:true},/verified 2 of 2/],[{ignore:2},/verified 1 of 2/],
+    [{conflict:true},/blocked 2/],[{after:{isBillable:false,billable:false}},/couldn’t verify 1/],[{after:{taskId:12}},/couldn’t verify 2/]]){
+    const f=Object.assign(moving(),patch);
+    await f.move();
+    assert.match(await f.confirm('yes'),result);
+    assert.equal(f.writes.length,2);
+  }
+});
+test('a time move never consumes another conversation’s yes or a superseded review',async()=>{
+  const f=moving();
+  const old=f.code(await f.move());
+  await f.preview();
+  await f.confirm(old);
+  await f.move();
+  f.last.text='Different question?';
+  await f.confirm('yes');
+  assert.equal(f.writes.length,0);
+});
+test('channel transfer details stay private and only the original requester can confirm',async()=>{
+  const f=moving();
+  const reply=await f.move({},'<@UNORA> '+moveRequest,mention);
+  assert.doesNotMatch(reply,/Learn|Taylor|Opportunity/);
+  const notice=f.notices[0];
+  assert.match(notice.text,/Taylor/);
+  const payload={actions:[{...notice.blocks[1].elements[0],action_ts:'1783960201.2100'}],channel:{id:'C1'},team:{id:'T1'},user:{id:'U2'}};
+  await f.button(payload);
+  assert.equal(f.writes.length,0);
+  payload.user.id='U1';
+  await Promise.all([f.button(payload),f.button(payload)]);
+  assert.equal(f.writes.length,2);
+  assert.equal(f.posts.length,1);
+  assert.doesNotMatch(f.posts[0],/Learn|Taylor|Opportunity/);
+});
+test('sensitive project names fall back to a verified project reference',async()=>{
+  const f=moving({financial:s=>s.includes('Learn')});
+  const reply=await f.move();
+  assert.doesNotMatch(reply,/Learn/);
+  assert.match(reply,/project 8/);
 });

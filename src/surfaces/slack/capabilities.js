@@ -17,6 +17,7 @@ function slackCapabilities({teamwork,calendar,video,filing}) {
   ].filter(([name])=>names.has(name)).map(([,description])=>description);
   const facts=[
     actions.length && 'In Teamwork you can '+actions.join(', '),
+    names.has('teamwork_find_projects') && 'You can move time entries between Teamwork projects or change their billability after a private review and requester confirmation',
     calendar?.handle && 'In a staff DM with a connected calendar you can find openings and book, move or cancel meetings',
     video?.request && 'In a verified staff DM you can prepare narrated tutorial videos',
     filing?.followup && 'In a DM you can file an attached PDF in an authorized Drive folder'
