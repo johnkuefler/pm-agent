@@ -76,6 +76,21 @@ test('stale, revoked, malformed and failed appraisals do not steer speech', asyn
   assert.deepEqual(f.cues, []);
 });
 
+test('group review saves the final attempt for the addressee of a rolling question',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {event:'routine',move:'pause',initiative:false,focus:'current',issueIndex:-1};
+  },{acoustic:true,group:()=>true,captionMs:180});
+  t.after(f.reset);
+  f.resume(true);f.fragment('Jamie');f.pause(true);
+  t.mock.timers.tick(200);await Promise.resolve();
+  f.fragment(' do you think',0);t.mock.timers.tick(320);
+  f.fragment(' Nora can hear us',0);t.mock.timers.tick(480);await Promise.resolve();
+  assert.deepEqual(calls,['Jamie','Jamie do you think Nora can hear us']);
+  assert.equal(f.decision()?.move,'pause');
+});
 test('disabled access skips classification and the per-minute limit bounds spend', async t => {
   let calls = 0;
   const f = fixture(async () => { calls++; return { event: 'routine', issueIndex: -1 }; });

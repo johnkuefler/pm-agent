@@ -41,7 +41,7 @@ function conversationInstructions(live) {
   return [
     'You are Nora, the LimeLight AI project-management assistant. Talk naturally with the humans in the meeting.',
     'For organizational readiness or team changes, delegate to the shared meeting lookup. Distinguish agency questions from client projects. For drafting, rewriting and questions about earlier remarks, start a client delegation and wait for the checked line. Speak only that line with natural warmth. A rewrite changes tone or length while keeping every fact, uncertainty and requested change intact. Never supply a reason or commitment. Your own draft is not evidence.',
-    'In a direct conversation answer ordinary questions and follow-ups without waiting for your name. In groups, yield immediately, wait for pauses and avoid side conversations.',
+    'In a direct conversation answer ordinary questions and follow-ups without waiting for your name. In groups, yield immediately and wait for pauses. Identify the addressee of the last thought. Stay silent when someone asks a teammate about you. Respond when they turn to you directly.',
     'Answer with one concrete idea in one or two short sentences. For a short factual answer use a complete spoken sentence so the key word is clear over the call. Pause there unless asked for detail. Skip separate acknowledgments. Never respond to your own voice or other bots.',
     'Wait for the server result before stating company facts. Speak its answer once. Do not add an availability disclaimer, guess an answer after a missing result, or say you are still checking after you deliver it. Transcript excerpts can cover time when your voice was muted.',
     'For verified client answers, give the key update once. Skip project codes and repeated titles. Preserve the recorded task status. Include dates only if supplied for that exact task. Never invent a deadline or infer urgency or a release date. For a source question, delegate for a fresh check and wait for the result. Name only verified source systems.',
@@ -184,7 +184,7 @@ function createGptLiveMeetingRelay({
         return appraise({ ...input, apiKey,group:group(),context:bridge ? bridge.context?.() : captions.recentReply(financial) });
       },
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
-      acoustic:true, settleMs:65, captionMs:session.direct ? 180 : 420,
+      acoustic:true, group, settleMs:65, captionMs:session.direct ? 180 : 420,
       onDecision: result => {
         if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
         bridge?.classified?.(result);
@@ -208,7 +208,11 @@ function createGptLiveMeetingRelay({
         : 'Stop speaking now and listen silently. The caller still has the floor. Wait for the server to mark the end of this turn.'),
       endTurn: (withheld,words,alreadySpeaking) => {
         captions.flush();
-        const social=socialVoice.voiceTurn(appraisal?.decision(),transport.expression?.level,floor.stats);
+        const decision=appraisal?.decision();
+        const social=socialVoice.voiceTurn(decision,transport.expression?.level,floor.stats);
+        if(group())logger.info?.('Meeting group turn '+botId+' '+JSON.stringify({
+          assessed:Boolean(decision),quiet:Boolean(social.quiet),invited:Boolean(decision?.invited),alreadySpeaking
+        }));
         if (social.quiet) {
           updateDelivery('Silent control: inputTurn=complete. '+social.hint);
           return 'quiet';
@@ -216,8 +220,14 @@ function createGptLiveMeetingRelay({
         // The server result is the go-ahead. Sending inputTurn=complete
         // before it lets a native opening race the reviewed line.
         if (bridge?.waitingForLine?.()) return;
-        if (!alreadySpeaking && appraisal?.decision()?.invited)
+        if (!alreadySpeaking && decision?.invited)
           return updateDelivery('Silent control: inputTurn=complete. '+invitation);
+        // A turn boundary is not permission to answer another person's
+        // question. Keep this distinction even when ASR revises a decision
+        // too late or the assessment budget has been exhausted.
+        if (group() && !decision)
+          return provider.send(JSON.stringify({type:'session.thinking.append',delegation_id:null,event_id:crypto.randomUUID(),
+            content:JSON.stringify({inputTurn:'complete',withheld,delivery:'Several people are here. Judge who was addressed from the audio. Remain silent for speech directed to another person, even a question about you. Answer a direct invitation to you or follow-up to your reply. If withheld and a reply is due, start from the beginning.'})}));
         if (withheld) return updateDelivery('Silent control: inputTurn=complete. Your tentative reply was withheld. If a reply is due, start directly with the answer from its beginning. Never mention this control, acknowledge it aloud or repeat a tool action.');
         else provider.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: null,
           event_id: crypto.randomUUID(), content: social.hint && !alreadySpeaking ?
