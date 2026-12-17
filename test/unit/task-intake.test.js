@@ -209,12 +209,15 @@ test('batch plan cannot bypass required task schedule fields', async () => {
   assert.equal(touchedProvider, false);
 });
 
-test('alternate Teamwork creates are removed without changing other connector tools', () => {
+test('alternate Teamwork creates and direct time edits cannot bypass review or affect other connectors', () => {
   const inventory = [
     { name: 'mcp1', connection: 'Teamwork', tool: 'twprojects-create_task' },
     { name: 'mcp2', connection: 'Teamwork', tool: 'twprojects-create_tasks' },
     { name: 'mcp3', connection: 'Teamwork', tool: 'twprojects-list_tasks' },
     { name: 'mcp4', connection: 'Other', tool: 'create_task' },
+    { name: 'mcp5', connection: 'Teamwork', tool: 'twprojects-move_timelogs' },
+    { name: 'mcp6', connection: 'Teamwork', tool: 'twprojects-update_timelog' },
+    { name: 'mcp7', connection: 'Teamwork', tool: 'twprojects-set_timelogs_billable' },
   ];
   const bindings = { inventory, claudeTools: inventory.map(t => ({ name: t.name })),
     executors: Object.fromEntries(inventory.map(t => [t.name, () => {}])),
@@ -223,7 +226,7 @@ test('alternate Teamwork creates are removed without changing other connector to
   assert.deepEqual(result.claudeTools.map(t => t.name), ['mcp3', 'mcp4']);
   assert.deepEqual(Object.keys(result.executors), ['mcp3', 'mcp4']);
   assert.deepEqual(Object.keys(result.meta), ['mcp3', 'mcp4']);
-  assert.equal(bindings.inventory.length, 4);
+  assert.equal(bindings.inventory.length, 7);
 });
 
 test('task schedule updates validate dates and report only values read back from Teamwork', async () => {

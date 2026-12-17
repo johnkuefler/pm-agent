@@ -17,10 +17,10 @@ const TTL = 7 * 24 * 60 * 60 * 1000;
 const scope = (channel, thread, user) => `task-intake:${channel}:${thread || 'dm'}:${user}`;
 
 function taskRequestBindings(bindings) {
-  // Alternate Teamwork create tools must not bypass the native schedule and readback checks.
+  // Alternate Teamwork tools must not bypass native schedule, time review and readback checks.
   const blocked = new Set(bindings.inventory.filter(item =>
     /teamwork|twprojects/i.test(`${item.connection} ${item.tool}`)
-    && /(?:create|clone)[_-]tasks?$/i.test(item.tool)).map(item => item.name));
+    && /(?:(?:create|clone)[_-]tasks?|(?:move|update)[_-]time[_-]?(?:logs?|entries|entry)|set[_-]timelogs[_-]billable)$/i.test(item.tool)).map(item => item.name));
   return { ...bindings, claudeTools: bindings.claudeTools.filter(t => !blocked.has(t.name)),
     inventory: bindings.inventory.filter(t => !blocked.has(t.name)),
     executors: Object.fromEntries(Object.entries(bindings.executors).filter(([name]) => !blocked.has(name))),

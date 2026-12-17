@@ -5,6 +5,7 @@ const {randomBytes} = require('node:crypto');
 const {keyFor} = require('../../runtime/collaboration-store');
 const attestation = require('../../runtime/source-attestation');
 const {signedActor} = require('./drive-pdfs');
+const {definition:moveTool,timeMoves} = require('./time-moves');
 
 const definition = {
   name: 'teamwork_preview_time_billing',
@@ -27,6 +28,7 @@ function editable(t) {
 
 function timeBilling({access,store,get,send,financial,slack,post,botId,history,thread,now=Date.now}) {
   const turns = new WeakMap();
+  const moves = timeMoves({get,send,authorize,list,editable,stamp,financial});
   async function authorize({user,team}, project, scope) {
     const [member] = await access.verifiedStaff([user],team) || [];
     const id = member?.person.id;
@@ -60,7 +62,15 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,history,t
     return logs;
   }
 
-  async function preview(ctx,input) {
+  async function preview(ctx,input,move) {
+    // A prior conversation cannot substitute a different project for a signed Slack link.
+    const projects=move?[input.source_project_id,input.target_project_id]:[input.project_id];
+    if(ctx.links.some(id=>!projects.includes(id)))
+      return 'The projects don’t match your Teamwork link. Please confirm the source and destination. Nothing changed.';
+    if(move){
+      const plan=await moves.preview(ctx,input);
+      return typeof plan==='string'?plan:save(ctx,plan);
+    }
     const {project_id:project,scope,billable,entry_ids:ids=[]} = input;
     if (!positive(project) || !['mine','project','entries'].includes(scope) || typeof billable!=='boolean' ||
         !Array.isArray(ids) || (scope==='entries')!==Boolean(ids.length) || !ids.every(positive) ||
@@ -84,18 +94,22 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,history,t
     const summary = target+'\n'+range+'. '+already+' already '+label(billable)+'. '+skipped+' protected or unverifiable.';
     if (!changes.length) return summary+' No changes needed or available.';
     if (changes.length>100) return summary+' I found '+changes.length+' changes. Which group of up to 100 should I start with?';
-    const code = randomBytes(6).toString('hex');
     const bulk = scope==='project' && auth.siteAdmin && !skipped;
     const question = summary+'\nI can mark '+changes.length+' time '+(changes.length===1?'entry':'entries')+' '+label(billable)+
       '. '+(bulk?'This includes all matching uninvoiced entries, including approved weeks. ':'')+
       (ctx.shared?'Use the button below to confirm.':'Should I go ahead?');
-    const plan = {project,scope,billable,bulk,person:auth.id,code,expires:now()+600000,target,question,thread:ctx.thread,
-      entries:changes.map(t=>({id:t.id,stamp:stamp(t)}))};
+    return save(ctx,{project,scope,billable,bulk,person:auth.id,target,question,
+      entries:changes.map(t=>({id:t.id,stamp:stamp(t)}))});
+  }
+  async function save(ctx,review) {
+    const code=randomBytes(6).toString('hex');
+    const plan={...review,code,expires:now()+600000,thread:ctx.thread};
     if (!(await store.update(ctx.key,prev=>Number(prev?.ts)>=Number(ctx.ts) ? null : {...plan,ts:ctx.ts})).changed) return stale;
     ctx.code = code;
-    return question;
+    return plan.question;
   }
   async function apply(ctx,plan) {
+    if(plan.move)return moves.apply(ctx,plan);
     const {project,scope,billable,person,entries} = plan;
     const auth = await authorize(ctx,project,scope);
     if (auth.id!==person || (plan.bulk && !auth.siteAdmin)) return {text:unavailable};
@@ -154,8 +168,8 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,history,t
     await slack('chat.postEphemeral',payload);
   }
 
-  async function prepare(ctx,input) {
-    const review = await preview(ctx,input).catch(()=>unavailable);
+  async function prepare(ctx,input,move) {
+    const review = await preview(ctx,input,move).catch(()=>unavailable);
     if (!ctx.shared) return review;
     const code = ctx.code;
     try {
@@ -198,6 +212,7 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,history,t
     const ctx = context(source.source_snapshot.team_id,event.user,event.channel,event.ts);
     // Only the original requester can consume this review in the originating conversation.
     const text = shared ? event.text.replace(mention,'') : event.text || '';
+    ctx.links=[...new Set(Array.from(text.matchAll(/https:\/\/[\w.-]+\.teamwork\.com\/(?:app\/)?projects\/(\d+)\b/gi),m=>Number(m[1])))];
     const answer = decision(text);
     ctx.thread = shared ? null : event.thread_ts || null;
     if (answer?.kind === 'time') return answer.invalid ? stale : confirm(ctx,answer.code,answer.cancel);
@@ -221,9 +236,9 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,history,t
   function attach(defs,executors,source) {
     const ctx = turns.get(source);
     if (!ctx) return;
-    defs.push(definition);
-    executors[definition.name] = async input => {
-      ctx.pending ??= prepare(ctx,input);
+    defs.push(definition,moveTool);
+    for(const tool of [definition,moveTool]) executors[tool.name] = async input => {
+      ctx.pending ??= prepare(ctx,input,tool===moveTool);
       ctx.reply = await ctx.pending;
       return 'The server will deliver the exact review or access result. No time entries have been changed.';
     };
