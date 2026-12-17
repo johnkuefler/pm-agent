@@ -61,18 +61,31 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     intent:{type:'string',enum:['none','status','pause','resume','approve','reject','helpful','unhelpful','clarify']},
     index:{type:'integer',minimum:-1,maximum:dialogue.management.projects.length-1}
   }};
+  // In a busy room a full routing record for a greeting can arrive after
+  // somebody else has started speaking. Keep one assessment and let the
+  // model take a short branch only for unambiguous conversational turns.
+  const group=voice && dialogue.group===true;
+  const full={type:'object',additionalProperties:false,properties,required:Object.keys(properties)};
+  const schema=group ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
+    {type:'string',enum:['invite','aside']},full
+  ]}}} : full;
+  const shortcut=group ? ' First determine who is addressed in the last thought, even if the transcript begins with unrelated conversation. Use aside for speech to someone else, even a direct question or task request to that person or a mention of Nora. This takes priority over all work routing. Use invite for a complete, unmistakable conversational bid to Nora, including a greeting or sound check, that needs only an immediate social reply. Otherwise return the full object. Preserve unfinished thoughts, stops, substantive questions, follow-ups needing evidence and mixed requests to Nora. For ambiguous group chatter choose pause.' : '';
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:150,
-      messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)},{role:'user',content:JSON.stringify(dialogue)}],
-      response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema:{
-        type:'object',additionalProperties:false,properties,required:Object.keys(properties)
-      }}}})
+      messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)+shortcut},{role:'user',content:JSON.stringify(dialogue)}],
+      response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema}}})
   });
   if(!response.ok)throw new Error('Appraisal unavailable');
   const choice=(await response.json()).choices?.[0];
   if(choice?.finish_reason!=='stop'||choice.message?.refusal)throw new Error('Incomplete appraisal');
-  const value=JSON.parse(choice.message.content);
+  const parsed=JSON.parse(choice.message.content);
+  if(group && (!parsed || !Object.hasOwn(parsed,'turn') || Object.keys(parsed).length!==1))throw new Error('Invalid group appraisal');
+  const value=group ? parsed.turn : parsed;
+  if(group && (value==='invite'||value==='aside'))return {
+    move:value==='invite'?'chat':'pause',event:'routine',focus:'current',initiative:false,
+    issueIndex:-1,route:'general',detail:'ordinary',sources:[],invited:value==='invite'
+  };
   if(video)return value?.move==='record'&&Object.keys(value).length===1?{move:'record',focus:'current',workload:'change_requested',subject:'speaker_alone',initiative:false,event:'routine'}:null;
   if(!valid(value) || !routing.valid(value,voice) || (!voice && (!workload.includes(value.workload) || !subject.includes(value.subject))) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
      (voice && (!Number.isInteger(value.issueIndex)||value.issueIndex< -1||value.issueIndex>=dialogue.recentIssues.length)))

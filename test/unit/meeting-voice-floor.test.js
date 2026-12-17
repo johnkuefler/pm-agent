@@ -9,6 +9,57 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('group assessment overlaps the pause without releasing an aside or speaking mid-thought',()=>{
+  const phases=[],sent=[];
+  let reviewing=true,decision;
+  const floor=createVoiceFloor({direct:true,group:()=>true,current:()=>true,send:e=>sent.push(e),
+    pause:final=>phases.push(final),reviewing:()=>reviewing,inFlight:()=>reviewing,
+    appraisal:()=>decision,endTurn:()=>decision?.move==='pause'?'quiet':undefined});
+  floor.input(packet(900,200));floor.hear('Anyone ready?');
+  floor.input(packet(0,460));
+  assert.deepEqual(phases,[false,true]);
+  floor.output({type:'session.output_audio.delta',delta:packet(760)});
+  floor.input(packet(0,1200));assert.deepEqual(sent,[]);
+  reviewing=false;decision={move:'pause'};
+  floor.input(packet(0));assert.equal(floor.stats.quietTurns,1);
+  decision={detail:'unfinished'};
+  floor.input(packet(900,200));floor.hear('Would you?');
+  floor.output({type:'session.output_audio.delta',delta:packet(760)});
+  floor.input(packet(0,1700));assert.deepEqual(sent,[]);
+  floor.input(packet(900,300));floor.input(packet(0,2400));assert.deepEqual(sent,[]);
+});
+
+test('group mic transients leave an opening intact, sustained speech takes the floor',()=>{
+  const sent=[];
+  const floor=createVoiceFloor({direct:true,group:()=>true,current:()=>true,send:e=>sent.push(e)});
+  const audio={type:'session.output_audio.delta',delta:packet(760)};
+  floor.input(packet(900,140));floor.hear('Ready?');
+  floor.input(packet(0,600));floor.output(audio);
+  floor.input(packet(900,40));assert.deepEqual(sent,[]);
+  floor.input(packet(0,40));assert.deepEqual(sent,[audio]);
+  floor.input(packet(900,80));assert.equal(sent.length,1);
+  floor.input(packet(900,20));assert.equal(sent.at(-1).type,'nora.yield');
+  floor.output(audio);assert.equal(sent.length,2);
+});
+
+test('only a still-current unanswered invitation gets one silent retry on measured room silence',()=>{
+  for(const path of ['missed','interrupt','mute','revision','played','lookup','blocked','aside','solo']){
+    let retries=0,blocked=false,decision={invited:path!=='aside'};
+    const floor=createVoiceFloor({direct:true,group:()=>path!=='solo',current:()=>true,send(){},
+      appraisal:()=>decision,waitingForLine:()=>blocked,recoverInvitation(){retries++;}});
+    floor.input(packet(800,140));floor.hear('Hello?');floor.input(packet(0,640));
+    floor.input(packet(0,1200));assert.equal(retries,0);
+    if(path==='interrupt'){decision=null;floor.input(packet(800,180));}
+    if(path==='mute')floor.reset();
+    if(path==='revision')decision={invited:true};
+    if(path==='played')floor.output({type:'session.output_audio.delta',delta:packet(780)});
+    if(path==='blocked')blocked=true;
+    if(path==='lookup')floor.submitted('approved',false,Date.now());
+    for(let i=0;i<40;i++)floor.input(packet(0,120));
+    assert.equal(retries,path==='missed'?1:0,path);
+  }
+});
+
 test('a group review can silence tentative speech before release and cannot block the next turn',()=>{
   let reviewing=true, quiet=true;
   const sent=[];

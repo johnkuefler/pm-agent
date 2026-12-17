@@ -65,6 +65,18 @@ for(const [name,value] of Object.entries({
 }))test('rejects '+name,async()=>{
   await assert.rejects(judge({apiKey:'test',dialogue:{},post:async()=>reply(value)}));
 });
+test('group voice shortcuts are closed labels, never an alternate source of instructions or permissions',async()=>{
+  const run=value=>judge({apiKey:'test',voice:true,dialogue:{group:true,recentIssues:[]},post:async()=>reply(value)});
+  const invited=await run({turn:'invite'});
+  assert.equal(invited.invited,true);
+  assert.equal(invited.move,'chat');
+  assert.deepEqual(invited.sources,[]);
+  assert.equal((await run({turn:'aside'})).move,'pause');
+  const work={event:'routine',move:'work',focus:'current',initiative:false,issueIndex:-1,route:'brief',sources:[],detail:'overview'};
+  assert.deepEqual(await run({turn:work}),work);
+  for(const invalid of [{turn:'invite',extra:true},{turn:'ignore'},{turn:{...work,invited:true}},{turn:{...work,issueIndex:1}}])
+    await assert.rejects(run(invalid));
+});
 test('voice and Slack use the same labels with a bounded issue pointer',async()=>{
   const {workload,subject,...a}=action('listen',{event:'strain'});
   const run=i=>judge({apiKey:'test',voice:true,dialogue:{recentIssues:[{}]},post:async()=>reply({...a,issueIndex:i})});
