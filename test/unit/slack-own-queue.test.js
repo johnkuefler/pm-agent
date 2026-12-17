@@ -221,7 +221,7 @@ test('Slack retains a verified Teamwork status receipt when final answer synthes
     const ids = [], results = new Map();
     const name = complete ? 'teamwork_complete_task' : 'teamwork_reopen_task';
     const execute = setTaskCompletion({
-      get: async () => ({ task: { id: 4, status: changed === complete ? 'completed' : 'active' } }),
+      get: async () => ({ task: { id: 4, name: 'Draft brief', status: changed === complete ? 'completed' : 'active' } }),
       send: async () => { changed = true; },
     }, complete);
     await assert.rejects(__test.runClaudeToolLoop({ messages: [], tools: [{ name }] }, {}, { [name]: execute }, 2, {
@@ -234,7 +234,7 @@ test('Slack retains a verified Teamwork status receipt when final answer synthes
     }), /final answer unavailable/);
     const reply = verifiedTaskReply(__test.operationStore.actionExecutionsById(ids), results);
     assert.match(reply, complete ? /completed/i : /reopened/i);
-    assert.match(reply, /\/app\/tasks\/4$/);
+    assert.match(reply, /\/app\/tasks\/4\|Draft brief>\.$/);
   }
 });
 

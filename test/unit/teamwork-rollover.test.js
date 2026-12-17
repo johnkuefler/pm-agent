@@ -16,7 +16,6 @@ const cleanup = { project_id: 2, duplicate_tasklist_id: 11, delete_duplicate_ids
 const budget = { project_id: 2, monthly_usd: 6000, start_date: '2027-01-01' };
 const table = { project_id: 2, source_project_id: 1, copy_shared_columns: true };
 const all = { ...move, ...cleanup, ...budget, ...table };
-const command = text => text.match(/Confirm rollover [0-9a-f]{12}/)?.[0];
 const page = count => ({ page: { count, hasMore: false } });
 const base = '/projects/api/v3';
 const clone = structuredClone;
@@ -113,10 +112,14 @@ function fixture() {
   }};
   const {bind} = privateDelivery({audience:async o=>[o.user],revision:()=>1,bot:()=>'UBOT'});
   const api = projectRollover({ store, get, send, approved:()=>f.approved, now:()=>f.time, bind,
+    botId:()=> 'UNORA', history:async()=>f.historyRows, thread:async()=>f.historyRows,
     interpret:async args=>f.classify ? f.classify(args) : {intent:'other'},
     sleep:async ms=>{f.time+=ms;},
     access:{ verifiedStaff:async()=>[{person:{id:f.person}}] },
-    queue:async ({origin,args,connectionId,toolName})=>f.jobs.push({origin,args,connection_id:connectionId,tool_name:toolName}) });
+    queue:async ({origin,args,connectionId,toolName})=>{
+      f.jobs.push({origin,args,connection_id:connectionId,tool_name:toolName});
+      if(f.lostReceipt)throw Error("timeout");
+    } });
   let seq=100;
   async function dm(text,override={},tamper=false) {
     const event={channel_type:'im',type:'message',channel:'D1',user:'U1',ts:'1783960200.'+seq++,text,...override};
@@ -124,15 +127,27 @@ function fixture() {
     const rawBody=Buffer.from(JSON.stringify(body)),timestamp='1783960200',signingSecret='fixture';
     const signature='v0='+createHmac('sha256',signingSecret).update('v0:'+timestamp+':').update(rawBody).digest('hex');
     const {attestation:source}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret,now:new Date(Number(timestamp)*1000)});
+    const prev=f.last;
+    if (f.historyRows?.at(-1)?.ts!==event.ts) f.historyRows=[prev,event].filter(Boolean);
+    f.last=event;
+    function received(text) {
+      if (text) f.last={text,user:'UNORA',ts:String(Number(event.ts)+0.0001),thread_ts:event.thread_ts};
+      return text;
+    }
     const reply=await api.inbound(tamper?{...event,text:'tampered'}:event,source);
     const defs=[], exec={};
     api.attach(defs,exec,source);
-    return {reply,defs,async review(input) {
+    return {reply:received(reply),defs,async review(input) {
       await exec.teamwork_preview_project_rollover(input);
-      return api.review(source);
+      return received(api.review(source));
     }};
   }
-  return Object.assign(f,{dm,api,get,send,review:async a=>(await dm('Roll this project forward')).review(a),
+  // Exercise outstanding pre-upgrade commands using internal state, never visible text.
+  const command = text => {
+    const p=[...records.values()].find(p=>p.state==='review' && p.question===text);
+    return p && 'Confirm rollover '+p.code;
+  };
+  return Object.assign(f,{dm,api,get,send,command,review:async a=>(await dm('Roll this project forward')).review(a),
     plan:a=>preview(get,a,f.person,f.approved),apply:p=>apply(get,send,p,f.person,f.approved)});
 }
 
@@ -142,8 +157,9 @@ test('signed review, private confirmation, single durable job and verified four-
   assert.match(review,/13 tasks/);
   assert.match(review,/22 duplicate/);
   assert.match(review,/6000\.00 USD/);
-  assert.match(review,/name, repeats/);
-  const c=command(review);
+  assert.match(review,/shared Table layout from Retainer 2026/);
+  assert.doesNotMatch(review,/\bIDs?\b|\(\d+\)|Confirm rollover|[a-f0-9]{12}/);
+  const c=f.command(review);
   assert.ok(c);
   for(const o of [{user:'U2'},{channel:'D2'},{thread_ts:'1.2'},{channel_type:'mpim'},{bot_id:'B1'},{subtype:'message_changed'}])
     await f.dm(c,o);
@@ -174,7 +190,7 @@ test('signed review, private confirmation, single durable job and verified four-
   assert.equal(v.filters,undefined);
   assert.deepEqual(v.displaySettings.columns.repeats,{position:1,enabled:true});
   assert.equal(outcome.failed(job,r),false);
-  assert.match(outcome.render({...job,status:'done',result:r}).text,/Verified deletions 22 of 22/);
+  assert.match(outcome.render({...job,status:'done',result:r}).text,/deleted 22 duplicates/);
   assert.equal((await f.api.execute(job)).verified,false);
   assert.equal(f.writes.length,37);
 });
@@ -183,22 +199,22 @@ test('expired, cancelled, superseded and unauthorized confirmations fail closed'
   const f=fixture();
   for(const o of [{channel_type:'channel'},{channel:'C1'},{app_id:'A'},{files:[{id:'F'}]}])
     assert.equal((await f.dm('preview',o)).defs.length,0);
-  const old=command(await f.review(move));
-  const cancel=command(await f.review(table));
+  const old=f.command(await f.review(move));
+  const cancel=f.command(await f.review(table));
   await f.dm(old);
   await f.dm(cancel.replace('Confirm','Cancel'));
   await f.dm(cancel);
-  const expired=command(await f.review(cleanup));
+  const expired=f.command(await f.review(cleanup));
   f.time+=900001;
   await f.dm(expired);
   assert.equal(f.jobs.length,0);
-  const c=command(await f.review(all));
+  const c=f.command(await f.review(all));
   await f.dm(c);
   f.admin=false;
   const r=await f.api.execute(f.jobs[0]);
   assert.equal(r.verified,false);
   assert.equal(f.writes.length,0);
-  assert.match(outcome.render({...f.jobs[0],status:'failed',result:r}).text,/Stopped/);
+  assert.match(outcome.render({...f.jobs[0],status:'failed',result:r}).text,/stopped/);
 });
 
 test('financial approval, budget permission and single-currency checks at review and execution',async()=>{
@@ -206,13 +222,13 @@ test('financial approval, budget permission and single-currency checks at review
     const f=fixture(), p=await f.plan(budget);
     mutate(f);
     assert.equal((await f.apply(p)).verified,false);
-    assert.equal(command(await f.review(budget)),undefined);
+    assert.equal(f.command(await f.review(budget)),undefined);
     assert.equal(f.writes.length,0);
   }
   const f=fixture();
   f.approved=false;
   assert.equal((await f.dm('review')).defs[0].input_schema.properties.monthly_usd,undefined);
-  assert.ok(command(await f.review(move)));
+  assert.ok(f.command(await f.review(move)));
 });
 
 test('rejects malformed IDs, overlapping scopes, invalid amounts and unscheduled budget dates',async()=>{
@@ -258,7 +274,7 @@ test('uncertain outcomes stop immediately and report only confirmed counts',asyn
     assert.equal(r.verified,false);
     assert.equal(r.moved.length+r.deleted.length,0);
     assert.equal(f.writes.length,1);
-    assert.match(r.message,/Stopped/);
+    assert.match(r.message,/stopped/);
   }
   for (const status of [404,403]) {
     const f=fixture();
@@ -282,46 +298,46 @@ test('personal, missing and incompatible views cannot replace a shared layout',a
 });
 
 test('a budget correction replaces only that field and the obsolete code never queues work',async()=>{
-  const f=fixture(), old=command(await f.review(all));
+  const f=fixture(), old=f.command(await f.review(all));
   f.classify=()=>({intent:'revise',monthly:4500,omit:[]});
   const next=(await f.dm('Make that $4,500 a month, exclude support')).reply;
   assert.match(next,/4500\.00 USD/);
   assert.match(next,/Move 13 tasks/);
   assert.match(next,/Delete 22 duplicate/);
   assert.match(next,/Copy the shared Table/);
-  assert.notEqual(command(next),old);
+  assert.notEqual(f.command(next),old);
   await f.dm(old);
-  await f.dm(command(next),{user:'U2'});
+  await f.dm(f.command(next),{user:'U2'});
   assert.equal(f.jobs.length,0);
   assert.equal(f.writes.length,0);
-  await f.dm(command(next));
+  await f.dm(f.command(next));
   assert.equal(f.jobs.length,1);
   assert.equal((await f.api.execute(f.jobs[0])).verified,true);
   assert.equal(f.writes[35].body.budget.financialCapacity,450000);
 });
 
 test('draft survives approval expiry but requires fresh approval after live validation',async()=>{
-  const f=fixture(), old=command(await f.review(all));
+  const f=fixture(), old=f.command(await f.review(all));
   f.time+=86400000;
   await f.dm(old);
   assert.equal(f.jobs.length,0);
   f.classify=()=>({intent:'refresh'});
   const refreshed=(await f.dm('Where did we leave this?')).reply;
-  assert.ok(command(refreshed));
+  assert.ok(f.command(refreshed));
   f.manage=false;
   assert.match((await f.dm('Can you refresh the review?')).reply,/rights/);
-  await f.dm(command(refreshed));
+  await f.dm(f.command(refreshed));
   assert.equal(f.jobs.length,0);
   assert.equal(f.writes.length,0);
 });
 
 test('ambiguous or invented totals revoke the earlier review, never silently restore it',async()=>{
   for(const change of [{intent:'clarify'},{intent:'revise',monthly:999,omit:[]}]){
-    const f=fixture(),old=command(await f.review(all));
+    const f=fixture(),old=f.command(await f.review(all));
     f.classify=()=>change;
     assert.match((await f.dm('That total is wrong')).reply,/monthly dollar amount/);
     f.classify=()=>({intent:'refresh'});
-    assert.equal(command((await f.dm('show me again')).reply),undefined);
+    assert.equal(f.command((await f.dm('show me again')).reply),undefined);
     await f.dm(old);
     assert.equal(f.jobs.length,0);
     f.classify=()=>({intent:'revise',monthly:4500,omit:['columns']});
@@ -337,30 +353,30 @@ const taskChange={intent:'tasks',operations:['cleanup','monthly','moves'],labels
 test('a concrete answer to a clarification previews only the named work, then verifies it in one job',async()=>{
   const f=fixture();
   for (let id=20;id<44;id++) f.tasks.get(id).name='Web Retainer - '+f.tasks.get(id).name;
-  const old=command(await f.review(all));
+  const old=f.command(await f.review(all));
   f.classify=()=>({intent:'clarify'});
   await f.dm('Change the rollover');
   f.classify=args=>{
     assert.equal(args.needsClarification,true);
-    assert.equal(args.text,request);
+    assert.equal(args.text,'Please review this first. '+request);
     return taskChange;
   };
-  const reply=(await f.dm(request)).reply;
+  const reply=(await f.dm('Please review this first. '+request)).reply;
   assert.match(reply,/January AM and PM tasks already repeat monthly/);
-  assert.match(reply,/13 selected tasks.*2026.*Backlog/);
+  assert.match(reply,/13 tasks.*2026.*Backlog/);
   assert.match(reply,/Delete 22 duplicate/);
   assert.doesNotMatch(reply,/invalidated|budget|Table|what exactly/i);
-  assert.ok(command(reply));
+  assert.ok(f.command(reply));
   assert.doesNotMatch(reply,/100, 101/);
   const details=(await f.dm('show task IDs')).reply;
   assert.match(details,/Move 100, 101/);
   assert.match(details,/Keep 20, 21/);
   assert.match(details,/Delete 22, 23/);
-  assert.equal(command(details),undefined);
+  assert.equal(f.command(details),undefined);
   await f.dm(old);
   assert.equal(f.jobs.length,0);
   assert.equal(f.writes.length,0);
-  await f.dm(command(reply));
+  await f.dm(f.command(reply));
   assert.equal(f.jobs.length,1);
   const result=await f.api.execute(f.jobs[0]);
   assert.equal(result.verified,true,result.message);
@@ -380,20 +396,20 @@ test('a single named group stays narrowed after refresh and unrelated DM turns p
   assert.equal((await f.dm('What meetings are on my calendar?')).reply,undefined);
   f.classify=()=>({intent:'refresh'});
   const next=(await f.dm('show it again')).reply;
-  await f.dm(command(next));
+  await f.dm(f.command(next));
   const result=await f.api.execute(f.jobs[0]);
   assert.deepEqual(result.deleted,cleanup.delete_duplicate_ids.filter(id=>id%2===0));
   assert.deepEqual(result.moved,[]);
 });
 
 test('a schedule request alone verifies the series without offering deletion or another approval',async()=>{
-  const f=fixture(), old=command(await f.review(all));
+  const f=fixture(), old=f.command(await f.review(all));
   f.classify=()=>({...taskChange,operations:['monthly'],list:null});
   const reply=(await f.dm('Make the January AM and PM tasks repeat monthly')).reply;
   assert.match(reply,/already repeat monthly/);
   assert.doesNotMatch(reply,/delete|confirm|budget|move/i);
   f.classify=()=>({intent:'refresh'});
-  assert.equal(command((await f.dm('refresh')).reply),undefined);
+  assert.equal(f.command((await f.dm('refresh')).reply),undefined);
   await f.dm(old);
   assert.equal(f.jobs.length+f.writes.length,0);
 });
@@ -403,12 +419,12 @@ test('a later move edit keeps verification separate from duplicate removal',asyn
   await f.review(all);
   f.classify=()=>({...taskChange,operations:['monthly','moves']});
   const first=(await f.dm('Make January AM and PM recur monthly and move the backlog')).reply;
-  assert.ok(command(first));
+  assert.ok(f.command(first));
   assert.doesNotMatch(first,/Delete/);
   f.classify=()=>({...taskChange,operations:['moves'],labels:[],keepOthers:true});
   const next=(await f.dm('Move the 2026 backlog to the 2027 backlog and keep the rest')).reply;
   assert.doesNotMatch(next,/Delete/);
-  await f.dm(command(next));
+  await f.dm(f.command(next));
   const result=await f.api.execute(f.jobs[0]);
   assert.deepEqual(result.moved,move.move_task_ids);
   assert.deepEqual(result.deleted,[]);
@@ -425,12 +441,12 @@ test('task selection cannot invent work, reverse years or ignore a missing serie
     [request,taskChange,f=>f.series[1020].frequency='weekly'],
     [request,taskChange,f=>f.tasks.get(24).name='Other - AM'],
   ]){
-    const f=fixture(),old=command(await f.review(all));
+    const f=fixture(),old=f.command(await f.review(all));
     mutate?.(f);
     f.classify=()=>change;
-    const result=(await f.dm(text)).reply;
+    const result=(await f.dm("Review only. "+text)).reply;
     assert.ok(result);
-    assert.equal(command(result),undefined);
+    assert.equal(f.command(result),undefined);
     await f.dm(old);
     assert.equal(f.jobs.length+f.writes.length,0);
   }
@@ -442,7 +458,7 @@ test('a missing model list label is recovered from the request and checked again
   f.classify=()=>({...taskChange,operations:['moves'],labels:[],list:null,omit:['duplicates']});
   const reply=(await f.dm('Leave the duplicates alone and just move the backlog')).reply;
   assert.doesNotMatch(reply,/delete|budget|Table/i);
-  await f.dm(command(reply));
+  await f.dm(f.command(reply));
   f.sourceList='Admin';
   const result=await f.api.execute(f.jobs[0]);
   assert.equal(result.verified,false);
@@ -450,7 +466,7 @@ test('a missing model list label is recovered from the request and checked again
 });
 
 test('revision cannot cross DM, approval, expiration or concurrent confirmation boundaries',async()=>{
-  const f=fixture(),old=command(await f.review(all));
+  const f=fixture(),old=f.command(await f.review(all));
   let count=0;
   f.classify=async()=>{count++;await f.dm(old);return {intent:'refresh'};};
   for(const other of [{user:'U2'},{channel:'D2'},{thread_ts:'1.2'}])
@@ -489,4 +505,181 @@ test('Slack exposes only the review tool and executes confirmed jobs through the
   assert.match(src,/await rollover\.inbound\(event,sourceAttestation\)/);
   assert.match(src,/jobOutcome\.isRollover\(job\) \? await rollover\.execute/);
   assert.doesNotMatch(src,/You CANNOT delete Teamwork records/);
+});
+
+test('pasting Slack-formatted confirmations from an earlier deployment consumes the current selection exactly once',async()=>{
+  for (const wrap of [c=>c,c=>'`'+c+'`',c=>' ```\n'+c+'\n``` ',c=>'*'+c+'*',c=>c.toUpperCase().replaceAll(' ','\u00a0')]) {
+    const f=fixture();
+    await f.review({...cleanup,...move});
+    const p=[...f.records.values()][0];
+    p.code='4abedd3d0403';
+    delete p.question;
+    p.plan.steps=['Old format with task identifiers'];
+    p.plan.title+=' - 2';
+    f.classify=()=>assert.fail('A confirmation cannot reach the conversational model');
+    const old=(await f.dm(wrap('Confirm rollover ebbcbc1f8a11'))).reply;
+    assert.match(old,/haven’t started/);
+    assert.equal(f.jobs.length,0);
+    const text=wrap('Confirm rollover 4abedd3d0403');
+    const r=await f.dm(text);
+    assert.match(r.reply,/working on/);
+    assert.doesNotMatch(r.reply,/4abedd|rollover| - 2\b/i);
+    await f.dm(text);
+    assert.equal(f.jobs.length,1);
+    const result=await f.api.execute(f.jobs[0]);
+    assert.equal(result.verified,true,result.message);
+    assert.equal(f.writes.length,35);
+    assert.equal((await f.dm('Did that work?')).reply,result.message);
+    assert.equal((await f.dm(text)).reply,result.message);
+  }
+});
+
+test('a clear signed project instruction runs the saved selection without codes, confirmation or a classifier',async()=>{
+  const f=fixture();
+  await f.review(all);
+  let calls=0;
+  f.classify=()=>{calls++;return {intent:'other'};};
+  const {reply}=await f.dm(request);
+  assert.equal(calls,0);
+  assert.match(reply,/working on Retainer 2027/);
+  assert.doesNotMatch(reply,/\?|IDs|rollover|confirm|budget|table/i);
+  assert.equal(f.jobs.length,1);
+  assert.match((await f.dm('nothing has changed')).reply,/still working/);
+  const result=await f.api.execute(f.jobs[0]);
+  assert.equal(result.verified,true,result.message);
+  assert.deepEqual(result.deleted,cleanup.delete_duplicate_ids);
+  assert.deepEqual(result.moved,move.move_task_ids);
+  assert.equal(f.writes.length,35);
+  assert.doesNotMatch(result.message,/\bID|project 2|budget|table|rollover|verified/i);
+  assert.match(result.message,/moved 13 tasks.*deleted 22 duplicates/);
+});
+
+test('direct instructions cannot broaden work, execute a quotation, answer a hypothetical or ignore a failed check',async()=>{
+  for (const text of ['Do not '+request,'> '+request,'What happens if I '+request,'Only show a preview. '+request,
+    request+' Wait for me.',request.replace('2026','2025'),request.replace('january','april'),
+    'move the 14 selected 2026 backlog tasks to the 2027 backlog','delete duplicate design tasks',
+    'remove duplicate tasks except January','move the 2026 backlog to the 2027 backlog except December']) {
+    const f=fixture();
+    await f.review(all);
+    await f.dm(text);
+    assert.equal(f.jobs.length,0,text);
+  }
+  const f=fixture();
+  await f.review(all);
+  f.admin=false;
+  await f.dm(request);
+  assert.equal(f.jobs.length,0);
+});
+
+test('plain approval consumes only the immediately preceding question in this DM or thread',async()=>{
+  for(const yes of ['yes','Yes, please!','yep','go ahead','Please do','do it.','Yes, go ahead','`go ahead`','confirm','looks good']){
+    const f=fixture();
+    const review=await f.review(all);
+    assert.match(review,/Should I go ahead\?$/);
+    assert.doesNotMatch(review,/\bID|rollover|confirm time|\b[0-9a-f]{12}\b|\(\d+\)/i);
+    assert.match((await f.dm(yes)).reply,/working on/,yes);
+    assert.equal(f.jobs.length,1);
+  }
+  const g=fixture();
+  const thread_ts='1783960199.1';
+  await (await g.dm('Review', {thread_ts})).review(all);
+  await g.dm('Yes',{thread_ts});
+  assert.equal(g.jobs.length,1);
+});
+
+test('no short reply can approve an unrelated, invisible, expired, tampered or replaced question',async()=>{
+  for(const change of [f=>f.last=null,f=>f.last.user='U2',f=>f.last.edited={},f=>f.last.text='Another question?',
+    f=>f.last.thread_ts='4.2',f=>f.time+=900001,f=>f.last.ts='1.1',f=>f.approved=false]) {
+    const f=fixture();await f.review(all);change(f);await f.dm('go ahead');
+    assert.equal(f.jobs.length,0);
+  }
+  for (const text of ['yes but skip the budget','> go ahead','yes?','he said yes','`Confirm rollover 4abedd3d0403` and do more','do not proceed','no']) {
+    const f=fixture();await f.review(all);await f.dm(text);assert.equal(f.jobs.length,0);
+  }
+  const f=fixture();
+  await f.review(all);
+  assert.match((await f.dm('cancel')).reply,/leave/);
+  await f.dm('yes');
+  assert.equal(f.jobs.length,0);
+});
+
+test('an expired pasted command shows a freshly checked, code-free question instead of restarting the conversation',async()=>{
+  const f=fixture();
+  const old=f.command(await f.review(move));
+  f.time+=1000000;
+  const {reply}=await f.dm('`'+old+'`');
+  assert.equal(f.jobs.length,0);
+  assert.match(reply,/13 tasks.*Backlog[\s\S]*Should I go ahead/);
+  assert.doesNotMatch(reply,/\bIDs?\b|confirm rollover/i);
+  await f.dm('yes please');
+  assert.equal(f.jobs.length,1);
+});
+
+test('concurrent delivery of the entire signed direct request cannot double-queue',async()=>{
+  const f=fixture();
+  await f.review(all);
+  await Promise.all(Array.from({length:20},()=>f.dm(request,{ts:'1783960200.20'})));
+  assert.equal(f.jobs.length,1);
+  const results=await Promise.all(Array.from({length:6},()=>f.api.execute(f.jobs[0])));
+  assert.equal(results.filter(r=>r.verified).length,1);
+  assert.equal(f.writes.length,35);
+});
+
+test('a legacy chat rejection restores the actual request and a plain answer works after Slack formatting',async()=>{
+  const {formatSlackMessagePayload}=require('../../src/surfaces/slack/table-format');
+  for(const retry of ['try again','go ahead','yes','Remove the duplicate AM and PM tasks and move the 2026 backlog to the 2027 backlog.']){
+    const f=fixture();
+    await f.review({...move,...cleanup});
+    const pending=[...f.records.values()][0];
+    delete pending.question;
+    f.time+=1000000;
+    f.last.text="I don't have a review with the ID "+pending.code+". Should I refresh it?";
+    const {reply}=await f.dm(retry);
+    assert.doesNotMatch(reply,/\bID|rollover|[a-f0-9]{12}/);
+    if(!retry.startsWith('Remove')){
+      assert.equal(f.jobs.length,0);
+      assert.match(reply,/Should I go ahead/);
+      f.last.text=formatSlackMessagePayload(reply).text;
+      await f.dm('go ahead');
+    }
+    assert.equal(f.jobs.length,1);
+    assert.equal((await f.api.execute(f.jobs[0])).verified,true);
+    assert.equal(f.writes.length,35);
+  }
+});
+
+test('an old project or a changed topic cannot silently select a project for a new request',async()=>{
+  for(const change of [f=>f.last.text='Another project is ready', f=>f.time+=86400000, f=>f.last=null]){
+    const f=fixture();
+    await f.review(all);
+    change(f);
+    assert.match((await f.dm(request)).reply,/Retainer 2027[\s\S]*Should I go ahead/);
+    assert.equal(f.jobs.length,0);
+  }
+  const {decision}=require('../../src/surfaces/slack/teamwork-reply');
+  assert.equal(decision('Confirm time of our meeting'),null);
+});
+
+test('lost job acknowledgement never claims progress or resubmits, and still permits the original worker',async()=>{
+  const f=fixture();
+  f.lostReceipt=true;
+  await f.review(move);
+  const {reply}=await f.dm('go ahead');
+  assert.match(reply,/couldn’t verify/);
+  assert.equal((await f.dm('Did it run?')).reply,reply);
+  assert.equal(f.jobs.length,1);
+  assert.equal((await f.api.execute(f.jobs[0])).verified,true);
+  assert.equal(f.writes.length,13);
+});
+
+test('a verified result returns to the same private Slack thread',async()=>{
+  const f=fixture();
+  const thread_ts='1783960199.1';
+  await (await f.dm('Review',{thread_ts})).review(move);
+  await f.dm('go ahead',{thread_ts});
+  const sent=[];
+  const delivery=privateDelivery({audience:async o=>[o.user],revision:()=>1,bot:()=>'UBOT',
+    financial:()=>false,send:async(...args)=>{sent.push(args);return {ok:true,channel:args[0],ts:'2.1'};}});
+  assert.equal(await delivery.deliver(f.jobs[0],'Moved'),true);
+  assert.deepEqual(sent,[['D1','Moved',thread_ts]]);
 });

@@ -38,7 +38,8 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
         withheld = true;
         text = 'I withheld the result because I could not safely share it here.';
       }
-      const r = await send(o.channel, text, null);
+      const taskThread = o.channel.startsWith('D') && job.connection_id === require('../../integrations/teamwork-subtask-move').NATIVE_CONNECTION;
+      const r = await send(o.channel, text, taskThread ? o.thread_ts || null : null);
       if (r?.ok && r.channel === o.channel && r.ts) return {state:withheld?'withheld':'delivered',ts:r.ts};
       if (r?.ok === false && r.retry_safe && r.error === 'ratelimited') return {state:'retry'};
     } catch { /* Never log provider errors, URLs, identities or result text. */ }

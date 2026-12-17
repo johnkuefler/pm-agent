@@ -171,7 +171,7 @@ function createSubtaskMoveTools({ get, send, mutateMarkers, baseUrl }) {
             moved.push(before.id); uncertain = null;
           }
           const url = `${String(baseUrl()).replace(/\/$/, '')}/app/tasks/${dest.parent_task_id}`;
-          const result = { verified: !remaining.length, moved, already, remaining, parent_url: url,
+          const result = { verified: !remaining.length, moved, already, remaining, parent_url: url, parent_name: dest.parent_name,
             message: remaining.length
               ? `Moved ${moved.length} tasks under "${dest.parent_name}"; ${remaining.length} remain. The run reached its time limit. ${url}`
               : `Moved ${moved.length} existing ${moved.length === 1 ? 'task' : 'tasks'} under "${dest.parent_name}"${already.length ? ` (${already.length} were already there)` : ''}. Existing subtasks stay nested. ${url}` };
@@ -180,7 +180,8 @@ function createSubtaskMoveTools({ get, send, mutateMarkers, baseUrl }) {
         } catch (error) {
           const result = { verified: false, moved, already, uncertain_task_id: uncertain,
             error: String(error.message || error).slice(0, 350),
-            message: `Moved and verified ${moved.length} tasks; the rest were not confirmed. ${uncertain ? `Task ${uncertain} needs a check before retrying. ` : ''}${String(error.message || error).slice(0, 220)}` };
+            message: 'I confirmed ' + moved.length + (moved.length===1?' move.':' moves.') +
+              ' I couldn’t verify the rest. Please check Teamwork before retrying.' };
           await save(key, { ...plan, status: 'stopped', result }).catch(() => {});
           return result;
         }

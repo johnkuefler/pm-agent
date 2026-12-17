@@ -20,6 +20,14 @@ function render(job,renderResult) {
   const result=job.result;
   if(job.status==='interrupted')return {text:'I lost confirmation during a restart. I did not retry the action. Please check the destination before retrying.'};
   if(isBrowser(job)&&job.status==='done'&&result?.text)return {text:result.text};
+  if(isMove(job) && result?.parent_url && result.parent_name && Array.isArray(result.moved) &&
+    Array.isArray(result.remaining) && Array.isArray(result.already)) {
+    const parent=require('./verified-task-reply').taskLink(result.parent_url,result.parent_name);
+    const count=result.moved.length;
+    return {text:'I moved '+count+(count===1?' task':' tasks')+' under '+parent+'.'+
+      (result.already.length?' '+result.already.length+' were already there.':'')+
+      (result.remaining.length?' I ran out of time with '+result.remaining.length+' left.':'')};
+  }
   if((isMove(job)||isRollover(job)) && result?.message)return {text:result.message};
   if(isVideo(job) && result?.file)return {file:result.file};
   if(isVideo(job) && result?.message)return {text:result.message};

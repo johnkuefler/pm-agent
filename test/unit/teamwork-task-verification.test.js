@@ -56,7 +56,7 @@ test('effort combines with repeat removal and other edits in one verified PATCH'
   const e = { id: 'receipt', access_mode: 'write', status: 'succeeded', tool_name: 'teamwork_update_task',
     audit: { complete_chain_verified: true } };
   const reply = verifiedTaskReply([e], new Map([[e.id, { name: e.tool_name, result }]]));
-  assert.match(reply, /Repeats: Off.*Estimate: 20 min/);
+  assert.match(reply, /Due Jan 4, 2027.*high priority.*No longer repeats.*20 min estimated/);
 });
 
 test('effort-only edits leave the current repeat schedule untouched and reconcile timeouts by reading', async () => {

@@ -14,7 +14,7 @@ function fixture() {
   const state = {id:10,time:0,logs,admin:true,writes:[],permissions:{active:true,canAccess:true,isArchived:false,
     inOwnerCompany:true,viewTime:true,addTime:true,viewAllTimeLogs:true}};
   const records = new Map();
-  const store = {update: async (key,fn)=>{
+  const store = {read:async key=>records.get(key),update: async (key,fn)=>{
     const value=fn(records.get(key));
     if (value) records.set(key,value);
     return {changed:!!value,value};
@@ -42,7 +42,7 @@ function fixture() {
     if (state.timeout) throw Error('timeout');
   };
   state.notices=[]; state.posts=[];
-  const api = timeBilling({store,get,send,botId:()=>'UNORA',
+  const api = timeBilling({store,get,send,botId:()=>'UNORA',history:async()=>state.historyRows,
     slack:async(method,payload)=>{
       assert.equal(method,'chat.postEphemeral');
       if(state.fail)throw Error('unavailable');
@@ -56,25 +56,32 @@ function fixture() {
     const rawBody=Buffer.from(JSON.stringify(body)), timestamp='1783960200', signingSecret='unit-test';
     const signature='v0='+createHmac('sha256',signingSecret).update('v0:'+timestamp+':').update(rawBody).digest('hex');
     const {attestation:source}=verifySlackRequest({body,rawBody,timestamp,signature,signingSecret,now:new Date('2026-07-13T16:30:00Z')});
+    state.historyRows=[state.last,event].filter(Boolean);
+    state.last=event;
     const result=await api.inbound(tamper?{...event,text:'edited'}:event,source);
     const defs=[],exec={};
     api.attach(defs,exec,source);
     return {result,defs,async propose(input) {
       await exec.teamwork_preview_time_billing(input);
-      return api.review(source);
+      const text=api.review(source);
+      if(text) state.last={text,user:'UNORA',ts:String(Number(event.ts)+0.0001)};
+      return text;
     }};
   }
   const preview=async(input=all)=>(await dm('Please change the billing flag')).propose(input);
   const confirm=async(code,override)=>(await dm(code,override)).result;
-  return Object.assign(state,{preview,confirm,dm,button:api.button});
+  const code = text=>{
+    const p=[...records.values()].find(p=>p.code && p.question===text);
+    return p && 'Confirm time '+p.code;
+  };
+  return Object.assign(state,{preview,confirm,dm,code,button:api.button});
 }
-const code = review=>review.match(/Confirm time [0-9a-f]{12}/)?.[0];
 
 test('review across pages is read only, signed, scoped, single-use and has no financial or log details',async()=>{
   const f=fixture();
   const review=await f.preview();
   assert.match(review,/mark 2 time entries billable/);
-  const c=code(review);
+  const c=f.code(review);
   assert.ok(c);
   // The random confirmation token can itself contain the digits of a masked value.
   assert.doesNotMatch(review.replace(c,''),/private|42|costRate/);
@@ -95,12 +102,12 @@ test('unsigned, tampered and non-DM messages cannot use the DM preview path',asy
 test('staff can change their own entries but cannot expand scope or see other staff logs',async()=>{
   const f=fixture();
   f.admin=false;
-  assert.equal(code(await f.preview()),undefined);
-  assert.equal(code(await f.preview({...all,scope:'entries',entry_ids:[2]})),undefined);
-  await f.confirm(code(await f.preview({...all,scope:'mine'})));
+  assert.equal(f.code(await f.preview()),undefined);
+  assert.equal(f.code(await f.preview({...all,scope:'entries',entry_ids:[2]})),undefined);
+  await f.confirm(f.code(await f.preview({...all,scope:'mine'})));
   assert.equal(f.writes.length,1);
   assert.match(f.writes[0].url,/\/1.json$/);
-  assert.match(await f.confirm(code(await f.preview({...all,scope:'entries',entry_ids:[1],billable:false}))),/non-billable/);
+  assert.match(await f.confirm(f.code(await f.preview({...all,scope:'entries',entry_ids:[1],billable:false}))),/non-billable/);
   assert.equal(f.logs[0].isBillable,false);
 });
 test('only editable time entries are proposed and explicit filters never widen',async()=>{
@@ -112,13 +119,13 @@ test('only editable time entries are proposed and explicit filters never widen',
     f.logs[0]=before;
   }
   for(const patch of [{scope:'entries',entry_ids:[4]},{scope:'entries'},{entry_ids:[1]},{date:'yesterday'},{billable:'true'},{project_id:'8'}])
-    assert.equal(code(await f.preview({...all,...patch})),undefined);
+    assert.equal(f.code(await f.preview({...all,...patch})),undefined);
   f.partial=true;
-  assert.equal(code(await f.preview()),undefined);
+  assert.equal(f.code(await f.preview()),undefined);
 });
 test('expiry, replaced proposals, revoked access and changed identities prevent writes',async()=>{
   for(const patch of [{id:null},{id:30},{admin:false},{permissions:{}},{time:600001},{replace:true}]) {
-    const f=fixture(), c=code(await f.preview());
+    const f=fixture(), c=f.code(await f.preview());
     Object.assign(f,patch);
     if (patch.replace) await f.preview({...all,billable:false});
     await f.confirm(c);
@@ -127,7 +134,7 @@ test('expiry, replaced proposals, revoked access and changed identities prevent 
 });
 test('changed, locked, moved and newly added logs never join an approved batch',async()=>{
   for(const changes of [{isLocked:true},{updatedAt:'2'},{userId:4},{projectId:9},{minutes:2}]) {
-    const f=fixture(), c=code(await f.preview());
+    const f=fixture(), c=f.code(await f.preview());
     Object.assign(f.logs[0],changes);
     f.logs.push({...f.logs[1],id:4});
     assert.match(await f.confirm(c),/verified 1 of 2.*skipped 1/);
@@ -140,7 +147,7 @@ test('project admins can review all, timeouts are reconciled, silent failure is 
   f.permissions.projectAdministrator=true;
   f.ignore=1;
   f.timeout=true;
-  assert.match(await f.confirm(code(await f.preview())),/verified 1 of 2.*verify 1/);
+  assert.match(await f.confirm(f.code(await f.preview())),/verified 1 of 2.*verify 1/);
   assert.equal(f.writes.length,2);
 });
 
@@ -156,11 +163,12 @@ test('a signed channel mention keeps the review private and the button is bound 
   const notice=f.notices[0];
   assert.equal(notice.channel,'C1');
   assert.equal(notice.user,'U1');
-  assert.match(notice.text,/Learn.*project 8/);
+  assert.match(notice.text,/Learn/);
+  assert.doesNotMatch(notice.text,/Confirm time|project 8|[a-f0-9]{12}/);
   const action={...notice.blocks[1].elements[0],action_ts:'1783960201.2100'};
   const payload={actions:[action],channel:{id:'C1'},team:{id:'T1'},user:{id:'U1'}};
   for(const change of [{channel:{id:'C3'}},{team:{id:'T2'}},{user:{id:'U2'}}])await f.button({...payload,...change});
-  await f.confirm(code(notice.text));
+  await f.confirm(f.code(notice.text));
   assert.equal(f.writes.length,0);
   await Promise.all([f.button(payload),f.button(payload)]);
   assert.deepEqual(f.writes,[{method:'put',url:'/time_entries.json',body:{projectId:'8',isBillable:true,
@@ -176,7 +184,7 @@ test('channel code works for the original sender, never on casual, edited, dupli
   assert.equal((await f.dm('no tag',mention)).defs.length,0);
   assert.equal((await f.dm('<@UNORA> request',mention,true)).defs.length,0);
   await (await f.dm('<@UNORA> update',mention)).propose(all);
-  const text='<@UNORA> '+code(f.notices[0].text);
+  const text='<@UNORA> '+f.code(f.notices[0].text);
   await f.dm(text,{...mention,user:'U2'});
   assert.equal(f.writes.length,0);
   assert.match((await f.dm(text,mention)).result,/verified/);
@@ -185,7 +193,7 @@ test('channel code works for the original sender, never on casual, edited, dupli
 test('changed project scope or loss of site admin prevents filter-based changes',async()=>{
   for(const change of ['added','removed','edit','locked','permissions','missingPage']){
     const f=fixture(); f.site=true;
-    const c=code(await f.preview());
+    const c=f.code(await f.preview());
     if(change==='added')f.logs.push({...f.logs[0],id:4});
     if(change==='removed')f.logs.shift();
     if(change==='edit')f.logs[1].minutes++;
@@ -200,7 +208,7 @@ test('never bulk edit selected IDs, mine, or a project with restricted changes',
   for(const patch of [{scope:'entries',entry_ids:[1]},{scope:'mine'},{}]){
     const f=fixture(); f.site=true;
     if (!patch.scope)f.logs[1].projectBillingInvoiceId=7;
-    const c=code(await f.preview({...all,...patch}));
+    const c=f.code(await f.preview({...all,...patch}));
     await f.confirm(c);
     assert.equal(f.writes.length,1);
     assert.equal(f.writes[0].method,'patch');
@@ -208,10 +216,10 @@ test('never bulk edit selected IDs, mine, or a project with restricted changes',
 });
 test('approval conflicts are distinct from an unknown update and bulk readback is mandatory',async()=>{
   const f=fixture();f.conflict=true;
-  assert.match(await f.confirm(code(await f.preview())),/blocked 2 in approved timesheets/);
+  assert.match(await f.confirm(f.code(await f.preview())),/blocked 2 in approved timesheets/);
   f.site=true;
   f.ignore=3;
-  const result=await f.confirm(code(await f.preview({...all,billable:false})));
+  const result=await f.confirm(f.code(await f.preview({...all,billable:false})));
   assert.equal(f.writes.at(-1).body.billableType,'billable');
   assert.match(result,/verified 0 of 1/);
 });
@@ -220,5 +228,21 @@ test('private delivery failure never leaks a review or makes an edit',async()=>{
   const result=await (await f.dm('<@UNORA> mark billable',mention)).propose(all);
   assert.match(result,/DM me/);
   assert.doesNotMatch(result,/Learn|Confirm time/);
+  assert.equal(f.writes.length,0);
+});
+
+test('time changes need no codes in DMs and still accept copied legacy commands',async()=>{
+  for(const format of ['go ahead','Yes, please','old']){
+    const f=fixture();
+    const reply=await f.preview();
+    assert.match(reply,/Should I go ahead/);
+    assert.doesNotMatch(reply,/project 8|Confirm time|Entry IDs/);
+    await f.confirm(format==='old'?'`'+f.code(reply)+'`':format);
+    assert.equal(f.writes.length,2);
+  }
+  const f=fixture();
+  await f.preview();
+  f.last.text='Should I schedule the meeting?';
+  await f.confirm('yes');
   assert.equal(f.writes.length,0);
 });

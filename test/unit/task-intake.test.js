@@ -252,14 +252,14 @@ test('task confirmation requires an audited successful matching write and verifi
   const e = { id: 'a', tool_name: 'teamwork_create_task', access_mode: 'write', status: 'succeeded', audit: { complete_chain_verified: true } };
   const rows = new Map([['a', {name:e.tool_name, result: {verified:true, task_id:'4', name:'Review', start_date:'2026-12-07',
     due_date:'2026-12-09', assignee_names:['Jane'], url:'https://example.test/app/tasks/4'} }]]);
-  assert.match(verifiedTaskReply([e],rows), /Review[\s\S]*Assigned to: Jane/);
+  assert.match(verifiedTaskReply([e],rows), /I created <https:\/\/example.test\/app\/tasks\/4\|Review>\.\nAssigned to Jane · Starts Dec 7, 2026 · Due Dec 9, 2026/);
   assert.equal(verifiedTaskReply([{...e,status:'failed'}],rows), null);
   assert.equal(verifiedTaskReply([e,e],rows), null);
   assert.equal(verifiedTaskReply([{...e,audit:{}}],rows), null);
   const second = {...e,id:'b'};
   rows.set('b',{name:e.tool_name,result:{...rows.get('a').result,task_id:'5',name:'Design',
     project:'Dev Support Retainer',tasklist:'Current Sprint',url:'https://example.test/app/tasks/5'}});
-  assert.match(verifiedTaskReply([e,second],rows), /tasks\/4[\s\S]*Dev Support Retainer \/ Current Sprint\nStart: [\s\S]+tasks\/5/);
+  assert.match(verifiedTaskReply([e,second],rows), /tasks\/4[\s\S]*tasks\/5\|Design>\.\nDev Support Retainer \/ Current Sprint\nAssigned to Jane · Starts Dec 7/);
   const partial = verifiedTaskReply([e,{...second,status:'failed'}],rows);
   assert.match(partial,/tasks\/4[\s\S]+could not verify 1/);
   assert.doesNotMatch(partial,/tasks\/5/);
@@ -344,7 +344,7 @@ test('turning off repeats verifies a cleared Teamwork sequence and never edits a
   assert.deepEqual(success.calls[0].slice(0,3), ['patch','/projects/api/v3/tasks/4.json',{ task:{repeatOptions:{frequency:null}} }]);
   assert.equal(success.result.repeating, false);
   const e = {id:'r',tool_name:'teamwork_update_task',access_mode:'write',status:'succeeded',audit:{complete_chain_verified:true}};
-  assert.match(verifiedTaskReply([e], new Map([['r',{name:e.tool_name,result:success.result}]])), /Repeats: Off/);
+  assert.match(verifiedTaskReply([e], new Map([['r',{name:e.tool_name,result:success.result}]])), /No longer repeats/);
   for (const after of [recurring, {id:4}, {...cleared,sequence:{id:90}}, {...cleared,id:5}]) {
     assert.ok((await run(recurring,after)).result.error);
   }
@@ -386,4 +386,18 @@ test('adds a specified repeat rule, verifies its exact cadence and retries witho
     record={task:before}; assert.ok((await update(input)).error);
   }
   assert.equal(calls.length,1);
+});
+
+test('Slack shows only the requested edit, keeps links intact and never substitutes a numerical assignee',()=>{
+  const {verifiedTaskReply}=require('../../src/surfaces/slack/verified-task-reply');
+  const {formatSlackMessagePayload}=require('../../src/surfaces/slack/table-format');
+  const e={id:'e',tool_name:'teamwork_update_task',access_mode:'write',status:'succeeded',audit:{complete_chain_verified:true}};
+  const result={verified:true,task_id:'4',name:'Proof | <@U1> & QA',url:'https://example.test/app/tasks/4',
+    progress:0,due_date:'2027-01-03',priority:'high',assignee_names:['Teamwork user 999999'],changed:['due_date']};
+  const render=()=>formatSlackMessagePayload(verifiedTaskReply([e],new Map([['e',{name:e.tool_name,result}]]))).text;
+  assert.match(render(),/^I updated <https:\/\/example\.test\/app\/tasks\/4\|Proof [^<>|]+QA>\.\nDue Jan 3, 2027$/);
+  assert.doesNotMatch(render(),/priority|0%|<@|999999/i);
+  result.changed=['assignee_ids','progress'];
+  assert.match(render(),/Assignment confirmed · 0% complete$/);
+  assert.doesNotMatch(render(),/priority|Due|999999/i);
 });

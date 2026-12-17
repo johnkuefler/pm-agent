@@ -1,5 +1,6 @@
 'use strict';
 
+const {decision,followsReview}=require('./teamwork-reply');
 const {randomBytes} = require('node:crypto');
 const {keyFor} = require('../../runtime/collaboration-store');
 const attestation = require('../../runtime/source-attestation');
@@ -7,7 +8,7 @@ const {signedActor} = require('./drive-pdfs');
 
 const definition = {
   name: 'teamwork_preview_time_billing',
-  description: 'Prepare a private, read-only review of changing existing Teamwork time logs to billable or non-billable. Use project for everyone on one project only when explicitly requested, mine for all of the sender\'s entries there, or entries for specific time log IDs. Never broaden a filtered request. Ask for specific IDs for unsupported filters. Never use task IDs as log IDs. The server supplies the review and handles separate confirmation. Do not use any other tool for this change.',
+  description: 'Prepare a private, read-only review of changing existing Teamwork time logs to billable or non-billable. Use project for everyone on one project only when explicitly requested, mine for all of the sender\'s entries there, or entries for specific time log IDs. Never broaden a filtered request. Resolve entries from live data. Ask for a name, date or link if the selection is ambiguous. Never ask the requester for IDs. Never use task IDs as log IDs. The server supplies the review and handles separate confirmation. Do not use any other tool for this change.',
   input_schema: {type:'object', additionalProperties:false, required:['project_id','scope','billable'],
     properties:{project_id:{type:'integer',minimum:1}, scope:{type:'string',enum:['project','mine','entries']},
       billable:{type:'boolean'},entry_ids:{type:'array',maxItems:100,items:{type:'integer',minimum:1}}}}
@@ -24,7 +25,7 @@ function editable(t) {
     typeof t.isBillable==='boolean' && t.isBillable===t.billable && !!t.updatedAt;
 }
 
-function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.now}) {
+function timeBilling({access,store,get,send,financial,slack,post,botId,history,thread,now=Date.now}) {
   const turns = new WeakMap();
   async function authorize({user,team}, project, scope) {
     const [member] = await access.verifiedStaff([user],team) || [];
@@ -65,7 +66,7 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.
         !Array.isArray(ids) || (scope==='entries')!==Boolean(ids.length) || !ids.every(positive) ||
         ids.length>100 || new Set(ids).size!==ids.length ||
         Object.keys(input).some(k=>!Object.hasOwn(definition.input_schema.properties,k)))
-      return 'I need one project and an exact scope. For a subset, give me the time entry IDs.';
+      return 'I need one project and an exact scope. For a subset, tell me which entries to use.';
     const auth = await authorize(ctx,project,scope);
     const {project:info} = await get(auth.base+'.json');
     if (info?.id!==project || info.status!=='active') return unavailable;
@@ -78,21 +79,21 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.
     const changes = chosen.filter(t=>editable(t) && t.isBillable!==billable);
     const skipped = chosen.length-already-changes.length;
     const title = String(info.name||'').replace(/\u2014/g,'-').replace(/[<>@*_~`\r\n]/g,' ').slice(0,100);
-    const target = (title && !financial(title) ? title+' ' : '')+'(project '+project+')';
-    const range = scope==='project' ? 'Everyone, all dates' : scope==='mine' ? 'Only your entries, all dates' : 'Entry IDs '+ids.join(', ');
+    const target = title && !financial(title) ? title.replace(new RegExp(' - '+project+'$'),'') : 'This project';
+    const range = scope==='project' ? 'Everyone, all dates' : scope==='mine' ? 'Only your entries, all dates' : ids.length+' selected entries';
     const summary = target+'\n'+range+'. '+already+' already '+label(billable)+'. '+skipped+' protected or unverifiable.';
     if (!changes.length) return summary+' No changes needed or available.';
-    if (changes.length>100) return summary+' I found '+changes.length+' changes. Send up to 100 time entry IDs per review.';
+    if (changes.length>100) return summary+' I found '+changes.length+' changes. Which group of up to 100 should I start with?';
     const code = randomBytes(6).toString('hex');
     const bulk = scope==='project' && auth.siteAdmin && !skipped;
-    const plan = {project,scope,billable,bulk,person:auth.id,code,expires:now()+600000,
+    const question = summary+'\nI can mark '+changes.length+' time '+(changes.length===1?'entry':'entries')+' '+label(billable)+
+      '. '+(bulk?'This includes all matching uninvoiced entries, including approved weeks. ':'')+
+      (ctx.shared?'Use the button below to confirm.':'Should I go ahead?');
+    const plan = {project,scope,billable,bulk,person:auth.id,code,expires:now()+600000,target,question,thread:ctx.thread,
       entries:changes.map(t=>({id:t.id,stamp:stamp(t)}))};
     if (!(await store.update(ctx.key,prev=>Number(prev?.ts)>=Number(ctx.ts) ? null : {...plan,ts:ctx.ts})).changed) return stale;
     ctx.code = code;
-    const how = ctx.shared ? 'use the button here or mention me in this channel followed by' : 'reply in this DM with';
-    return summary+'\nI can mark '+changes.length+' time '+(changes.length===1?'entry':'entries')+' '+label(billable)+
-      '. No changes yet. '+(bulk?'This covers all matching uninvoiced entries at execution, including approved weeks. ':'')+
-      'To confirm within 10 minutes, '+how+' `Confirm time '+code+'`.';
+    return question;
   }
   async function apply(ctx,plan) {
     const {project,scope,billable,person,entries} = plan;
@@ -134,7 +135,7 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.
       for (let i=0;i<entries.length;i+=4) await Promise.allSettled(entries.slice(i,i+4).map(change));
     }
     const unknown = entries.length-skipped-verified-approved;
-    const text = 'I verified '+verified+' of '+entries.length+' reviewed time entries as '+label(billable)+' on project '+project+'.'+
+    const text = 'I verified '+verified+' of '+entries.length+' reviewed time entries as '+label(billable)+' on '+(plan.target||'the project')+'.'+
       (skipped?' I skipped '+skipped+' that changed or became restricted.':'')+
       (approved?' Teamwork blocked '+approved+' in approved timesheets. A site admin can request a whole-project billing change if appropriate.':'')+
       (unknown?' I couldn’t verify '+unknown+'. Please check Teamwork before retrying.':'');
@@ -166,14 +167,15 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.
     }
   }
 
-  async function confirm(ctx,code) {
-    const claim = await store.update(ctx.key,p=>p && p.code===code && Number(ctx.ts)>Number(p.ts) && p.expires>now() ?
+  async function confirm(ctx,code,cancel=false) {
+    const claim = await store.update(ctx.key,p=>p && p.code===code && (p.thread||null)===(ctx.thread||null) && Number(ctx.ts)>Number(p.ts) && p.expires>now() ?
       {...p,code:null,claimed:ctx.ts} : null);
     if (!claim.changed) {
       if (!ctx.shared) return stale;
       await privateNotice(ctx,stale).catch(()=>{});
       return '';
     }
+    if (cancel) return 'I’ll leave those time entries as they are.';
     const result = await apply(ctx,claim.value).catch(()=>({text:unavailable,complete:false}));
     if (!ctx.shared) return result.text;
     const delivered = await privateNotice(ctx,result.text).then(()=>true,()=>false);
@@ -183,7 +185,7 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.
   }
 
   async function inbound(event,source) {
-    if (event.subtype || event.files?.length || event.bot_id || event.app_id) return;
+    if (event.subtype || event.edited || event.files?.length || event.bot_id || event.app_id) return;
     const shared = event.type==='app_mention' && /^[CG]/.test(event.channel) &&
       [undefined,null,'channel','group'].includes(event.channel_type);
     const bot = botId?.();
@@ -196,12 +198,15 @@ function timeBilling({access,store,get,send,financial,slack,post,botId,now=Date.
     const ctx = context(source.source_snapshot.team_id,event.user,event.channel,event.ts);
     // Only the original requester can consume this review in the originating conversation.
     const text = shared ? event.text.replace(mention,'') : event.text || '';
-    const match = /^Confirm time ([0-9a-f]{12})$/.exec(text.trim());
-    if (!match) {
-      turns.set(source,ctx);
-      return;
+    const answer = decision(text);
+    ctx.thread = shared ? null : event.thread_ts || null;
+    if (answer?.kind === 'time') return answer.invalid ? stale : confirm(ctx,answer.code,answer.cancel);
+    if (!shared && answer && !answer.kind) {
+      const pending = await store.read(ctx.key).catch(()=>null);
+      if (pending?.code && (pending.thread || null)===ctx.thread && await followsReview(event,pending,bot,history,thread))
+        return confirm(ctx,pending.code,answer.cancel);
     }
-    return confirm(ctx,match[1]);
+    turns.set(source,ctx);
   }
 
   // Called only by the signed Slack action endpoint. Never accept a destination from the button value.
