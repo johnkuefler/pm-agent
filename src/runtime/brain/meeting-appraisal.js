@@ -28,7 +28,7 @@ async function appraiseMeetingEvent({apiKey,prior,context,group=false,issues=pri
   return {...result,sameIssue:result.issueIndex>=0};
 }
 
-function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, captionMs = settleMs, lifetimeMs = 60000, now = Date.now }) {
+function createMeetingAppraisal({ classify, available, publish, onDecision, acoustic=false, settleMs = 1050, captionMs = settleMs, group, lifetimeMs = 60000, now = Date.now }) {
   let issues = [], turnContext = [], state = 'steady', words = '', lastEnd = -1;
   let settle, expiry, generation = 0, count = 0, turnCalls = 0;
   const pending=new Map();
@@ -164,7 +164,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // a rolling prefix. A sentence boundary can still take the fast path.
     // The pause and the caption stability window overlap. Restarting the
     // whole timer here made an already stable question wait twice.
-    const stability=turnCalls ? Math.max(settleMs,captionMs*1.6) : captionMs;
+    // Group review starts earlier. Reserve its second attempt for a
+    // stable addressee instead of spending both on rolling ASR fragments.
+    const stability=turnCalls ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
     const delay = acoustic && !clause ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
   }
