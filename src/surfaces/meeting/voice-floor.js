@@ -19,7 +19,8 @@ function pauseFor(words, fallback, detail, direct) {
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
 function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation }) {
-  let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
+  let quietMs, inputMs, lastDelivery, playbackEnd, warned, pending, onset, stale;
+  const playing=()=>now()<Math.max(lastDelivery+500,playbackEnd);
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
   let waitingForAudio, lookupPending, dictation, invitation;
@@ -51,7 +52,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     silent = false;
     extended = false;
     quietMs = outputQuiet = windowMin = Infinity;
-    lastDelivery = lastVoicedOutput = -Infinity;
+    playbackEnd = lastDelivery = lastVoicedOutput = -Infinity;
     inputMs = noise = windowMs = speechMs = 0;
     onset = null;
     warned = stale = false;
@@ -89,6 +90,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     if (!audible) return;
     invitation=null;
     lastDelivery = now();
+    // Buffered PCM can be released in a burst. The last packet may be
+    // old while the browser still has most of the answer left to play.
+    const duration=Buffer.byteLength(event.delta,'base64')/48;
+    playbackEnd=(playbackEnd>lastDelivery ? playbackEnd : lastDelivery+100)+duration;
     // Count first audible relay output, including the caller's measured pause.
     // Captions, silence and buffered audio that never left the relay do not qualify.
     if (waitingForAudio !== false) {
@@ -133,14 +138,14 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       // A single loud frame from a second microphone used to throw away
       // the pending answer and restart the entire review. Freeze the pause
       // during a transient, but never release into an emerging interruption.
-      const confirm = now()-lastDelivery<500 ? 100 : shared && (holding || invitation) && quietMs>=180 ? 60 : 0;
+      const confirm = playing() ? 100 : shared && (holding || invitation) && quietMs>=180 ? 60 : 0;
       if (aboveNoise && speechMs>=confirm) { quietMs = 0; voiced = true; }
       else if (!aboveNoise) quietMs += ms;
     }
     if (voiced) {
       invitation=null;
       dictation=null;
-      if (!holding)review.finish(now()-lastDelivery<500);
+      if (!holding)review.finish(playing());
       waitingForAudio = lookupPending = false;
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
@@ -163,10 +168,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       recover();
     }
     if (holding && !paused && quietMs>=180) {paused=1;pause?.(false);}
-    if (voiced && now() - lastDelivery < 500) {
+    if (voiced && playing()) {
       stats.yields++;
       send({ type: 'nora.yield' });
-      lastDelivery = -Infinity;
+      playbackEnd = lastDelivery = -Infinity;
       discard();
     }
     // The two streams aren't frame-aligned. A candidate beginning on the
@@ -251,7 +256,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     review.reset();
     waitingForAudio = lookupPending = false;
     stats.quietTurns=(stats.quietTurns||0)+1;
-    if (lastDelivery>=releasedAt) send({type:'nora.yield'});
+    if (lastDelivery>=releasedAt) {
+      send({type:'nora.yield'});
+      playbackEnd = lastDelivery = -Infinity;
+    }
     return true;
   }
   return { input, output, reset, hear, suppress, submitted, finish:review.finish, stats };

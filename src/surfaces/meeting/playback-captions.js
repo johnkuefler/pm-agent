@@ -68,7 +68,16 @@ function createPlaybackCaptions({ session, current, now = Date.now }) {
     b.end = end;
   }
 
-  return { release, played, flush };
+  // A call without a lookup bridge still needs to recognize a follow-up.
+  // The last burst is flushed at the end of the next human turn, so use
+  // its receipts directly without creating a second conversation history.
+  function recentReply(financial) {
+    if (!active() || !financial || !burst?.start || burst.pending.size || burst.invalid ||
+        burst.window!==session.voiceStartedAt || now()-burst.end>15000 || !burst.text.trim() ||
+        financial(burst.text)) return;
+    return {lastReply:burst.text.slice(-450)};
+  }
+  return { release, played, flush, recentReply };
 }
 
 module.exports = { createPlaybackCaptions };

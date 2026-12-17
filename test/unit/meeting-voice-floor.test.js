@@ -42,6 +42,21 @@ test('group mic transients leave an opening intact, sustained speech takes the f
   floor.output(audio);assert.equal(sent.length,2);
 });
 
+test('a speaker can interrupt buffered playback after the last packet left the relay',()=>{
+  for(const elapsed of [850,1800]){
+    let now=0;
+    const sent=[];
+    const floor=createVoiceFloor({current:()=>true,group:()=>true,send:e=>sent.push(e.type),now:()=>now});
+    floor.input(packet(800,200));
+    for(let i=0;i<12;i++)floor.output({type:'session.output_audio.delta',delta:packet(750,120)});
+    floor.input(packet(0,1100));
+    now+=elapsed;
+    floor.input(packet(800,40));assert.equal(sent.length,12);
+    floor.input(packet(800,120));floor.input(packet(800,200));
+    assert.equal(sent.filter(t=>t==='nora.yield').length,elapsed===850?1:0);
+  }
+});
+
 test('only a still-current unanswered invitation gets one silent retry on measured room silence',()=>{
   for(const path of ['missed','interrupt','mute','revision','played','lookup','blocked','aside','solo']){
     let retries=0,blocked=false,decision={invited:path!=='aside'};
