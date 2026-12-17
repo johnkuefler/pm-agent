@@ -18,11 +18,11 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation }) {
   let quietMs, inputMs, lastDelivery, warned, pending, onset, stale;
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
-  let waitingForAudio, lookupPending, dictation;
+  let waitingForAudio, lookupPending, dictation, invitation;
   const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
     lookupSubmissions:0, lookupAudio:0};
   const review=require('../../runtime/reply-checks').voiceChecks(stats);
@@ -30,6 +30,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   // typography. Stop on an acoustic boundary so the final word can finish.
   const letters=text=>String(text||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
   function submitted(text,sourceMismatch,started,compose=false,recover) {
+    invitation=null;
     dictation=compose ? {target:letters(text),caption:''} : null;
     // Input can stall between classification and submission.
     pending=[];
@@ -39,6 +40,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     review.submit(text,sourceMismatch);
   }
   function reset() {
+    invitation=null;
     review.reset();
     dictation=null;
     waitingForAudio = lookupPending = false;
@@ -85,6 +87,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     review.delivered(event,audible);
     if(event.type==='session.output_transcript.delta')delivered?.(event);
     if (!audible) return;
+    invitation=null;
     lastDelivery = now();
     // Count first audible relay output, including the caller's measured pause.
     // Captions, silence and buffered audio that never left the relay do not qualify.
@@ -110,6 +113,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   function input(base64) {
     if (!current()) { reset(); return; }
     const pcm = Buffer.from(base64, 'base64');
+    const shared=group?.();
     let voiced = false;
     for (let pos = 0; pos < pcm.length; pos += 960) {
       const frame = pcm.subarray(pos, pos + 960);
@@ -126,15 +130,29 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       // Confirm sustained input on the audio clock, independent of packet boundaries.
       const aboveNoise = rms > Math.max(160, noise * 2.3);
       speechMs = aboveNoise ? speechMs + ms : 0;
-      if (aboveNoise && (now() - lastDelivery >= 500 || speechMs >= 100)) { quietMs = 0; voiced = true; }
-      else quietMs += ms;
+      // A single loud frame from a second microphone used to throw away
+      // the pending answer and restart the entire review. Freeze the pause
+      // during a transient, but never release into an emerging interruption.
+      const confirm = now()-lastDelivery<500 ? 100 : shared && (holding || invitation) && quietMs>=180 ? 60 : 0;
+      if (aboveNoise && speechMs>=confirm) { quietMs = 0; voiced = true; }
+      else if (!aboveNoise) quietMs += ms;
     }
     if (voiced) {
+      invitation=null;
       dictation=null;
       if (!holding)review.finish(now()-lastDelivery<500);
       waitingForAudio = lookupPending = false;
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
+    }
+    if (shared && speechMs && !voiced) return;
+    // One reminder on the live input clock only. Never replay audio or
+    // carry an invitation across new speech, a revised caption or a read.
+    if (invitation && quietMs-waitingForAudio>=1400) {
+      const original=invitation;
+      invitation=null;
+      if (!silent && !holding && original===appraisal?.() && !waitingForLine?.() && !lookupPending)
+        recoverInvitation?.();
     }
     // A provider can finish a withheld utterance and ignore the checked
     // response. Only retry on a live silent input stream before any playback.
@@ -158,7 +176,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     // In direct calls the last word often arrives around a second after
     // the audio. Use that pause to stabilize it instead of classifying a
     // partial name. Punctuation and provider requests can still start early.
-    if (holding && paused===1 && quietMs>=Math.min(direct ? pauseMs : 450,normal)) {paused=2;pause?.(true);}
+    if (holding && paused===1 && quietMs>=Math.min(direct && !shared ? pauseMs : 450,normal)) {paused=2;pause?.(true);}
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     // Delay the provider's go-ahead only while the current question is
     // being assessed. A delegation already in progress owns its own wait.
@@ -178,6 +196,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       silent = endTurn?.(warned && !pending.length,words,pending.some(([,audible])=>audible)) === 'quiet';
       releasedAt = now();
       waitingForAudio = silent ? false : quietMs;
+      const decision=appraisal?.();
+      invitation=!silent && shared && decision?.invited && !lookupPending && !waitingForLine?.() ? decision : null;
       if (silent)stats.quietTurns=(stats.quietTurns||0)+1;
       if (silent)review.reset();
       else review.start();

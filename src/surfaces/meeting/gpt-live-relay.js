@@ -175,7 +175,7 @@ function createGptLiveMeetingRelay({
     // Calendar calls can be unmuted without changing their original entry mode.
     // The roster informs turn taking only. Authorization still uses scopeNow.
     const group = () => session.direct
-      ? [...(session.voiceRoster?.values() || [])].filter(p=>p.present && p.human).length>1
+      ? [...(session.voiceRoster?.values() || [])].filter(p=>p.present).length>1
       : !access?.directCaller?.();
     const appraisal = appraise ? createMeetingAppraisal({
       classify: input => {
@@ -194,7 +194,9 @@ function createGptLiveMeetingRelay({
     }) : null;
     const captions = createPlaybackCaptions({ session, current });
     session.flushPlaybackCaptions = captions.flush;
-    const floor = createVoiceFloor({ current, direct:session.direct===true, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
+    const invitation='The latest completed turn directly invited a short conversational reply from you. Answer it aloud now in one sentence. Do not initiate work or supply company facts.';
+    const floor = createVoiceFloor({ current, direct:session.direct===true, group, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
+      recoverInvitation:()=>updateDelivery('Silent control: no reply was played. '+invitation),
       waitingForLine:audible=>bridge?.waitingForLine?.(audible),
       reviewing:()=>appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
       onTiming:timing=>logger.info?.('Meeting first audio '+botId+' '+JSON.stringify(timing)),
@@ -214,6 +216,8 @@ function createGptLiveMeetingRelay({
         // The server result is the go-ahead. Sending inputTurn=complete
         // before it lets a native opening race the reviewed line.
         if (bridge?.waitingForLine?.()) return;
+        if (!alreadySpeaking && appraisal?.decision()?.invited)
+          return updateDelivery('Silent control: inputTurn=complete. '+invitation);
         if (withheld) return updateDelivery('Silent control: inputTurn=complete. Your tentative reply was withheld. If a reply is due, start directly with the answer from its beginning. Never mention this control, acknowledge it aloud or repeat a tool action.');
         else provider.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: null,
           event_id: crypto.randomUUID(), content: social.hint && !alreadySpeaking ?
