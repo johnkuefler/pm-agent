@@ -41,7 +41,7 @@ function meetingMessage(key, m) {
   return { text: escape(text), blocks: [{ type: 'section', text: { type: 'plain_text', text } },
     ...(buttons.length ? [{ type: 'actions', elements: buttons }] : [])], unfurl_links: false, unfurl_media: false };
 }
-function registerCommands(app, { track, reserve, run, unavailable, control, scope, confirmTime }) {
+function registerCommands(app, { track, reserve, run, unavailable, control, scope, confirmTime, confirmRenewal }) {
   const form = express.urlencoded({ extended: false, limit: '64kb', verify: (req, _res, buf) => { req.rawBody = buf; } });
   function signed(req) {
     return verifySlackRequest({ body: {}, rawBody: req.rawBody, timestamp: req.get('x-slack-request-timestamp'),
@@ -74,6 +74,10 @@ function registerCommands(app, { track, reserve, run, unavailable, control, scop
     const action = p.actions?.[0];
     if (p.type !== 'block_actions' || !action) return res.sendStatus(400);
     res.status(200).end();
+    if (action.action_id === require('./software-renewals').actionId && confirmRenewal) {
+      track('nora-renewal-confirm', () => confirmRenewal(p));
+      return;
+    }
     if (action.action_id === 'nora_time_confirm' && confirmTime) {
       track('nora-time-confirm', () => confirmTime(p));
       return;

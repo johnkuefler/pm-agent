@@ -1287,6 +1287,7 @@ async function postScopedSlack(origin, message, observation) {
   return receipt;
 }
 const collaboration = createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState, publicNews: publicAiNews, expression:emotionControl.current, directory: LOCAL_DATA_DIR, financial: containsFinancialContent, twGet: twApiGet,
+  renewalAccess: { approved:isFinancialApproved, mark:markThreadJoined },
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
   post: postScopedSlack, statusReceipt: (origin, ts) => auditScopedReceipt(origin, {ok:true,ts}, 'meeting_status'), engage: shouldEngageInThread,
