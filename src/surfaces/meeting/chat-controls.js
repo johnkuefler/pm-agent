@@ -2,8 +2,7 @@
 const { EVENTS, trackSpeaker } = require('./speaker-labels');
 const { observeAudience } = require('./live-discussion');
 
-// Meeting chat is not a conversational surface. It accepts only these two exact voice-control
-// commands so Nora can remain safely muted until a participant deliberately turns her on.
+// Mute and unmute require an explicit control from a participant.
 function parseNoraMuteCommand(text) {
   const normalized = String(text || '').trim().toLowerCase().replace(/[.!]+$/, '').trim();
   const match = normalized.match(/^(?:@?nora[\s,:-]+(unmute|mute)|(unmute|mute)[\s,:-]+@?nora)$/);
@@ -11,12 +10,13 @@ function parseNoraMuteCommand(text) {
 }
 
 function registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
-  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, collaboration, persistMute }) {
+  axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, collaboration, persistMute, screens }) {
 function setMeetingMuted(botId, muted) {
   if (!botId) return null;
   const session = sessions[botId] || (sessions[botId] = newSession());
   if (muted && !session.muted) session.resetMeetingAppraisal?.();
   session.muted = Boolean(muted);
+  if(muted)session.sharedWindow?.stop();
   if (session.voiceClientWs?.readyState === 1) {
     try {
       session.voiceClientWs.send(JSON.stringify({ type: 'nora.mute', muted: session.muted }));
@@ -36,6 +36,9 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
     const bot = req.body?.data?.bot?.id;
     if (bot && EVENTS.includes(eventType)) {
       const session = sessions[bot] || (sessions[bot] = newSession());
+      if(req.recallVerified && (eventType==='participant_events.join'||eventType==='participant_events.leave')){
+        session.sharedWindow?.stop();
+      }
       observeAudience(session, req.body);
       trackSpeaker(session, req.body);
     }
@@ -46,6 +49,7 @@ app.post('/webhook/chat-control', verifyRecallRealtime, async (req, res) => {
   }
   const eventData = req.body?.data?.data;
   const text = eventData?.data?.text || req.body?.data?.chat_message?.text || '';
+  if(req.recallVerified && screens && await screens.command(req.body).catch(()=>true))return;
   if (req.recallVerified && /^nora[,\s]+confirm task\b/i.test(text.trim())) {
     await collaboration.spokenTasks.chat(req.body);
     return;

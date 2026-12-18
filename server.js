@@ -1702,6 +1702,9 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
 });
 
 registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
+  screens:require('./src/surfaces/meeting/screen-share').screenSharing({server,sessions,host:publicHost,financial:containsFinancialContent,
+    privateChat:(bot,to,message)=>axios.post(RECALL_BASE+'/bot/'+bot+'/send_chat_message/',{to,message},{
+      headers:{Authorization:'Token '+process.env.RECALL_API_KEY},timeout:RECALL_CONTROL_TIMEOUT_MS})}),
   axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, collaboration, persistMute: async (bot, muted) => {
     for (const record of Object.values(sessionTokens)) if (record?.bot_id === bot) record.muted = muted;
     recallCollaboration.onMute(bot, muted);

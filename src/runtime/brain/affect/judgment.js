@@ -74,7 +74,8 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:150,
-      messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)+shortcut},{role:'user',content:JSON.stringify(dialogue)}],
+      messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)+shortcut+
+        (voice && dialogue.context?.sharing?' A presenter is sharing a window. For questions and follow-ups about the visible UI, use general with work and no sources. The voice model has visual context. Actual requests for records or the meeting history still need their usual sources.':'')},{role:'user',content:JSON.stringify(dialogue)}],
       response_format:{type:'json_schema',json_schema:{name:'social_appraisal',strict:true,schema}}})
   });
   if(!response.ok)throw new Error('Appraisal unavailable');

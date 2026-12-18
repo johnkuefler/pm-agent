@@ -12,7 +12,7 @@ const { WebSocket } = require('ws');
 const { answerKnowledge } = require('../src/runtime/knowledge-answer');
 const { collaborationStore } = require('../src/runtime/collaboration-store');
 const { voiceLookup } = require('../src/surfaces/meeting/live-lookup');
-const { createGptLiveMeetingRelay } = require('../src/surfaces/meeting/gpt-live-relay');
+const { createGptLiveMeetingRelay, DEFAULT_MODEL } = require('../src/surfaces/meeting/gpt-live-relay');
 
 // Match the relay's PCM16 energy gate. Silence and captions alone are not speech.
 function audible(pcm, threshold = 125) {
@@ -130,6 +130,7 @@ async function main() {
     const deadline=Date.now()+45000;
     while (!started && Date.now()<deadline && !report.provider_error) await delay(25);
     if (!started) throw new Error('Voice session did not start.');
+    if (report.confirmed_model!==DEFAULT_MODEL) throw new Error('Unexpected voice model: '+report.confirmed_model);
     for (let pos=0; Date.now()<deadline && !report.verified_spoken_answer && !report.provider_error; pos+=4800) {
       if(pos<=lastVoice && pos+4800>lastVoice)endOfQuestion=Date.now();
       const pcm=pos<data.length ? data.subarray(pos,pos+4800) : Buffer.alloc(4800);
