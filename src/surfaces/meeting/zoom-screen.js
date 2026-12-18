@@ -91,6 +91,8 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       let busy=false,previous,last=now(),sink,shown=false,decode,format,lastSample=-Infinity;
       const share={person,start:at,latest:-Infinity,put,valid,stop};
       active=session.sharedWindow=share;
+      let denied,again=0,decoded=false;
+      if(session.screenSink?.ready())session.screenSink.starting?.();
       log('started');
       function valid(){
         const p=session.voiceRoster?.get(person);
@@ -120,7 +122,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
         const bytes=Buffer.from(buffer,'base64');
         if(event===HD){
           if(!decode){
-            const timeout=setTimeout(()=>{if(!shown && !signal.aborted){log('decoder timeout');stop();}},20000);
+            const timeout=setTimeout(()=>{if(!decoded && !signal.aborted){log('decoder timeout');stop();}},20000);
             timeout.unref();
             signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
             decode=shareDecoder({signal,frame:present,failed(){log('decoder failed');stop();}});
@@ -133,19 +135,28 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       }
       async function present(bytes){
         if(!valid())return stop();
-        if(busy || !session.screenSink?.ready())return;
+        decoded=true;
+        if(busy || !session.screenSink?.ready() || now()<again)return;
         if(format===HD && now()-lastSample<450)return;
         lastSample=now();
         sink=session.screenSink;
         busy=true;
         try{
           const digest=createHash('sha256').update(bytes).digest('hex');
+          if(denied===digest)return;
           share.check=sink.check;share.rated=sink.rated;
           if(previous===digest && !share.review && share.goal===share.evaluated && share.check?.()===share.compared)return;
           share.inspecting=true;
           const view=await safe(bytes,signal,share);
           if(!valid())return stop();
-          if(!view){sink.blocked?.();return stop('blocked');}
+          if(!view){
+            if(shown){sink.blocked?.();return stop('blocked');}
+            // A share picker or private tab often appears before the
+            // intended window. Never publish it or retry the same picture.
+            if(!denied){log('first view hidden');sink.blocked?.(true);}
+            denied=digest;again=now()+1800;
+            return;
+          }
           if(!await sink.publish(bytes,signal)||!valid())return stop('publish');
           if(!shown){
             const size=format===HD?await require('@napi-rs/canvas').loadImage(bytes):null;

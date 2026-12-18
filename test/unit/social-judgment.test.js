@@ -77,6 +77,11 @@ test('group voice shortcuts are closed labels, never an alternate source of inst
   for(const invalid of [{turn:'invite',extra:true},{turn:'ignore'},{turn:{...work,invited:true}},{turn:{...work,issueIndex:1}}])
     await assert.rejects(run(invalid));
 });
+test('solo voice supports fast social acknowledgments but not model-defined actions',async()=>{
+  const run=turn=>judge({apiKey:'test',voice:true,dialogue:{group:false,recentIssues:[]},post:async()=>reply({turn})});
+  assert.equal((await run('invite')).move,'chat');
+  for(const invalid of ['flag','aside','visible','approve'])await assert.rejects(run(invalid));
+});
 test('voice and Slack use the same labels with a bounded issue pointer',async()=>{
   const {workload,subject,...a}=action('listen',{event:'strain'});
   const run=i=>judge({apiKey:'test',voice:true,dialogue:{recentIssues:[{}]},post:async()=>reply({...a,issueIndex:i})});

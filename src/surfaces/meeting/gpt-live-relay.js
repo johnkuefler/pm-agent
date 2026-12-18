@@ -201,7 +201,9 @@ function createGptLiveMeetingRelay({
     }
     const screenSink={
       ready:()=>current() && transport.ready && provider.readyState===WebSocket.OPEN,
-      blocked(){
+      starting(){background('Zoom has signaled a share. The picture is still arriving. If asked before video arrives, say it is connecting. Never guess what is shown.');},
+      blocked(warming=false){
+        if(warming)return background('Zoom is sharing, but the first image is hidden by the privacy check. If asked, suggest switching to just the relevant non-sensitive content. New frames will be checked automatically.');
         if(provider.publish)session.blockedScreen={audience};
         else background(hidden);
       },
@@ -267,8 +269,9 @@ function createGptLiveMeetingRelay({
       : !access?.directCaller?.();
     const appraisal = appraise ? createMeetingAppraisal({
       classify: async input => {
-        if(session.direct && !session.sharedWindow && bridge?.prepare?.(input.signal))
-          updateDelivery('Silent control: the server is reviewing this turn. Stop any tentative speech now. Wait silently for inputTurn=complete or the server result.');
+        // Previewing a possible lookup is not a delegation. Let native
+        // speech prepare in parallel behind the existing playback hold.
+        if(session.direct && !session.sharedWindow)bridge?.prepare?.(input.signal);
         const context=bridge ? bridge.context?.() : captions.recentReply(financial);
         const share=session.sharedWindow;
         const result=await appraise({ ...input, apiKey,group:group(),context:share?
