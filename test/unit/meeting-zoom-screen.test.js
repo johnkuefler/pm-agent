@@ -97,10 +97,12 @@ test('stop, permission change, reconnect and audience changes discard in-flight 
 });
 test('a blocked change clears the prior visual context and cannot resume itself',async t=>{
   let allow=true;const f=await fixture(t,()=>allow);
+  let blocked=0;f.session.screenSink.blocked=()=>blocked++;
   f.send(on);f.send();await delay();allow=false;
   f.send(frame,{buffer:createCanvas(320,200).toBuffer('image/png').toString('base64')});await delay();
   f.send();await delay();
   assert.equal(f.published.length,1);assert.equal(f.reset(),1);assert.equal(f.inspected.length,2);
+  assert.equal(blocked,1);
 });
 test('native safety check uses PNG data without persistence',async()=>{
   await describeFrame(png,null,async(_,opts)=>{
