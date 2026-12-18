@@ -496,18 +496,17 @@ test('a spoken client wiki correction reads the wiki and excludes earlier Teamwo
 });
 
 test('misheard client names resolve only within the current meeting grants', () => {
-  const { resolveSpokenClient, sharedClientNames } = require('../../src/surfaces/meeting/spoken-clients');
+  const { resolveSpokenClient } = require('../../src/surfaces/meeting/spoken-clients');
   const catalog = { a:{clientName:'Code of Silence',voiceAliases:['Codus Island']}, b:{clientName:'Other',voiceAliases:['Codus Island']} };
   const scope = {resources:['a'],catalog};
   const question = "Can you give me a rundown of what's going on on Codus Island";
-  assert.deepEqual(sharedClientNames(scope), ['Code of Silence']);
   assert.equal(resolveSpokenClient(question,scope).question, question.replace('Codus Island','Code of Silence'));
   assert.equal(resolveSpokenClient(question,{resources:[],catalog}).question,question);
   assert.ok(resolveSpokenClient(question,{resources:['a','b'],catalog}).ambiguous);
   assert.equal(resolveSpokenClient('Codus Islanders',scope).question,'Codus Islanders');
   const unclear = resolveSpokenClient("What's going on with Kotas Isle?",scope,null,{route:'brief'});
-  assert.equal(unclear.confirmClient, 'Code of Silence');
-  assert.equal(resolveSpokenClient('yes',scope,unclear).question,"What's going on with Code of Silence?");
+  assert.equal(unclear.confirmClient, undefined);
+  assert.equal(resolveSpokenClient('yes',scope,unclear).question,'yes');
   assert.equal(resolveSpokenClient('yes',{resources:[],catalog},unclear).question,'yes');
 });
 

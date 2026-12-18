@@ -3,7 +3,7 @@ const {keyFor}=require('../collaboration-store');
 const {emailHash}=require('../../integrations/staff-directory');
 const {accountKey}=require('./agency-access');
 
-// A directory enrollment is evidence for meeting history only. It cannot
+// A directory enrollment is evidence for read-only meeting audiences. It cannot
 // authorize a task, take control of a microphone or create a manual link.
 const directoryKey=keyFor('historydirectory','zoom');
 async function enroll({pairs,store,access,staff,apply=false,now=Date.now}){
@@ -50,4 +50,16 @@ function historyDirectory({store,access,workspace}){
   }
   return {resolve,audience};
 }
-module.exports={directoryKey,enroll,historyDirectory};
+// Resolve the entire signed roster against current Slack and Teamwork
+// membership on both reads and delivery. Never infer staff from a host.
+async function meetingReaders({roster,scopeNow,directory,team}){
+  const scope=scopeNow(),current=roster();
+  const present=[...(current?.values()||[])].filter(p=>p.present);
+  const shared={staff:false,users:[],scope};
+  if(!scope || !current?.fromAdmission || current.uncertain || !present.length ||
+     !present.every(p=>p.stableId && p.joinedAt && p.recording))return shared;
+  const users=await directory.audience(present.map(p=>p.stableId),team).catch(()=>[]);
+  if(scopeNow()?.revision!==scope.revision)return {staff:false,users:[]};
+  return {staff:users.length>0,users,scope};
+}
+module.exports={directoryKey,enroll,historyDirectory,meetingReaders};

@@ -89,7 +89,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
          Math.abs(now()-at)>15000){log('unavailable');return;}
       const controller=new AbortController(),{signal}=controller;
       let busy=false,previous,last=now(),sink,shown=false,decode,format,lastSample=-Infinity;
-      const share={person,start:at,latest:-Infinity,put,valid,stop};
+      const share={person,start:at,latest:-Infinity,put,valid,stop,visibility:'connecting'};
       active=session.sharedWindow=share;
       let denied,again=0,decoded=false,recovering=false;
       if(session.screenSink?.ready())session.screenSink.starting?.();
@@ -159,6 +159,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
             delete share.pending;
             delete share.review;
             delete share.draft;
+            share.visibility='refreshing';
             sink.refreshing?.();
             log('inspection timeout, awaiting fresh frame');
             return;
@@ -168,6 +169,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
             if(shown){sink.blocked?.();return stop('blocked');}
             // A share picker or private tab often appears before the
             // intended window. Never publish it or retry the same picture.
+            share.visibility='privacy check';
             if(!denied){log('first view hidden');sink.blocked?.(true);}
             denied=digest;again=now()+1800;
             return;
@@ -185,6 +187,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
             if(!valid())return stop();
             log(size?'visible '+size.width+'x'+size.height:'visible');
           }
+          share.visibility=share.partial?'partial':'visible';
           shown=true;previous=digest;share.inspecting=false;share.evaluated=view.goal;share.compared=view.check;
           sink.observe?.(view,share);
         }catch(error){

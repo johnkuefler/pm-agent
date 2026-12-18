@@ -1,16 +1,8 @@
 'use strict';
 
-function sharedClientNames(scope) {
-  return [...new Set((scope?.resources || []).map(id => scope.catalog?.[id]?.clientName)
-    .filter(name => typeof name === 'string' && name.trim()))];
-}
-
 // Only use aliases explicitly configured for this audience. A collision is a clarification,
 // never a reason to send the question to the first matching client's records.
-function resolveSpokenClient(question, scope, previous, decision) {
-  if (previous?.confirmClient && sharedClientNames(scope).includes(previous.confirmClient) && confirmsClient(question)) {
-    return { question: previous.confirmedQuestion };
-  }
+function resolveSpokenClient(question, scope) {
   const aliases = new Map();
   for (const id of scope?.resources || []) {
     const client = scope.catalog?.[id];
@@ -25,25 +17,32 @@ function resolveSpokenClient(question, scope, previous, decision) {
   if (!aliases.size) return { question };
   const keys = [...aliases.keys()].sort((a,b) => b.length - a.length)
     .map(key => key.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&'));
-  let ambiguous = false, matched = false;
+  let ambiguous = false;
   const normalized = question.replace(new RegExp('\\b(?:' + keys.join('|') + ')\\b', 'gi'), match => {
     const clients = aliases.get(match.toLowerCase());
-    if (clients.size === 1) { matched = true; return [...clients][0]; }
+    if (clients.size === 1) return [...clients][0];
     ambiguous = true;
     return match;
   });
-  const names = sharedClientNames(scope);
-  // If a new recognition error is outside the verified vocabulary, confirm a proper name
-  // before looking up any records. A yes only resumes this single read in this session.
-  const subject = !matched && !ambiguous && names.length === 1 && decision?.route==='brief'
-    && /\b(?:on|with|about|for)\s+([A-Z][\p{L}'’.-]*(?:\s+[A-Z][\p{L}'’.-]*){0,4})[?!. ]*$/u.exec(question);
-  if (subject) return { question, confirmClient: names[0],
-    confirmedQuestion: question.slice(0, subject.index) + subject[0].replace(subject[1], names[0]) };
   return { question: normalized, ambiguous };
 }
 
-function confirmsClient(question) {
-  return /^(?:yes|yeah|yep|correct|right|that's right)[.!\s]*$/i.test(question.trim());
+// Permissions describe the audience, not the subject. Only reopen a
+// client record named by the speaker or cited in a grounded follow-up.
+function spokenScope(scope,{question,decision,history}) {
+  if(!scope)return scope;
+  const prior=decision?.route==='followup' && decision.detail!=='correction' && history?.at(-1)?.sources;
+  const {norm}=require('../../runtime/brain/agency-directory');
+  const text=' '+norm(question)+' ',named=new Set();
+  for(const id of scope.resources){
+    const name=scope.catalog[id]?.clientName;
+    if(name && norm(name) && text.includes(' '+norm(name)+' '))named.add(name);
+  }
+  const resources=scope.resources.filter(id=>{
+    const name=scope.catalog[id]?.clientName;
+    return !name || named.has(name) || (!named.size && prior && prior.some(([key])=>key===id));
+  });
+  return {...scope,resources,catalog:Object.fromEntries(resources.map(id=>[id,scope.catalog[id]]))};
 }
 
-module.exports = { sharedClientNames, resolveSpokenClient };
+module.exports = { resolveSpokenClient, spokenScope };
