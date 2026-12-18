@@ -22,6 +22,16 @@ Nora can update the annual cost of one active subscription at a time. This featu
 
 5. Test the read path with an approved editor's direct mention such as `@Nora update ExampleApp annual cost to $120`, substituting an actual vendor. Inspect the private preview and let it expire. Only press the confirmation button for an authorized change. Recheck the tab name and ID at each annual rollover. Remove the setting to turn this workflow off.
 
+## Future file grants
+
+Share only the requested file with Nora's account at the minimum required role. While signed in to Google as Nora, run the following from a trusted operator checkout of the linked Railway project, substituting the file URL.
+
+```powershell
+railway run --service pm-agent --environment production railway run --service Postgres --environment production node scripts/authorize-drive-file.js 'GOOGLE_FILE_URL'
+```
+
+Open the one-time local link privately on that same computer. Confirm the name before selecting the file. The script checks Nora's app access directly against Google and reports the role. Append `--verify-only` to skip the picker. A file grant never adds a Slack editor or changes the workbook or tab selected for renewals. Do not paste sign-in links, passwords or access tokens in Slack.
+
 ## Behavior
 
 Nora checks the live headers and finds a unique vendor in column A. She skips monthly or inactive rows, formulas or validation in G, and rows where the annualized formula in H does not match G. For a reduction without a stated price she may offer the lower latest posted amount in R as a candidate. The requester must verify the annual period and confirm privately within ten minutes. Nora never treats a past charge or Slack history as approval.

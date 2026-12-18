@@ -89,7 +89,8 @@ function connections(store,login=signIn,start=launch){
     if(action==='status')return status();
     const entries=store.read();
     if(action==='save'){
-      const {label,email,password,platform}=store.open(box,action);
+      const input=store.open(box,action);
+      const {label,email,password,platform}=input;
       if(typeof email!=='string'||!/^.{1,254}$/.test(email)||typeof password!=='string'||!password.length||password.length>512)
         throw Error('Invalid account');
       if(platform==='teamwork'){
@@ -97,6 +98,13 @@ function connections(store,login=signIn,start=launch){
         await reset();
         entries.teamwork={label:'Teamwork training',grant:require('node:crypto').randomUUID(),email,password,enabled:true,state:'saved',checked:null,
           lastAttempt:entries.teamwork?.lastAttempt||0};
+      }else if(platform==='site'&&Object.keys(entries).length<24){
+        const site=await require('./approved-site').enroll(input);
+        const current=store.read();
+        if(Object.values(current).some(a=>a.origin===site.origin&&a.actors.some(v=>site.actors.includes(v))))throw Error('Remove existing grant first');
+        current[site.grant]=site;
+        store.write(current);
+        return status();
       }else if(platform==='reserve'&&typeof label==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,46}$/.test(label)&&Object.keys(entries).length<24){
         entries[require('node:crypto').randomUUID()]={label,email,password,enabled:false,state:'reserved',checked:null};
       }else throw Error('Unsupported platform');
@@ -124,6 +132,7 @@ function connections(store,login=signIn,start=launch){
     }else throw Error('Unsupported operation');
     return status();
   }
-  return {open,manage};
+  return {open,manage,web:cmd=>require('./approved-site').openSite(store,cmd),
+    valid:cmd=>require('./approved-site').valid(store,cmd.grant,cmd.viewer)};
 }
 module.exports={connections};

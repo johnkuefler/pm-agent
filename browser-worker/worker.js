@@ -57,8 +57,10 @@ function connect(){
         session=await require('./studio').studio(cmd.url);
         result=await session.perform(cmd);
         idle=setTimeout(end,60000);
+      }else if(cmd.op==='siteValid'&&hosted&&!session){
+        result={valid:accounts.valid(cmd)};
       }else if(cmd.op==='webStart'&&hosted&&!session){
-        session=await require('./public-web').publicSession(cmd.urls);
+        session=await accounts.web(cmd);
         result=await session.perform(cmd);
         idle=setTimeout(end,60000);
       }else if(cmd.op==='connections'&&accounts&&!session){
