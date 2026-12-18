@@ -1,0 +1,129 @@
+'use strict';
+
+const {createHash}=require('node:crypto');
+const {WebSocketServer}=require('ws');
+const {verifyRecallWebhookRequest}=require('./recall-verification');
+const ON='participant_events.screenshare_on', OFF='participant_events.screenshare_off';
+const FRAME='video_separate_png.data';
+const key=token=>createHash('sha256').update('zoom-screen/'+token).digest('hex');
+
+function subscription(host,token,url,env=process.env){
+  if(!token || !host || !env.RECALL_WORKSPACE_VERIFICATION_SECRET?.startsWith('whsec_') ||
+    env.NORA_ZOOM_SCREEN==='0')return;
+  try{
+    const u=new URL(url);
+    if(u.protocol!=='https:' || !/(^|\.)zoom\.(us|com)$/i.test(u.hostname))return;
+  }catch{return;}
+  return {
+    video:{video_mixed_layout:'gallery_view_v2',video_separate_png:{}},
+    endpoint:{type:'websocket',url:'wss://'+host+'/ws/zoom-screen/'+key(token)+'/',events:[ON,OFF,FRAME]}
+  };
+}
+
+// Recall authenticates the upgrade, not each frame. Bind the socket to one
+// launch without putting the usable avatar token into the endpoint URL.
+function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=process.env,logger=console}){
+  const wss=new WebSocketServer({noServer:true,maxPayload:1600000,perMessageDeflate:false});
+  const used=new Set();
+  function upgrade(req,socket,head){
+    if(!req.url?.startsWith('/ws/zoom-screen/'))return;
+    const id=req.headers['webhook-id']||req.headers['svix-id'];
+    const match=/^\/ws\/zoom-screen\/([a-f0-9]{64})\/$/.exec(req.url);
+    if(!match||!id||used.has(id)||env.NORA_ZOOM_SCREEN==='0')return socket.destroy();
+    try{
+      verifyRecallWebhookRequest({headers:req.headers,rawBody:'',now:new Date(now()),
+        secrets:[env.RECALL_WORKSPACE_VERIFICATION_SECRET]});
+    }catch{return socket.destroy();}
+    const token=Object.keys(sessionTokens).find(t=>key(t)===match[1]);
+    const bot=token&&sessionTokens[token]?.bot_id;
+    if(!bot)return socket.destroy();
+    used.add(id);
+    setTimeout(()=>used.delete(id),610000).unref();
+    wss.handleUpgrade(req,socket,head,ws=>connect(ws,bot,token));
+  }
+  function connect(ws,bot,token){
+    const log=s=>logger.info?.('Zoom share '+s+' for bot '+bot);
+    let active,recording,alive=true;
+    const tick=setInterval(()=>{
+      if(sessionTokens[token]?.bot_id!==bot){active?.stop();return ws.terminate();}
+      if(active && !active.valid())active.stop();
+    },500);
+    const ping=setInterval(()=>{if(!alive)return ws.terminate();alive=false;ws.ping();},20000);
+    ws.on('pong',()=>{alive=true;});
+    ws.on('error',()=>ws.terminate());
+    ws.once('close',()=>{clearInterval(tick);clearInterval(ping);active?.stop();});
+    log('connected');
+    ws.on('message',raw=>{
+      let msg;
+      try{msg=JSON.parse(raw);}catch{return ws.terminate();}
+      const {event,data}=msg||{},frame=data?.data;
+      // Recall also sends cameras. Discard their envelopes before base64
+      // decoding, caching, logging, or running either model.
+      if(event===FRAME && frame?.type!=='screenshare')return;
+      if(event!==FRAME && event!==ON && event!==OFF)return;
+      if(data?.bot?.id!==bot || !data.recording?.id || (recording && recording!==data.recording.id))
+        return ws.terminate();
+      recording=data.recording.id;
+      const session=sessions[bot], person=String(frame?.participant?.id);
+      const at=Date.parse(frame?.timestamp?.absolute);
+      if(!session || !Number.isFinite(at) || !/^\d+$/.test(person))return active?.stop();
+      if(event===FRAME){
+        if(active && active.person===person && at>=active.start && at>active.latest && Math.abs(now()-at)<6000)
+          active.put(frame.buffer,at);
+        return;
+      }
+      if(at<=(session.zoomScreenAt??-Infinity))return;
+      session.zoomScreenAt=at;
+      if(event===OFF){if(active?.person===person)active.stop();return;}
+      active?.stop();
+      const audience=session.discussionAudience, member=session.voiceRoster?.get(person);
+      if(session.sharedWindow || session.muted!==false || !member?.admittedAt || !member.present ||
+         member.recording!==recording || audience?.recording!==recording || at<member.admittedAt ||
+         Math.abs(now()-at)>15000){log('unavailable');return;}
+      const controller=new AbortController(),{signal}=controller;
+      let busy=false,previous,last=now(),sink,shown=false;
+      const share={person,start:at,latest:-Infinity,put,valid,stop};
+      active=session.sharedWindow=share;
+      log('started');
+      function valid(){
+        const p=session.voiceRoster?.get(person);
+        return !signal.aborted && now()-last<6500 && sessions[bot]===session && session.sharedWindow===share &&
+          session.muted===false && sessionTokens[token]?.bot_id===bot && session.discussionAudience===audience &&
+          p?.present && p.admittedAt===member.admittedAt && p.recording===recording &&
+          (!sink || (session.screenSink===sink && sink.ready()));
+      }
+      function stop(){
+        if(signal.aborted)return;
+        if(session.sharedWindow===share)delete session.sharedWindow;
+        if(active===share)active=null;
+        if(shown && session.screenSink===sink)sink.reset();
+        controller.abort();
+        log('stopped');
+      }
+      async function put(buffer,time){
+        if(!valid())return stop();
+        share.latest=time;
+        last=now();
+        // Drop frames under backpressure. Never queue a movie for later.
+        if(busy || !session.screenSink?.ready())return;
+        sink=session.screenSink;
+        busy=true;
+        try{
+          if(typeof buffer!=='string'||buffer.length>1500000)return stop();
+          const digest=createHash('sha256').update(buffer).digest('hex');
+          if(previous===digest)return;
+          const png=Buffer.from(buffer,'base64');
+          if(png.length<33 || png.readBigUInt64BE()!==0x89504e470d0a1a0an ||
+            png.toString('ascii',12,16)!=='IHDR' || png.readUInt32BE(16)>1280 || png.readUInt32BE(20)>900)return stop();
+          if(!await safe(png,signal)||!valid()){if(!signal.aborted)log('blocked');return stop();}
+          if(!await sink.publish(png,signal)||!valid())return stop();
+          if(!shown)log('visible');
+          shown=true;previous=digest;
+        }catch{if(!signal.aborted)log('failed');stop();}finally{busy=false;}
+      }
+    });
+  }
+  server.on('upgrade',upgrade);
+  return {close(){server.off('upgrade',upgrade);for(const ws of wss.clients)ws.terminate();wss.close();}};
+}
+module.exports={subscription,zoomScreens};

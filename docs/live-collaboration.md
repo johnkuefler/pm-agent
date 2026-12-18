@@ -108,13 +108,19 @@ At the published active GPT-Live audio rate of $0.05/minute, 30 active minutes c
 
 ### Show a window to Nora in Zoom
 
+For new Zoom calls with voice enabled, unmute Nora and use Zoom's normal **Share** button. Show only material the whole call can see and that may be sent to OpenAI. Give the first view a few seconds, then ask about it. **Stop Share** retires the visual session. Mute, a participant change, a blocked frame, or loss of the stream also ends Nora's view. Stop and share again to restart after one of these events. Sharing does not grant access to any project or authorize actions. Scheduled calls still start muted unless explicitly set to conversation mode.
+
+Recall's [separate video stream](https://docs.recall.ai/docs/how-to-get-separate-videos-per-participant-realtime) sends 360p PNG frames up to twice per second, including cameras. The signed receiver ignores camera payloads before image decoding. It requires a share-start event, the matching participant in the signed roster and an active voice session. Nora keeps no frame archive. Existing Recall recording and transcription policies still apply. Use larger text for small details. Set `NORA_ZOOM_SCREEN=0` to disable automatic intake. A Recall workspace verification secret is required.
+
+#### Optional fallback for a higher-resolution window or a call without native sharing
+
 1. Sign in to Zoom before joining a regular meeting with private chat enabled. Unmute Nora, then type `Nora share screen` in Zoom chat.
 2. Open the private, single-use link within two minutes on a desktop browser. Do not forward it. Choose a tab or window. Check the local preview for sensitive information before clicking **Share with Nora**. Everyone on the call can hear her answers.
 3. Wait for the sharing indicator and ask about the visible screen. Keep the tab open. Use **Stop sharing**, the browser stop control or `Nora stop sharing` in Zoom chat to end it. Sharing also ends on mute, disconnect, participant changes or after ten minutes. If needed, request another link. The voice session refreshes after a shared view to clear visual context. Normal meeting transcription continues.
 
 Nora uses GPT-Live 1.2 over an audio WebSocket until a presenter opts in. `NORA_MEETING_SPEECH_EAGERNESS` accepts low, medium (default) or high at session start. Leave it at medium for ordinary meetings. [Reply timing](https://developers.openai.com/api/docs/guides/live-conversations)
 
-The presenter chooses a tab or window separately from Zoom’s own Share button. The page requests no webcam, microphone or meeting recording. Changed frames go through the existing OpenAI screen safety check and financial filter. The browser waits for the previous frame to finish before sending the next one. Rapid motion or tiny text may be hard to see. A blocked view after a safe one retires the video session. Nothing is stored in Nora’s image library.
+The fallback page requests no webcam, microphone or meeting recording. Both paths send changed views through the existing OpenAI screen safety check and financial filter. The browser waits for the previous frame to finish before sending the next one. Rapid motion or tiny text may be hard to see. A blocked view after a safe one retires the video session. Nothing is stored in Nora’s image library.
 
 After the first approved frame, the server transfers the audio and control stream to one GPT-Live 1.2 [WebRTC session](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live). It receives H.264 pixels and simultaneous Opus audio. Keep FFmpeg with libx264, the platform-specific node-datachannel dependency, and outbound WebRTC networking available. Only the active peer receives audio. Stopping retires that peer and reconnects voice without visual history. The [published active video rate](https://developers.openai.com/api/docs/models/gpt-live-1.2) is $0.07 per minute, plus separate safety checks and backend tools.
 

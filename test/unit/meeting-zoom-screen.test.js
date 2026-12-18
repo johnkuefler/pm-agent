@@ -1,0 +1,100 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+const http=require('node:http');
+const crypto=require('node:crypto');
+const {WebSocket}=require('ws');
+const {createCanvas}=require('@napi-rs/canvas');
+const {zoomScreens,subscription}=require('../../src/surfaces/meeting/zoom-screen');
+const {describeFrame}=require('../../src/surfaces/meeting/screen-share');
+const secret=crypto.randomBytes(32),env={RECALL_WORKSPACE_VERIFICATION_SECRET:'whsec_'+secret.toString('base64')};
+const url='https://us02web.zoom.us/j/123456789',token='private-launch';
+const config=subscription('example.test',token,url,env);
+const [on,off,frame]=config.endpoint.events;
+const png=createCanvas(640,360).toBuffer('image/png');
+const delay=()=>new Promise(r=>setTimeout(r,35));
+
+test('only voice Zoom joins with signed events get a separate live stream',()=>{
+  for(const other of ['https://zoom.us.example.com/j/123456789','https://meet.google.com','invalid',undefined])
+    assert.equal(subscription('host',token,other,env),undefined);
+  assert.equal(subscription('host',null,url,env),undefined);
+  assert.equal(subscription('host',token,url,{}),undefined);
+  assert.equal(subscription('host',token,url,{...env,NORA_ZOOM_SCREEN:'0'}),undefined);
+  assert.deepEqual(config.video,{video_mixed_layout:'gallery_view_v2',video_separate_png:{}});
+  assert.equal(config.endpoint.type,'websocket');
+  assert.ok(!config.endpoint.url.includes(token));
+});
+async function fixture(t,check=()=>true){
+  let now=Date.now(),reset=0;
+  const inspected=[],published=[];
+  const server=http.createServer(),sessionTokens={[token]:{bot_id:'b'}};
+  const member={recording:'r',present:true,admittedAt:now-2000};
+  const session={muted:false,voiceRoster:new Map([['7',member]]),discussionAudience:{recording:'r'},
+    screenSink:{ready:()=>true,publish(bytes){published.push(bytes);return true;},reset(){reset++;}}};
+  const sessions={b:session};
+  const zoom=zoomScreens({server,sessions,sessionTokens,env,now:()=>now,logger:{info(){}},
+    safe:(bytes,signal)=>{inspected.push(bytes);return check(signal);}});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{zoom.close();server.close();});
+  async function connect(id='id',key=secret){
+    const ts=Math.floor(now/1000);
+    const signature=crypto.createHmac('sha256',key).update(id+'.'+ts+'.').digest('base64');
+    const ws=new WebSocket('ws://127.0.0.1:'+server.address().port+new URL(config.endpoint.url).pathname,
+      {headers:{'webhook-id':id,'webhook-timestamp':String(ts),'webhook-signature':'v1,'+signature}});
+    await once(ws,'open');return ws;
+  }
+  const ws=await connect();
+  function send(event=frame,fields={},ids={}){
+    const data={participant:{id:7},timestamp:{absolute:new Date(++now).toISOString()},
+      type:'screenshare',buffer:png.toString('base64'),...fields};
+    ws.send(JSON.stringify({event,data:{bot:{id:'b'},recording:{id:'r'},data,...ids}}));
+  }
+  return {connect,ws,session,member,sessionTokens,inspected,published,send,reset:()=>reset,advance:ms=>now+=ms};
+}
+test('reject forged sockets and replays, ignore cameras, unrelated shares, stale and duplicate frames',async t=>{
+  const f=await fixture(t);
+  await assert.rejects(f.connect('forged','bad'));
+  await assert.rejects(f.connect());
+  f.send();f.send(on);f.send(frame,{type:'webcam',buffer:'not-an-image'});
+  f.send(frame,{participant:{id:8}});
+  f.send(frame,{timestamp:{absolute:new Date(0).toISOString()}});
+  await delay();assert.equal(f.inspected.length,0);
+  f.send();await delay();f.send();await delay();
+  assert.deepEqual(f.inspected,[png]);assert.deepEqual(f.published,[png]);
+  f.send(off);f.send();await delay();
+  assert.equal(f.reset(),1);assert.equal(f.session.sharedWindow,undefined);
+  assert.equal(f.published.length,1);
+});
+test('muted, unadmitted and wrong-recording presenters cannot initiate capture',async t=>{
+  const f=await fixture(t);
+  f.session.muted=true;f.send(on);f.send();await delay();
+  f.session.muted=false;f.member.present=false;f.send(on);f.send();await delay();
+  f.member.present=true;f.member.recording='other';f.send(on);f.send();await delay();
+  assert.equal(f.inspected.length,0);
+});
+test('stop, permission change, reconnect and audience changes discard in-flight inspections',async t=>{
+  for(const retire of [f=>f.send(off),f=>f.session.muted=true,f=>f.session.discussionAudience={recording:'r'},
+    f=>delete f.sessionTokens[token],f=>f.member.present=false,f=>f.ws.close(),f=>f.advance(8000),
+    f=>f.send(frame,{},{bot:{id:'other'}}),f=>f.send(frame,{},{recording:{id:'other'}})]){
+    const gate=Promise.withResolvers();
+    const f=await fixture(t,()=>gate.promise);
+    f.send(on);f.send();f.send();await delay();assert.equal(f.inspected.length,1);
+    retire(f);await delay();gate.resolve(true);await delay();
+    assert.equal(f.published.length,0);assert.equal(f.session.sharedWindow,undefined);
+  }
+});
+test('a blocked change clears the prior visual context and cannot resume itself',async t=>{
+  let allow=true;const f=await fixture(t,()=>allow);
+  f.send(on);f.send();await delay();allow=false;
+  f.send(frame,{buffer:createCanvas(320,200).toBuffer('image/png').toString('base64')});await delay();
+  f.send();await delay();
+  assert.equal(f.published.length,1);assert.equal(f.reset(),1);assert.equal(f.inspected.length,2);
+});
+test('native safety check uses PNG data without persistence',async()=>{
+  await describeFrame(png,null,async(_,opts)=>{
+    const data=JSON.parse(opts.body);assert.equal(data.store,false);
+    assert.match(data.messages[1].content[0].image_url.url,/^data:image\/png;base64,/);
+    return {ok:true,json:async()=>({choices:[]})};
+  });
+});
