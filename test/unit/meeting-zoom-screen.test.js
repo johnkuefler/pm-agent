@@ -69,6 +69,14 @@ test('reject forged sockets and replays, ignore cameras, unrelated shares, stale
   assert.equal(f.reset(),1);assert.equal(f.session.sharedWindow,undefined);
   assert.equal(f.published.length,1);
 });
+test('slow first frame has a startup window but stop still revokes immediately',async t=>{
+  const f=await fixture(t);
+  f.send(on);await delay();f.advance(9500);f.send();await delay();
+  assert.deepEqual(f.published,[png]);f.send(off);await delay();
+  assert.equal(f.reset(),1);
+  f.send(on);await delay();f.advance(24000);f.send();await delay();
+  assert.equal(f.published.length,1);
+});
 test('muted, unadmitted and wrong-recording presenters cannot initiate capture',async t=>{
   const f=await fixture(t);
   f.session.muted=true;f.send(on);f.send();await delay();
