@@ -266,6 +266,7 @@ function createGptLiveMeetingRelay({
       recoverInvitation:()=>updateDelivery('Silent control: no reply was played. '+invitation),
       waitingForLine:audible=>bridge?.waitingForLine?.(audible),
       reviewing:()=>appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
+      liveView:()=>Boolean(session.sharedWindow?.view && provider.publish),
       onTiming:timing=>logger.info?.('Meeting first audio '+botId+' '+JSON.stringify(timing)),
       send: (event, audible) => client.send(JSON.stringify(captions.release(event, audible))),
       resume:fresh=>{

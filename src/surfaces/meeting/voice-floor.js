@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, liveView }) {
   let quietMs, inputMs, lastDelivery, playbackEnd, warned, pending, onset, stale;
   const playing=()=>now()<Math.max(lastDelivery+500,playbackEnd);
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
@@ -193,7 +193,12 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     }
     // A current assessment has its own 3.5s deadline, measured from
     // request start. Keep the shorter caption wait for unsent work.
-    const waiting=assessing && quietMs < (!direct ? 1800 : inFlight?.() ? 5000 : 2600);
+    // Solo visual answers can already be audible on the model track.
+    // A slow secondary appraisal shouldn't hold a complete native opening
+    // while the video changes. Never accelerate group or delegated replies.
+    const visual=direct && !shared && liveView?.() && pending.some(([,audible])=>audible) &&
+      !checkingClose?.() && !lookupPending && !waitingForLine?.();
+    const waiting=assessing && quietMs < (visual?1400:!direct?1800:inFlight?.()?5000:2600);
     if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
       holding = false;

@@ -49,7 +49,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
     let active,recording,alive=true;
     const tick=setInterval(()=>{
       if(sessionTokens[token]?.bot_id!==bot){active?.stop();return ws.terminate();}
-      if(active && !active.valid())active.stop();
+      if(active && !active.valid())active.stop('expired');
     },500);
     const ping=setInterval(()=>{if(!alive)return ws.terminate();alive=false;ws.ping();},20000);
     ws.on('pong',()=>{alive=true;});
@@ -70,7 +70,10 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       recording=data.recording.id;
       const session=sessions[bot], person=String(frame?.participant?.id);
       const at=Date.parse(frame?.timestamp?.absolute);
-      if(!session || !Number.isFinite(at) || !/^\d+$/.test(person))return active?.stop();
+      if(!session || !Number.isFinite(at) || !/^\d+$/.test(person)){
+        if(!video || !session)active?.stop('invalid event');
+        return;
+      }
       if(video){
         if(active && active.person===person && at>=active.start && at>=active.latest && Math.abs(now()-at)<6000)
           active.put(frame.buffer,at,event);
@@ -78,7 +81,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       }
       if(at<=(session.zoomScreenAt??-Infinity))return;
       session.zoomScreenAt=at;
-      if(event===OFF){if(active?.person===person)active.stop();return;}
+      if(event===OFF){if(active?.person===person)active.stop('off');return;}
       active?.stop();
       const audience=session.discussionAudience, member=session.voiceRoster?.get(person);
       if(session.sharedWindow || session.muted!==false || !member?.admittedAt || !member.present ||
@@ -91,21 +94,24 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       log('started');
       function valid(){
         const p=session.voiceRoster?.get(person);
-        return !signal.aborted && now()-last<6500 && sessions[bot]===session && session.sharedWindow===share &&
+        // A newly negotiated Zoom stream may not produce a keyframe for
+        // several seconds. There is no stale picture during that wait.
+        return !signal.aborted && now()-last<(format===FRAME||shown?6500:22000) && sessions[bot]===session && session.sharedWindow===share &&
           session.muted===false && sessionTokens[token]?.bot_id===bot && session.discussionAudience===audience &&
           p?.present && p.admittedAt===member.admittedAt && p.recording===recording &&
           (!sink || (session.screenSink===sink && sink.ready()));
       }
-      function stop(){
+      function stop(reason){
         if(signal.aborted)return;
         if(session.sharedWindow===share)delete session.sharedWindow;
         if(active===share)active=null;
         if(shown && session.screenSink===sink)sink.reset();
         controller.abort();
-        log('stopped');
+        log('stopped '+(reason||'revoked')+' '+(shown?'visible':format?'warming':'no frames'));
       }
       function put(buffer,time,event){
         if(!valid())return stop();
+        if(!format)log('first frame after '+Math.round(now()-last)+'ms');
         if(format && format!==event)return stop();
         format=event;
         share.latest=time;
@@ -137,7 +143,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
           if(previous===digest)return;
           const view=await safe(bytes,signal,share);
           if(!view||!valid()){if(!signal.aborted)log('blocked');return stop();}
-          if(!await sink.publish(bytes,signal)||!valid())return stop();
+          if(!await sink.publish(bytes,signal)||!valid())return stop('publish');
           if(!shown){
             const size=format===HD?await require('@napi-rs/canvas').loadImage(bytes):null;
             if(!valid())return stop();

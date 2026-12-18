@@ -9,6 +9,17 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('a complete solo visual opening avoids the long appraisal timeout while groups and lookups wait',()=>{
+  for(const mode of ['solo','group','lookup']){
+    const sent=[];
+    const floor=createVoiceFloor({direct:true,current:()=>true,group:()=>mode==='group',liveView:()=>true,
+      waitingForLine:()=>mode==='lookup',send:e=>sent.push(e),reviewing:()=>true,inFlight:()=>true});
+    floor.input(packet(800,220));floor.hear('Which color?');floor.input(packet(0,500));
+    floor.output({type:'session.output_audio.delta',delta:packet(600)});
+    floor.input(packet(0,950));
+    assert.equal(sent.length,mode==='solo'?1:0);
+  }
+});
 test('group assessment overlaps the pause without releasing an aside or speaking mid-thought',()=>{
   const phases=[],sent=[];
   let reviewing=true,decision;
