@@ -67,7 +67,10 @@ test('session startup rejects missing video, unsupported codecs, cancellation an
   const g=negotiation(media);g.controller.abort();await assert.rejects(g.start);
 });
 test('an actual relay socket switches audio once and retires native media on stop',async t=>{
-  const server=http.createServer(),session={muted:false};
+  const server=http.createServer(),session={muted:false,direct:true,
+    discussionAudience:{recording:'r',since:0,at:Date.now()},transcript:[
+      {source:'recall',recording_id:'r',speaker:'Presenter',text:'What color was it?',start_seconds:1}
+    ]};
   class Provider extends EventEmitter{
     constructor(){super();this.readyState=1;this.sent=[];queueMicrotask(()=>this.emit('open'));}
     send(raw){
@@ -79,7 +82,9 @@ test('an actual relay socket switches audio once and retires native media on sto
   }
   const native=new Provider();native.publish=()=>true;
   const relay=createGptLiveMeetingRelay({server,apiKey:'key',resolveBotId:()=> 'bot',getSession:()=>session,
-    WebSocketClient:Provider,connectVideo:async()=>native,logger:{log(){},warn(){}}});
+    financial:()=>false,WebSocketClient:Provider,connectVideo:async({config})=>{
+      assert.deepEqual(config.input,[]);return native;
+    },logger:{log(){},warn(){}}});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const client=new WebSocket('ws://127.0.0.1:'+server.address().port+'/ws/gpt-live?token=fixture');
   t.after(()=>{client.terminate();relay.close();server.close();});
@@ -88,6 +93,7 @@ test('an actual relay socket switches audio once and retires native media on sto
   assert.equal(await session.screenSink.publish(Buffer.from('frame'),new AbortController().signal),true);
   assert.equal(original.readyState,3);
   assert.equal(session.voiceProviderWs,native);
+  assert.ok(native.sent.some(m=>m.type==='session.thinking.append'&&m.content.includes('What color')));
   client.send(JSON.stringify({type:'session.input_audio.append',audio:'AAAA'}));
   await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(native.sent.filter(m=>m.type==='session.input_audio.append').length,1);
@@ -95,4 +101,20 @@ test('an actual relay socket switches audio once and retires native media on sto
   session.screenSink.reset();
   await once(client,'close');
   assert.equal(native.readyState,3);
+  const back=new WebSocket(client.url),received=[];
+  t.after(()=>back.terminate());
+  back.on('message',raw=>received.push(JSON.parse(raw)));
+  await new Promise(resolve=>back.on('message',raw=>{if(JSON.parse(raw).type==='session.started')resolve();}));
+  const voice=session.voiceProviderWs;
+  assert.deepEqual(voice.sent[0].session.input,[]);
+  assert.ok(voice.sent.some(m=>m.type==='session.thinking.append'&&m.content.includes('What color')));
+  for(const type of ['session.output_transcript.delta','session.output_audio.delta','session.delegation.created'])
+    voice.emit('message',JSON.stringify({type,delta:'AAAA'}));
+  back.send(JSON.stringify({type:'session.input_audio.append',audio:Buffer.alloc(960).toString('base64')}));
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.deepEqual(received.map(m=>m.type),['nora.session','nora.mute','session.started']);
+  assert.equal(session.returningFromVideo,true);
+  back.send(JSON.stringify({type:'session.input_audio.append',audio:Buffer.alloc(4800,22).toString('base64')}));
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(session.returningFromVideo,undefined);
 });
