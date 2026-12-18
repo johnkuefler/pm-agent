@@ -5,6 +5,44 @@ const {EventEmitter}=require('node:events');
 const {shareDecoder}=require('../../src/surfaces/meeting/share-decoder');
 const {coach,guidance,observation,reference}=require('../../src/surfaces/meeting/live-guidance');
 const {voiceLookup}=require('../../src/surfaces/meeting/live-lookup');
+const {flush}=require('../../src/surfaces/meeting/live-guidance');
+
+test('a request made during startup survives a busy first result and fires once at quiet',()=>{
+  const share={},sent=[],speak=msg=>sent.push(msg);
+  coach(share,{screen:'watch',move:'work'},'Alert me when approved',()=>false,100);
+  assert.equal(guidance(share,200).mode,'watch');
+  observation(share,'Approved','done',()=>false,speak,300);
+  share.inspecting=true;flush(share,()=>true,speak,400);
+  assert.equal(sent.length,0);
+  share.inspecting=false;
+  flush(share,()=>true,speak,500);flush(share,()=>true,speak,600);
+  assert.equal(sent.length,1);assert.equal(share.goal,undefined);
+});
+test('silence never replays a superseded, cancelled, or expired result',()=>{
+  for(const change of ['replaced','stop','expired','new request']){
+    const s={view:'Before'};
+    coach(s,{screen:'watch',move:'work'},'Watch',()=>false,0);
+    observation(s,'Ready','done',()=>false,assert.fail,200);
+    if(change==='replaced')observation(s,'Review','wait',()=>true,assert.fail,300);
+    if(change==='stop')coach(s,{screen:'stop'},'',()=>false,300);
+    if(change==='new request')coach(s,{screen:'guide',move:'work'},'Guide',()=>false,300);
+    flush(s,()=>true,assert.fail,change==='expired'?700000:400);
+    assert.equal(s.pending,undefined);
+  }
+});
+test('bounded prior views cannot authorize a new task and a stale record cannot prompt a conflict',()=>{
+  const s={};
+  for(let i=0;i<10;i++)observation(s,String(i),'wait',()=>true,assert.fail,i);
+  assert.deepEqual(s.earlier,['5','6','7','8']);
+  assert.equal(reference(s,{visibleSubject:'6'}),undefined);
+  observation(s,'9','conflict',()=>true,assert.fail,100);
+  observation(s,'9','conflict',()=>false,assert.fail,101,'stale');
+  let seen=0;
+  flush(s,()=>true,(_,check)=>{assert.equal(check,'stale');seen++;return false;},102);
+  assert.equal(seen,1);assert.equal(s.nextCue,undefined);
+  observation(s,'9','conflict',()=>true,(_,check)=>{assert.equal(check,'fresh');seen++;},103,'fresh');
+  assert.equal(seen,2);assert.equal(s.nextCue,10103);
+});
 
 test('guidance requires invitation, a meaningful new view and the floor, then retires on completion',()=>{
   const s={view:'start'},spoken=[];

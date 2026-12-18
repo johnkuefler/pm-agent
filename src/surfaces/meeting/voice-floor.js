@@ -23,7 +23,11 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   const playing=()=>now()<Math.max(lastDelivery+500,playbackEnd);
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
   let words, holding, extended, silent, paused, releasedAt;
-  let waitingForAudio, lookupPending, dictation, invitation;
+  let waitingForAudio, lookupPending, dictation, invitation, expected;
+  function closeExpected(){
+    if(expected && waitingForAudio!==false && !silent)stats.missedInvites=(stats.missedInvites||0)+1;
+    expected=false;
+  }
   const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
     lookupSubmissions:0, lookupAudio:0};
   const review=require('../../runtime/reply-checks').voiceChecks(stats);
@@ -41,6 +45,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     review.submit(text,sourceMismatch);
   }
   function reset() {
+    closeExpected();
     invitation=null;
     review.reset();
     dictation=null;
@@ -99,6 +104,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     if (waitingForAudio !== false) {
       stats.onsetSamples++;
       const onsetMs = waitingForAudio + lastDelivery - releasedAt;
+      if(!lookupPending){
+        stats.ordinaryTurns=(stats.ordinaryTurns||0)+1;
+        if(onsetMs<2000)stats.ordinaryFast=(stats.ordinaryFast||0)+1;
+      }
       if (onsetMs < 1500) stats.onsetFast++;
       // The first audio may precede the lookup, for example an acknowledgment.
       // Only split the time when a result was submitted before this packet.
@@ -145,7 +154,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     if (voiced) {
       invitation=null;
       dictation=null;
-      if (!holding)review.finish(playing());
+      if (!holding){closeExpected();review.finish(playing());}
       waitingForAudio = lookupPending = false;
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
@@ -196,9 +205,9 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     // Solo visual answers can already be audible on the model track.
     // A slow secondary appraisal shouldn't hold a complete native opening
     // while the video changes. Never accelerate group or delegated replies.
-    const visual=direct && !shared && liveView?.() && pending.some(([,audible])=>audible) &&
+    const visual=assessing && direct && !shared && liveView?.() && pending.some(([,audible])=>audible) &&
       !checkingClose?.() && !lookupPending && !waitingForLine?.();
-    const waiting=assessing && quietMs < (visual?1400:!direct?1800:inFlight?.()?5000:2600);
+    const waiting=assessing && quietMs < (visual?1050:shared||!direct?1800:inFlight?.()?5000:2600);
     if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
       holding = false;
@@ -207,6 +216,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       releasedAt = now();
       waitingForAudio = silent ? false : quietMs;
       const decision=appraisal?.();
+      expected=!silent && decision?.invited;
+      if(expected)stats.invitedTurns=(stats.invitedTurns||0)+1;
       invitation=!silent && shared && decision?.invited && !lookupPending && !waitingForLine?.() ? decision : null;
       if (silent)stats.quietTurns=(stats.quietTurns||0)+1;
       if (silent)review.reset();
@@ -267,8 +278,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     }
     return true;
   }
-  const idle=()=>current() && !holding && !silent && !playing() && !lookupPending &&
-    !waitingForLine?.() && !reviewing?.() && !waitingForAudio && quietMs>1500 && now()-lastDelivery>2000;
-  return { input, output, reset, hear, suppress, submitted, idle, finish:review.finish, stats };
+  const idle=()=>!holding && current() && (!silent || appraisal?.()?.move==='pause') && !playing() && !lookupPending &&
+    !waitingForLine?.() && !reviewing?.() && (!waitingForAudio || (!expected && now()-releasedAt>5000)) && quietMs>1500 && now()-lastDelivery>2000;
+  return { input, output, reset, hear, suppress, submitted, idle, talking:()=>holding, openCue(){
+    closeExpected();waitingForAudio=false;silent=false;dictation=null;invitation=null;
+  }, finish:review.finish, stats };
 }
 module.exports = { createVoiceFloor };

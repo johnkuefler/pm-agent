@@ -124,6 +124,12 @@ function renderInteractionQuality(report) {
       line('Quiet turns / interruptions',n(zoom.quietTurns)+' / '+n(zoom.yields)),
       line('Turns with audio',ratio(d.onsetSamples,d.trackedTurns)),
       line('First audio under 1.5s',ratio(d.onsetFast,d.onsetSamples)),
+      line('Non-lookup starts under 2s',ratio(d.ordinaryFast,d.ordinaryTurns)),
+      line('Invitations without audio',ratio(d.missedInvites,d.invitedTurns)),
+      line('Screen requests / cues',n(d.screenRequests)+' / '+n(d.screenCues)),
+      line('Screen requests timed out',n(d.screenExpired)),
+      line('Record conflicts flagged',n(d.screenConflicts)),
+      line('Possible visual errors',ratio(d.visualMismatch,d.visualRated)),
       line('Lookups submitted',ratio(d.submitted,d.lookups)),line('With source records',ratio(d.withSources,d.submitted)),
       line('Average lookup time',n(d.timedLookups)?ms(n(d.lookupMs)/d.timedLookups):'No sample'),
       line('Audio after submission',ratio(d.lookupAudio,d.lookupSubmissions)))+

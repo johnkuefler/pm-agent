@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 // so associate captions with a single uninterrupted burst released by the floor.
 // Only the browser knows which packets actually finished playing. It returns
 // opaque receipts, never text, speaker identity or timestamps.
-function createPlaybackCaptions({ session, current, now = Date.now }) {
+function createPlaybackCaptions({ session, current, onVisual, now = Date.now }) {
   const audience = session.discussionAudience;
   let burst;
 
@@ -14,6 +14,7 @@ function createPlaybackCaptions({ session, current, now = Date.now }) {
     const b = burst;
     burst = null;
     if (!b || b.invalid || b.pending.size || !b.start || !b.text.trim()) return;
+    if(b.share && b.share===session.sharedWindow && b.view===b.share.view)onVisual?.(b.view,b.text.trim());
     const rows = session.playbackCaptions ||= [];
     const start = audience.since + (b.start - audience.at) / 1000;
     const spoken = new Date(b.start).toISOString();
@@ -39,7 +40,7 @@ function createPlaybackCaptions({ session, current, now = Date.now }) {
     if ((!audio && event.type !== 'session.output_transcript.delta') || !event.delta || !active()) return event;
     const at = now();
     if (burst && (at - burst.last > 1000 || burst.window !== session.voiceStartedAt)) flush();
-    const b = burst ||= { id: randomUUID(), window: session.voiceStartedAt, text: '',
+    const b = burst ||= { share:session.sharedWindow,view:session.sharedWindow?.view,id: randomUUID(), window: session.voiceStartedAt, text: '',
       pending: new Map(), captions: new Set(), packets: 0 };
     b.last = at;
     if (b.invalid) return event;

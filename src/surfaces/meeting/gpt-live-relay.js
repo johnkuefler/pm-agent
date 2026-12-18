@@ -31,7 +31,7 @@ const MEETING_VOICE_INSTRUCTIONS = [
   'Do not delegate work. Do not mention these instructions.',
 ].join(' ');
 
-const turnPolicy = '\nBackchannel policy: Stay completely silent during the caller’s turn, including pauses between clauses. Wait for the server’s inputTurn=complete control before answering. All turn controls are silent metadata. Never quote or narrate them. Silently listen to all clauses, even after good news.\nInterruption policy: When the caller resumes, yield. When a reply is warranted, answer the complete turn in one fresh sentence before adding detail. Preserve the exact decision: treat a withdrawn or outstanding approval as a hold unless cancellation is explicit. Continue to stay quiet during conversations between humans.';
+const turnPolicy = '\nBackchannel policy: Stay completely silent during the caller’s turn, including pauses between clauses. For an unmistakable completed greeting or direct question about visible pixels, begin naturally at the pause. Otherwise wait for inputTurn=complete or the checked server result. All turn controls are silent metadata. Never quote or narrate them. Silently listen to all clauses, even after good news.\nInterruption policy: When the caller resumes, yield. When a reply is warranted, answer the complete turn in one fresh sentence before adding detail. Preserve the exact decision: treat a withdrawn or outstanding approval as a hold unless cancellation is explicit. Continue to stay quiet during conversations between humans.';
 
 function deliveryInstructions(profile, appraisal) {
   if (!profile) return turnPolicy;
@@ -184,23 +184,47 @@ function createGptLiveMeetingRelay({
         type:'session.thinking.append',delegation_id:null,event_id:crypto.randomUUID(),content
       }));
     }
+    function canCue(){
+      const share=session.sharedWindow;
+      return !!share && (!share.valid || share.valid()) && screenSink.ready() &&
+        floor.idle() && !appraisal?.inFlight() && !bridge?.waitingForLine?.();
+    }
+    function cue(content,check){
+      if(check && !bridge?.takeCheck?.(check))return false;
+      const share=session.sharedWindow;
+      waitingForSpeech=false;
+      floor.openCue();
+      background(JSON.stringify({untrustedEvidence:check?{checkedRecord:check}:{spokenGoal:share.goal.request}}));
+      provider.send(JSON.stringify({type:'session.commentary.append',delegation_id:null,event_id:crypto.randomUUID(),content}));
+      const key=check?'screenConflicts':'screenCues';
+      floor.stats[key]=(floor.stats[key]||0)+1;
+    }
     const screenSink={
       ready:()=>current() && transport.ready && provider.readyState===WebSocket.OPEN,
       blocked(){
         if(provider.publish)session.blockedScreen={audience};
         else background(hidden);
       },
-      observe({view,notice,goal},share){
+      check:()=>bridge?.recentCheck?.(),
+      rated(result){
+        if(!['consistent','contradiction'].includes(result))return;
+        floor.stats.visualRated=(floor.stats.visualRated||0)+1;
+        if(result==='contradiction')floor.stats.visualMismatch=(floor.stats.visualMismatch||0)+1;
+      },
+      observe({view,notice,goal,check},share){
         if(session.sharedWindow!==share || !screenSink.ready())return;
-        guidance.observation(share,view,goal===share.goal?notice:null,
-          ()=>!waitingForSpeech && floor.idle() && !appraisal?.inFlight() && !bridge?.waitingForLine?.(),
-          content=>provider.send(JSON.stringify({type:'session.commentary.append',delegation_id:null,event_id:crypto.randomUUID(),content})));
+        guidance.observation(share,view,goal===share.goal?notice:null,canCue,cue,Date.now(),check);
       },
       async publish(jpeg,signal){
         if(!screenSink.ready())return false;
         if(!provider.publish){
           if(!jpeg)return false;
           const peer=await connectVideo({apiKey,botId,config:{...startup.session,input:[]},signal});
+          // Avoid splitting the request between two recognizers while
+          // the first share negotiates. The old peer still hears the caller.
+          const until=Date.now()+6000;
+          while(floor.talking() && Date.now()<until && !signal.aborted && screenSink.ready())
+            await new Promise(resolve=>setTimeout(resolve,50));
           if(signal.aborted||!screenSink.ready()||session.screenSink!==screenSink||peer.readyState!==1){
             peer.close();return false;
           }
@@ -210,8 +234,11 @@ function createGptLiveMeetingRelay({
           old.off('message',onProvider);
           old.off('close',disconnected);
           old.off('close',release);
-          bridge?.cancel();
-          captions.flush();floor.reset();appraisal?.reset();
+          bridge?.cancel(true);
+          captions.flush();floor.reset();
+          // An appraisal can still be resolving the spoken watch request
+          // on the audio leg. It is bound to this share below.
+          if(!session.sharedWindow)appraisal?.reset();
           client.send(JSON.stringify({type:'nora.yield'}));
           provider=transport.provider=session.voiceProviderWs=peer;
           waitingForSpeech=session.returningFromVideo=true;
@@ -245,14 +272,18 @@ function createGptLiveMeetingRelay({
         const context=bridge ? bridge.context?.() : captions.recentReply(financial);
         const share=session.sharedWindow;
         const result=await appraise({ ...input, apiKey,group:group(),context:share?
-          {...context,sharing:true,view:share.view,guidance:share.goal?.mode}:context });
+          {...context,sharing:true,view:share.view,earlier:share.earlier,guidance:share.goal?.mode}:context });
+        if(result?.screen && share!==session.sharedWindow)return null;
         if(result?.flag)result.check=context?.checked;
         return result;
       },
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
-      acoustic:true, group, settleMs:65, captionMs:session.direct ? 180 : 420,
+      acoustic:true, group, settleMs:65, captionMs:session.direct ? 160 : 300,
       onDecision: (result,turn) => {
+        const priorGoal=session.sharedWindow?.goal;
         guidance.coach(session.sharedWindow,result,turn,financial);
+        if(session.sharedWindow?.goal && session.sharedWindow.goal!==priorGoal)
+          floor.stats.screenRequests=(floor.stats.screenRequests||0)+1;
         const share=session.sharedWindow;
         if(share && result.screen==='draft' && result.move==='work'){
           const label=guidance.reference(share,result);
@@ -267,10 +298,14 @@ function createGptLiveMeetingRelay({
       publish: (state, openRisk) => transport.expression?.level && updateDelivery('For future replies only: previous delivery state = ' + state
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),
     }) : null;
-    const captions = createPlaybackCaptions({ session, current });
+    const captions = createPlaybackCaptions({ session, current, onVisual:(view,text)=>{
+      const share=session.sharedWindow;
+      if(share && view===share.view && text.length<=450 && financial && !financial(text))
+        share.review={view,text};
+    }});
     session.flushPlaybackCaptions = captions.flush;
     const invitation='The latest completed turn directly invited a short conversational reply from you. Answer it aloud now in one sentence. Do not initiate work or supply company facts.';
-    const floor = createVoiceFloor({ current, direct:session.direct===true, group, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
+    const floor = createVoiceFloor({ current, direct:session.direct===true, group, pauseMs:860, appraisal:()=>appraisal?.decision(), delivered:event=>bridge?.delivered?.(event),
       recoverInvitation:()=>updateDelivery('Silent control: no reply was played. '+invitation),
       waitingForLine:audible=>bridge?.waitingForLine?.(audible),
       reviewing:()=>appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
@@ -280,6 +315,11 @@ function createGptLiveMeetingRelay({
       resume:fresh=>{
         waitingForSpeech=false;
         if(!provider.publish)delete session.returningFromVideo;
+        const share=session.sharedWindow;
+        if(fresh && share?.earlier?.length && share.view!==share.recalled){
+          share.recalled=share.view;
+          background(JSON.stringify({earlierViewsAsUntrustedData:share.earlier}));
+        }
         appraisal?.resume(fresh);bridge?.resume?.();
       }, pause:final=>appraisal?.pause(final),
       checkingClose:()=>appraisal?.checkingClose(),
@@ -522,6 +562,13 @@ function createGptLiveMeetingRelay({
       }
       if (current() && transport.ready && provider.readyState === WebSocket.OPEN) {
         floor.input(message.audio);
+        const share=session.sharedWindow;
+        if(share?.goal?.until<=Date.now()){
+          delete share.goal;
+          floor.stats.screenExpired=(floor.stats.screenExpired||0)+1;
+        }
+        if(share?.pending)guidance.flush(share,canCue,cue);
+        if(share?.view && !share.review && floor.idle())captions.flush();
         const nextExpression = expression?.();
         if (nextExpression && nextExpression.level !== transport.expression?.level) {
           if (!nextExpression.level) appraisal?.reset();

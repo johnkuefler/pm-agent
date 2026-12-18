@@ -73,8 +73,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     prepared={revision,controller,guard,excerpts,result,turns};
     return true;
   }
-  function cancel() {
-    checked=undefined;
+  function cancel(handoff=false) {
+    if(handoff!==true)checked=undefined;
     discardPreview();
     stopPending();
     awaitingWords=true;
@@ -421,6 +421,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(audible)turnDelivery.withheld=true;
     return true;
   }
-  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare,takeCheck };
+  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare,takeCheck,recentCheck };
 }
 module.exports = { voiceLookup };

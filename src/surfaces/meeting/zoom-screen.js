@@ -140,7 +140,9 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
         busy=true;
         try{
           const digest=createHash('sha256').update(bytes).digest('hex');
-          if(previous===digest)return;
+          share.check=sink.check;share.rated=sink.rated;
+          if(previous===digest && !share.review && share.goal===share.evaluated && share.check?.()===share.compared)return;
+          share.inspecting=true;
           const view=await safe(bytes,signal,share);
           if(!valid())return stop();
           if(!view){sink.blocked?.();return stop('blocked');}
@@ -150,7 +152,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
             if(!valid())return stop();
             log(size?'visible '+size.width+'x'+size.height:'visible');
           }
-          shown=true;previous=digest;
+          shown=true;previous=digest;share.inspecting=false;share.evaluated=view.goal;share.compared=view.check;
           sink.observe?.(view,share);
         }catch{if(!signal.aborted)log('failed');stop();}finally{busy=false;}
       }

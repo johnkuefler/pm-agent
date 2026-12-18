@@ -9,6 +9,15 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('quality counts invited silence once and measures fast ordinary audio separately',()=>{
+  const f=createVoiceFloor({current:()=>true,appraisal:()=>({invited:true}),send(){}});
+  f.input(packet(800,200));f.input(packet(0,1200));
+  f.input(packet(800,200));f.input(packet(0,1200));
+  f.output({type:'session.output_audio.delta',delta:packet(680)});
+  f.reset();
+  assert.equal(f.stats.invitedTurns,2);assert.equal(f.stats.missedInvites,1);
+  assert.equal(f.stats.ordinaryTurns,1);assert.equal(f.stats.ordinaryFast,1);
+});
 test('a complete solo visual opening avoids the long appraisal timeout while groups and lookups wait',()=>{
   for(const mode of ['solo','group','lookup']){
     const sent=[];
