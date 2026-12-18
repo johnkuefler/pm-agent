@@ -91,7 +91,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       let busy=false,previous,last=now(),sink,shown=false,decode,format,lastSample=-Infinity;
       const share={person,start:at,latest:-Infinity,put,valid,stop};
       active=session.sharedWindow=share;
-      let denied,again=0,decoded=false;
+      let denied,again=0,decoded=false,recovering=false;
       if(session.screenSink?.ready())session.screenSink.starting?.();
       log('started');
       function valid(){
@@ -147,7 +147,22 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
           share.check=sink.check;share.rated=sink.rated;
           if(previous===digest && !share.review && share.goal===share.evaluated && share.check?.()===share.compared)return;
           share.inspecting=true;
-          const view=await safe(bytes,signal,share);
+          let view;
+          try{view=await safe(bytes,signal,share);}
+          catch(error){
+            // A slow inspection is not a denial. Wait for a fresh signed
+            // frame, keeping every unreviewed pixel out of the video peer.
+            if(recovering || error.name!=='TimeoutError' || !valid())throw error;
+            recovering=true;previous=undefined;
+            if(share.view)share.earlier=[...(share.earlier||[]),share.view].slice(-4);
+            delete share.view;
+            delete share.pending;
+            delete share.review;
+            delete share.draft;
+            sink.refreshing?.();
+            log('inspection timeout, awaiting fresh frame');
+            return;
+          }
           if(!valid())return stop();
           if(!view){
             if(shown){sink.blocked?.();return stop('blocked');}
@@ -159,7 +174,8 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
           }
           const approved=view.crop||bytes;
           if(!await sink.publish(approved,signal)||!valid())return stop('publish');
-          if(!!view.crop!==!!share.partial){
+          if(recovering || !!view.crop!==!!share.partial){
+            recovering=false;
             share.partial=!!view.crop;
             sink.partial?.(share.partial);
             log(share.partial?'partial view':'full view');
