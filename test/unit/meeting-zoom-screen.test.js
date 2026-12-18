@@ -95,6 +95,40 @@ test('stop, permission change, reconnect and audience changes discard in-flight 
     assert.equal(f.published.length,0);assert.equal(f.session.sharedWindow,undefined);
   }
 });
+test('a slow inspection retires the current view, then only publishes a newly checked frame',async t=>{
+  let timeout=false;
+  const f=await fixture(t,()=>{
+    if(timeout)throw new DOMException('late','TimeoutError');
+    return true;
+  });
+  const frameAt=w=>createCanvas(w,200).toBuffer('image/png');
+  f.send(on);f.send();await delay();
+  const share=f.session.sharedWindow;
+  Object.assign(share,{view:'Step one',pending:{},draft:{},review:{}});
+  timeout=true;
+  f.send(frame,{buffer:frameAt(320).toString('base64')});await delay();
+  assert.equal(f.session.sharedWindow,share);
+  assert.deepEqual(share.earlier,['Step one']);
+  for(const field of ['view','pending','draft','review'])assert.equal(share[field],undefined);
+  assert.equal(share.inspecting,true);
+  timeout=false;
+  const fresh=frameAt(400);
+  f.send(frame,{buffer:fresh.toString('base64')});await delay();
+  assert.deepEqual(f.published,[png,fresh]);
+  assert.equal(share.inspecting,false);
+  assert.equal(f.reset(),0);
+});
+test('timeout recovery respects a revoked audience and stops after a second timeout',async t=>{
+  for(const revoke of [true,false]){
+    const f=await fixture(t,()=>{throw new DOMException('late','TimeoutError');});
+    f.send(on);f.send();await delay();
+    if(revoke)f.session.discussionAudience={recording:'r'};
+    f.send();await delay();
+    assert.equal(f.session.sharedWindow,undefined);
+    assert.equal(f.inspected.length,revoke?1:2);
+    assert.equal(f.published.length,0);
+  }
+});
 test('hidden opening cannot publish until a different approved image arrives on the same signed share',async t=>{
   let allow=false;const f=await fixture(t,()=>allow);
   const blocked=[];f.session.screenSink.blocked=v=>blocked.push(v);

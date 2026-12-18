@@ -202,6 +202,7 @@ function createGptLiveMeetingRelay({
     const screenSink={
       ready:()=>current() && transport.ready && provider.readyState===WebSocket.OPEN,
       starting(){background('Zoom has signaled a share. The picture is still arriving. If asked before video arrives, say it is connecting. Never guess what is shown.');},
+      refreshing(){background('The screen is refreshing. The last image is historical only. If asked, say you are waiting for the updated view. Never describe it as current.');},
       partial(active){background(active?'Only a checked portion of the shared desktop is visible. Say so when asked what you can see. Never infer anything outside that area.':'The approved full share is now visible.');},
       blocked(warming=false){
         if(warming)return background('Zoom is sharing, but the first image is hidden by the privacy check. If asked, suggest switching to just the relevant non-sensitive content. New frames will be checked automatically.');
@@ -277,9 +278,9 @@ function createGptLiveMeetingRelay({
         if(group() && canCatchUp()){
           // An answer to a teammate can itself end with a question.
           // Restore the addressee without borrowing a private conversation.
-          context.recentSpeakers=(session.transcript||[]).slice(-5)
+          context.recentSpeakers=(session.transcript||[]).slice(-12)
             .map(row=>discussionLine(row,audience,financial,access?.allowTranscript))
-            .filter(Boolean).map(line=>line.slice(0,200));
+            .filter(Boolean).slice(-7).map(line=>line.slice(0,200));
         }
         const share=session.sharedWindow;
         const result=await appraise({ ...input, apiKey,group:group(),context:share?
@@ -365,7 +366,7 @@ function createGptLiveMeetingRelay({
         // too late or the assessment budget has been exhausted.
         if (group() && !decision)
           return provider.send(JSON.stringify({type:'session.thinking.append',delegation_id:null,event_id:crypto.randomUUID(),
-            content:JSON.stringify({inputTurn:'complete',withheld,delivery:'Several people are here. Judge who was addressed from the audio. Remain silent for speech directed to another person, even a question about you. Answer a direct invitation to you or follow-up to your reply. If withheld and a reply is due, start from the beginning.'})}));
+            content:JSON.stringify({inputTurn:'complete',withheld,delivery:'Several people are here. Identify the addressee from the exchange. A person answering another human is still talking to them, including any question at the end. Remain silent for their exchange. If a separate visual alert is due, say only the result and stop. Answer a direct invitation to you or follow-up to your reply. If withheld and a reply is due, start from the beginning.'})}));
         if (withheld) return updateDelivery('Silent control: inputTurn=complete. Your tentative reply was withheld. If a reply is due, start directly with the answer from its beginning. Never mention this control, acknowledge it aloud or repeat a tool action.');
         else provider.send(JSON.stringify({ type: 'session.thinking.append', delegation_id: null,
           event_id: crypto.randomUUID(), content: social.hint && !alreadySpeaking ?
