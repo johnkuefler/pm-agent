@@ -70,13 +70,14 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
+      if(options.requested?.length)pages=pages.filter(s=>options.requested.includes(s.type));
       if(target || due)pages=pages.filter(s=>s.type==='teamwork');
       if(pointer)pages=pages.filter(s=>s.key===pointer.project);
       if(briefs.currentSections)pages=await briefs.currentSections(pages,client,signal,q,pointer,detail);
       if(semantic && !target && !due && !prep && !citing && detail!=='overview' && pages.length)
         pages=await semantic.brief(pages,q,signal);
-      if(!target && !due && documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
-      if(!target && !due && !first.channel && meetings.length && first.users?.length && await history.linked(first.users))
+      if(!target && !due && !options.requested?.length && documents && first.scope)pages.push(...await documents.read(client,first.scope,signal));
+      if(!target && !due && !options.requested?.length && !first.channel && meetings.length && first.users?.length && await history.linked(first.users))
         pages.push(...await history.pages(meetings,first.users,signal));
     }
     if(pointer && !pages.some(p=>p.matches))return {text:'I couldn’t verify that task for this audience. Which task link should I check?',sources:[]};
@@ -139,6 +140,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(note && !financial(note.text) && await options.reserve(note.warning))summary=note;
     }
     const last=await audience();
+    if(options.spoken && (first.staff!==last.staff || first.scope?.revision!==last.scope?.revision))return {text:denied,sources:[]};
     if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
     if(evidence.some(p=>p.type==='meeting')) {

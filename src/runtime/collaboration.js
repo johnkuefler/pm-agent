@@ -159,18 +159,21 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       : meetingScope(policy(), meetingRequest, roster());
     const scopeNow=()=>{
       const shared=meetingAccess();
-      if(!shared||!githubPolicy?.zoom)return shared;
+      if(!shared)return shared;
       const fingerprint=require('./brain/github-answers').rosterRevision(roster());
       return {...shared,revision:shared.revision+':'+fingerprint};
     };
-    const agencyRoom = () => briefs.enabled() && m.origin.team === slackPolicy()?.workspace && m.origin.direct;
+    const agencyRoom = () => briefs.enabled() && !!m.origin.team && m.origin.team === slackPolicy()?.workspace;
     if(agencyRoom())await agency.warm();
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
     const {briefIntent,taskPointers}=require('./brain/agency-delivery');
     async function voiceAnswer(options) {
+      const scopedAnswer=()=>answer({...options,scopeNow:()=>
+        require('../surfaces/meeting/spoken-clients').spokenScope(scopeNow(),options)});
       const priorTurn=options.history?.at(-1)?.briefTurn;
-      const automatic=activity?.overview(options.decision) && agencyRoom() && !options.roundup && !options.appraisal?.organization;
+      const named=agencyRoom() && agency.client(options.question);
+      const automatic=activity?.overview(options.decision) && named && !options.roundup && !options.appraisal?.organization;
       if(automatic || activity?.requested(options.decision,priorTurn)){
         const result=await activity.respond(options.question,options.decision,priorTurn,async()=>
           githubPolicy.zoom && agencyRoom() && require('./brain/github-audience').githubAudience({
@@ -179,22 +182,20 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
         // Missing optional evidence must not turn a routine brief into an access error.
         if(!automatic || result.sources.length)return result;
       }
-      if (!agencyRoom() || options.roundup || options.appraisal?.organization) return answer(options);
-      const last=options.history?.at(-1)?.briefTurn;
-      const intent=briefIntent(options.decision,last);
-      if(!intent.asking || options.decision?.sources?.includes('wiki'))return answer(options);
+      if (!agencyRoom() || options.appraisal?.organization) return scopedAnswer();
+      const intent=briefIntent(options.decision,priorTurn);
+      const types=options.decision?.sources||[];
+      const requested=types.filter(t=>['teamwork','wiki','fleet'].includes(t));
+      if(options.roundup && !named)return {text:'Which client or project would you like an update on?',sources:[]};
+      if(!intent.asking && (!named && !requested.length || types.length && !requested.length))return scopedAnswer();
       const question=options.question;
-      const client=agency.client(question) || (intent.continuing && options.decision?.detail!=='correction' && agency.client(last.client));
+      const client=named || (intent.continuing && options.decision?.detail!=='correction' && agency.client(priorTurn.client));
       if(!client)return {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]};
-      const prior=last?.client===client.name ? last : undefined;
-      const result=await briefs.respond(question,client,async()=>{
-        const current=roster();
-        const participants=[...(current?.values() || [])].filter(p=>p.present);
-        const shared=scopeNow();
-        const users=shared?.resources.some(id=>shared.catalog?.[id]?.type==='meeting') && current?.fromAdmission && !current.uncertain && participants.length
-          ? await historyDirectory.audience(participants.map(p=>p.stableId),m.origin.team).catch(()=>[]) : [];
-        return {staff:false,users,scope:scopeNow()};
-      },options.signal,prior,{...intent,spoken:true});
+      const prior=priorTurn?.client===client.name ? priorTurn : undefined;
+      const audience=()=>require('./brain/history-directory').meetingReaders({
+        roster,scopeNow,directory:historyDirectory,team:m.origin.team
+      });
+      const result=await briefs.respond(question,client,audience,options.signal,prior,{...intent,spoken:true,requested});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
         route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
@@ -206,8 +207,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
-    const clientNames = canLookup() ? require('../surfaces/meeting/spoken-clients').sharedClientNames(shared).filter(name => !financial(name)).slice(0, 32) : [];
-    return { mode: m.mode, muted: m.muted, facilitating:!!m.origin.pmProject, directCaller, key, scopeNow, context, clientNames, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+    return { mode: m.mode, muted: m.muted, facilitating:!!m.origin.pmProject, directCaller, key, scopeNow, context, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
       async greet() {
         const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
           ? { ...cur, greeted: true } : null);
