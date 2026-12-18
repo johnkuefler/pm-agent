@@ -249,6 +249,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(pending===controller)stopPending();
       return;
     }
+    if(decision?.move==='pause'||decision?.move==='close'){
+      // A tentative provider request may arrive before the AI identifies
+      // the addressee. Do not turn someone else's question into a lookup.
+      stopPending();
+      append('session.thinking.append','No reply or work on this turn. Listen silently.');
+      return;
+    }
     if(decision?.detail==='preface' && !automatic && !context()?.previousQuestion){
       stopPending();
       append('session.thinking.append','Wait for the rest of the question before looking anything up.');

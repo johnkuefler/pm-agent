@@ -7,7 +7,7 @@ const crypto=require('node:crypto');
 const {WebSocket}=require('ws');
 const {createCanvas}=require('@napi-rs/canvas');
 const {zoomScreens,subscription}=require('../../src/surfaces/meeting/zoom-screen');
-const {describeFrame}=require('../../src/surfaces/meeting/screen-share');
+const {describeFrame,screenCheck}=require('../../src/surfaces/meeting/screen-share');
 const secret=crypto.randomBytes(32),env={RECALL_WORKSPACE_VERIFICATION_SECRET:'whsec_'+secret.toString('base64')};
 const url='https://us02web.zoom.us/j/123456789',token='private-launch';
 const config=subscription('example.test',token,url,{...env,NORA_ZOOM_SCREEN:'png'});
@@ -37,7 +37,7 @@ async function fixture(t,check=()=>true){
     screenSink:{ready:()=>true,publish(bytes){published.push(bytes);return true;},reset(){reset++;}}};
   const sessions={b:session};
   const zoom=zoomScreens({server,sessions,sessionTokens,env,now:()=>now,logger:{info(){}},
-    safe:(bytes,signal)=>{inspected.push(bytes);return check(signal);}});
+    safe:async(bytes,signal)=>{inspected.push(bytes);return check(signal);}});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>{zoom.close();server.close();});
   async function connect(id='id',key=secret){
@@ -114,6 +114,59 @@ test('a blocked change clears the prior visual context and cannot resume itself'
   f.send();await delay();
   assert.equal(f.published.length,1);assert.equal(f.reset(),1);assert.equal(f.inspected.length,2);
   assert.equal(blocked,1);
+});
+test('a desktop suggestion is never permission, only the separately cleared crop reaches Zoom voice',async t=>{
+  const original=createCanvas(640,360);
+  const ctx=original.getContext('2d');
+  ctx.fillStyle='#ff0000';ctx.fillRect(0,0,640,360);
+  ctx.fillStyle='#008800';ctx.fillRect(150,80,340,200);
+  const bytes=original.toBuffer('image/png');
+  let proposed=true;
+  const safe=screenCheck(()=>false,async (frame,signal,post,goal,desktop)=>{
+    if(proposed){proposed=false;assert.equal(desktop,true);return {region:[250,250,750,750]};}
+    assert.equal(desktop,false);
+    assert.notDeepEqual(frame,bytes);
+    return 'Planning';
+  });
+  const f=await fixture(t,signal=>safe(bytes,signal,{put(){}}));
+  f.send(on);f.send(frame,{buffer:bytes.toString('base64')});
+  for(let i=0;i<12 && !f.published.length;i++)await delay();
+  assert.equal(f.published.length,1);
+  const img=await require('@napi-rs/canvas').loadImage(f.published[0]);
+  assert.deepEqual([img.width,img.height],[320,180]);
+  ctx.drawImage(img,0,0);
+  assert.ok(ctx.getImageData(0,0,1,1).data[0]<10);
+});
+test('mixed desktops stay hidden on invalid geometry, a second rejection, financial content or cancellation',async()=>{
+  for(const box of [[0,0,1000,1000],[-1,1,700,800],[250,250,250,750],[25,25,999,1001],[0,0,'600',600]]){
+    const safe=screenCheck(()=>false,async()=>({region:box}));
+    assert.equal(await safe(png,new AbortController().signal,{put(){}}),undefined);
+  }
+  for(const second of [null,'private@example.invalid','$100','aborted']){
+    const abort=new AbortController();
+    const safe=screenCheck(v=>v.includes('$'),async(b,s,p,g,desktop)=>{
+      if(desktop)return {region:[250,250,750,750]};
+      if(second==='aborted')abort.abort();
+      return second;
+    });
+    assert.equal(await safe(png,abort.signal,{put(){}}),undefined);
+  }
+});
+test('screen checks retry an unavailable upstream once but never retry a denial or revocation',async()=>{
+  for(const mode of ['offline','fail','revoked','denied']){
+    const ctrl=new AbortController();
+    let n=0;
+    const safe=screenCheck(()=>false,async()=>{
+      n++;
+      if(mode==='denied')return null;
+      if(mode==='revoked')ctrl.abort();
+      if(n===1||mode==='fail')throw Object.assign(Error('unavailable'),{retry:true});
+      return 'Plan';
+    });
+    const result=await safe(png,ctrl.signal,{}).catch(()=>null);
+    assert.equal(result?.view,mode==='offline'?'Plan':undefined);
+    assert.equal(n,mode==='denied'||mode==='revoked'?1:2);
+  }
 });
 test('native safety check uses PNG data without persistence',async()=>{
   await describeFrame(png,null,async(_,opts)=>{

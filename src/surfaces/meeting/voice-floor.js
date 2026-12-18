@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, liveView }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, nativeReply }) {
   let quietMs, inputMs, lastDelivery, playbackEnd, warned, pending, onset, stale;
   const playing=()=>now()<Math.max(lastDelivery+500,playbackEnd);
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
@@ -27,6 +27,14 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   function closeExpected(){
     if(expected && waitingForAudio!==false && !silent)stats.missedInvites=(stats.missedInvites||0)+1;
     expected=false;
+  }
+  function invited(decision){
+    // ASR often completes after the floor opens. Count that decision on
+    // the same acoustic turn, including replies already released.
+    if(expected || holding || silent || !decision?.invited || !Number.isFinite(releasedAt))return;
+    expected=true;
+    stats.invitedTurns=(stats.invitedTurns||0)+1;
+    if(waitingForAudio!==false && group?.() && !lookupPending && !waitingForLine?.())invitation=decision;
   }
   const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
     lookupSubmissions:0, lookupAudio:0};
@@ -202,12 +210,12 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     }
     // A current assessment has its own 3.5s deadline, measured from
     // request start. Keep the shorter caption wait for unsent work.
-    // Solo visual answers can already be audible on the model track.
-    // A slow secondary appraisal shouldn't hold a complete native opening
-    // while the video changes. Never accelerate group or delegated replies.
-    const visual=assessing && direct && !shared && liveView?.() && pending.some(([,audible])=>audible) &&
+    // The live model often begins before the last ASR revision. Keep
+    // that audio intact through the natural pause, without serializing
+    // two models. Never accelerate group or delegated replies.
+    const prepared=assessing && direct && !shared && nativeReply?.() && pending.some(([,audible])=>audible) &&
       !checkingClose?.() && !lookupPending && !waitingForLine?.();
-    const waiting=assessing && quietMs < (visual?1050:shared||!direct?1800:inFlight?.()?5000:2600);
+    const waiting=assessing && !prepared && quietMs < (shared||!direct?1800:inFlight?.()?5000:2600);
     if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
       holding = false;
@@ -215,10 +223,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       silent = endTurn?.(warned && !pending.length,words,pending.some(([,audible])=>audible)) === 'quiet';
       releasedAt = now();
       waitingForAudio = silent ? false : quietMs;
-      const decision=appraisal?.();
-      expected=!silent && decision?.invited;
-      if(expected)stats.invitedTurns=(stats.invitedTurns||0)+1;
-      invitation=!silent && shared && decision?.invited && !lookupPending && !waitingForLine?.() ? decision : null;
+      invited(appraisal?.());
       if (silent)stats.quietTurns=(stats.quietTurns||0)+1;
       if (silent)review.reset();
       else review.start();
@@ -280,7 +285,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   }
   const idle=()=>!holding && current() && (!silent || appraisal?.()?.move==='pause') && !playing() && !lookupPending &&
     !waitingForLine?.() && !reviewing?.() && (!waitingForAudio || (!expected && now()-releasedAt>5000)) && quietMs>1500 && now()-lastDelivery>2000;
-  return { input, output, reset, hear, suppress, submitted, idle, talking:()=>holding, openCue(){
+  return { input, output, reset, hear, suppress, submitted, idle, invited, talking:()=>holding, openCue(){
     closeExpected();waitingForAudio=false;silent=false;dictation=null;invitation=null;
   }, finish:review.finish, stats };
 }

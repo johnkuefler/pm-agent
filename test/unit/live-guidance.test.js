@@ -84,6 +84,17 @@ test('bounded decoder handles split and multiple images and cannot emit after ab
   signal.abort();proc.stdout.emit('data',Buffer.from([255,216,3,255,217]));
   assert.equal(frames.length,2);
 });
+test('an early delegation cannot turn a teammate aside into a project lookup or a spoken denial',async()=>{
+  const sent=[];
+  const bridge=voiceLookup({bot:'b',available:()=>true,scopeNow:()=>({revision:'one'}),canLookup:()=>false,
+    answer:assert.fail,store:{update:assert.fail},resolve:async()=>({move:'pause'}),
+    send:m=>sent.push(m),logger:{}});
+  bridge.hear({type:'session.input_transcript.delta',delta:'Can you help after lunch?',start_ms:0,end_ms:50});
+  await bridge.delegate({delegation:{target:'client',id:'launch'}});
+  assert.equal(sent.some(e=>e.type==='session.commentary.append'),false);
+  assert.equal(bridge.waitingForLine(),false);
+  bridge.cancel();
+});
 test('visual read carries only a grounded subject, rechecks audience and drops a superseded answer',async()=>{
   for(const change of ['none','window','audience']){
     const desired={view:'Review list: Bridge repair'},decision={route:'knowledge',visibleSubject:'Bridge repair',sources:['teamwork']};
