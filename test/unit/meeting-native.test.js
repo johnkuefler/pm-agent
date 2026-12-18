@@ -1,0 +1,98 @@
+'use strict';
+
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {EventEmitter,once}=require('node:events');
+const {connectVideo}=require('../../src/surfaces/meeting/native-session');
+const {createGptLiveMeetingRelay}=require('../../src/surfaces/meeting/gpt-live-relay');
+const {WebSocket}=require('ws');
+const http=require('node:http');
+
+test('RTP depacketization strips extension, CSRC and padding and ignores other payloads',()=>{
+  const {payload}=require('../../src/surfaces/meeting/native-rtc');
+  const p=Buffer.alloc(29);
+  p[0]=0xb1;p[1]=239;p.writeUInt16BE(1,18);p[24]=88;p[25]=77;p[28]=3;
+  assert.deepEqual(payload(p),Buffer.from([88,77]));
+  assert.equal(payload(p.subarray(0,18)),undefined);
+  p[1]=102;assert.equal(payload(p),undefined);
+});
+function negotiation(sdp){
+  const controller=new AbortController(),worker=new EventEmitter(),sent=[];
+  let body;
+  worker.connected=true;
+  worker.send=m=>sent.push(m);
+  worker.disconnect=()=>{worker.connected=false;worker.exitCode=0;};
+  const start=connectVideo({apiKey:'test-secret',botId:'bot',signal:controller.signal,
+    config:{model:'gpt-live-1.2',store:false,audio:{format:{type:'audio/pcm'},output:{voice:'gleam'}},instructions:'Nora.'},
+    post:async(_,opts)=>{body=JSON.parse(opts.body);return {ok:true,json:async()=>({transport:{sdp}})};},
+    spawn:(_,args,options)=>{assert.ok(!options.env.OPENAI_API_KEY);return worker;}});
+  worker.emit('message',{offer:'offer'});
+  return {start,controller,worker,sent,body};
+}
+const media='m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=recvonly\r\n';
+test('negotiation uses WebRTC media for pixels and audio, with one channel for controls',async()=>{
+  const {worker,body,start,sent,controller}=negotiation(media);
+  assert.deepEqual(body.transport,{sdp:'offer',type:'webrtc'});
+  assert.deepEqual(body.session.audio,{output:{voice:'gleam'}});
+  assert.equal(body.session.store,false);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(sent,[{answer:media}]);
+  worker.emit('message',{ready:true});
+  const peer=await start;
+  peer.send(JSON.stringify({type:'session.input_audio.append',audio:'AAE='}));
+  assert.deepEqual(sent.at(-1),{audio:Buffer.from([0,1])});
+  const photo=Buffer.from([1,2]);
+  const shown=peer.publish(photo);
+  assert.deepEqual(sent.at(-1),{jpeg:photo});
+  worker.emit('message',{sent:true});
+  assert.equal(await shown,true);
+  const control=JSON.stringify({type:'session.thinking.append',content:'evidence'});
+  peer.send(control);assert.deepEqual(sent.at(-1),{control});
+  const out=once(peer,'message');
+  worker.emit('message',{audio:Buffer.from([2,3])});
+  assert.deepEqual(JSON.parse((await out)[0]),{type:'session.output_audio.delta',delta:'AgM='});
+  const late=peer.publish(photo);
+  controller.abort();
+  assert.equal(await late,false);
+  assert.equal(worker.connected,false);
+  assert.doesNotMatch(JSON.stringify(sent),/test-secret/);
+});
+test('session startup rejects missing video, unsupported codecs, cancellation and worker failure',async()=>{
+  for(const sdp of [media.replace('video 9','video 0'),media.replace('H264','VP8'),media.replace('opus','other')]){
+    const f=negotiation(sdp);
+    await assert.rejects(f.start);
+    assert.equal(f.worker.connected,false);
+  }
+  const f=negotiation(media);f.worker.emit('exit');await assert.rejects(f.start);
+  const g=negotiation(media);g.controller.abort();await assert.rejects(g.start);
+});
+test('an actual relay socket switches audio once and retires native media on stop',async t=>{
+  const server=http.createServer(),session={muted:false};
+  class Provider extends EventEmitter{
+    constructor(){super();this.readyState=1;this.sent=[];queueMicrotask(()=>this.emit('open'));}
+    send(raw){
+      const m=JSON.parse(raw);this.sent.push(m);
+      if(m.type==='session.start')queueMicrotask(()=>this.emit('message',JSON.stringify({type:'session.started'})));
+    }
+    close(){this.readyState=3;this.emit('close',1000);}
+    terminate(){this.close();}
+  }
+  const native=new Provider();native.publish=()=>true;
+  const relay=createGptLiveMeetingRelay({server,apiKey:'key',resolveBotId:()=> 'bot',getSession:()=>session,
+    WebSocketClient:Provider,connectVideo:async()=>native,logger:{log(){},warn(){}}});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const client=new WebSocket('ws://127.0.0.1:'+server.address().port+'/ws/gpt-live?token=fixture');
+  t.after(()=>{client.terminate();relay.close();server.close();});
+  await new Promise(resolve=>client.on('message',raw=>{if(JSON.parse(raw).type==='session.started')resolve();}));
+  const original=session.voiceProviderWs;
+  assert.equal(await session.screenSink.publish(Buffer.from('frame'),new AbortController().signal),true);
+  assert.equal(original.readyState,3);
+  assert.equal(session.voiceProviderWs,native);
+  client.send(JSON.stringify({type:'session.input_audio.append',audio:'AAAA'}));
+  await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(native.sent.filter(m=>m.type==='session.input_audio.append').length,1);
+  assert.ok(!original.sent.some(m=>m.type==='session.input_audio.append'));
+  session.screenSink.reset();
+  await once(client,'close');
+  assert.equal(native.readyState,3);
+});

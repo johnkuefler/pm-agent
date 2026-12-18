@@ -1251,7 +1251,12 @@ app.post('/join', requireAuth, async (req, res) => {
   try {
     const { meeting_url } = req.body;
     if (!meeting_url) return res.status(400).json({ error: 'meeting_url is required' });
-    res.json(await startMeetingJoin({ meeting_url, host: publicHost(req.get('host')), direct: req.body.mode === 'conversation' }));
+    const present=req.body.share_screen===true;
+    if(present && (!process.env.DASHBOARD_PASSWORD || !process.env.NORA_API_KEY || req.body.mode!=='conversation' ||
+      !require('./src/middleware/auth').verifyOperatorToken(req.headers['x-nora-operator-token'])))return res.sendStatus(403);
+    const result=await startMeetingJoin({ meeting_url, host: publicHost(req.get('host')), direct: req.body.mode === 'conversation' });
+    if(present)result.screen_url=meetingScreens.presenter(result.bot_id);
+    res.set('Cache-Control','no-store').json(result);
   } catch (err) {
     console.error('Join error:', err.response?.data || err.message);
     res.status(500).json({ error: err.response?.data || err.message });
@@ -1701,10 +1706,10 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
   }
 });
 
-registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime,
-  screens:require('./src/surfaces/meeting/screen-share').screenSharing({server,sessions,host:publicHost,financial:containsFinancialContent,
+const meetingScreens=require('./src/surfaces/meeting/screen-share').screenSharing({server,sessions,host:publicHost,financial:containsFinancialContent,
     privateChat:(bot,to,message)=>axios.post(RECALL_BASE+'/bot/'+bot+'/send_chat_message/',{to,message},{
-      headers:{Authorization:'Token '+process.env.RECALL_API_KEY},timeout:RECALL_CONTROL_TIMEOUT_MS})}),
+      headers:{Authorization:'Token '+process.env.RECALL_API_KEY},timeout:RECALL_CONTROL_TIMEOUT_MS})});
+registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime, screens:meetingScreens,
   axios, RECALL_BASE, RECALL_CONTROL_TIMEOUT_MS, collaboration, persistMute: async (bot, muted) => {
     for (const record of Object.values(sessionTokens)) if (record?.bot_id === bot) record.muted = muted;
     recallCollaboration.onMute(bot, muted);

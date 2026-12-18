@@ -38,7 +38,7 @@
       if(done)return;
       if(!blob||blob.size>450000||socket.readyState!==1)return end();
       socket.send(blob);
-      timer=setTimeout(()=>finish('The screen check timed out. '+retry),14000);
+      timer=setTimeout(()=>finish('The screen check timed out. '+retry),27000);
     },'image/jpeg',0.78);
   }
   socket.onmessage=({data})=>{
@@ -47,8 +47,8 @@
     if(data==='ready'){
       choose.disabled=false;status.textContent='Connected to Nora. Nothing is being shared.';
     }else if(live){
-      status.textContent=data==='visible'?'Sharing with Nora. Ask a question in Zoom.':'Nora couldn’t safely describe this view. Try a different page.';
-      timer=setTimeout(frame,3200);
+      status.textContent=data==='visible'?'Sharing live with Nora. Ask a question in Zoom.':'Nora couldn’t safely use this view. Choose a different page.';
+      timer=setTimeout(frame,500);
     }
   };
   choose.onclick=async()=>{
