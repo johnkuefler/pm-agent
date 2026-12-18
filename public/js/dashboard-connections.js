@@ -3,27 +3,28 @@
 const loadConnections=(()=>{
   const el=id=>document.getElementById('nc-'+id);
   const form=el('form'),status=el('status'),list=el('list');
-  const fields=['label','email','secret','code'];
+  const siteFields=['pages','actors','login','destination'];
+  const fields=['label','email','secret','code',...siteFields];
   let ticket,mode,busy=false;
-  const states={saved:'Sign-in needed',connected:'Training project verified',paused:'Paused',challenge:'Code required',
+  const states={approved:'Approved pages · Remove to revoke',saved:'Sign-in needed',connected:'Training project verified',paused:'Paused',challenge:'Code required',
     expired:'Sign-in incomplete',unverified:'Check project access',unavailable:'Could not verify training project',reserved:'Stored only'};
   function close(){form.reset();form.hidden=true;mode=null;}
   function edit(kind){
     close();
     mode=kind;
-    const verify=kind==='verify',team=kind==='teamwork';
-    el('heading').textContent=verify?'Complete sign-in':team?'Connect Teamwork':'Store a login';
+    const verify=kind==='verify',team=kind==='teamwork',site=kind==='site';
+    el('heading').textContent=site?'Approve browser pages':verify?'Complete sign-in':team?'Connect Teamwork':'Store a login';
     el('help').textContent=verify?'Enter the current six-digit code. It is used once.':team?
       'Use the training account for limelightmarketing4.teamwork.com. Saving replaces the current login.':
-      'Use a short label without private details. Nora cannot use this account until an approved integration is added.';
+      site?'Use a dedicated account. Approve up to eight exact pages on one site for the named staff. Nora can analyze the page text and summarize it privately. Supports HTTP Basic or a single same-page login form. Leave the form destination empty for read-only access.':'Use a short label without private details. Saved logins remain inactive.';
     el('email').type=team?'email':'text';
     el('user-label').textContent=team?'Training email':'Username';
-    el('submit').textContent=verify?'Verify':team?'Save and test':'Store login';
+    el('submit').textContent=site?'Approve and sign in':verify?'Verify':team?'Save and test':'Store login';
     for(const name of fields){
-      const show=verify?name==='code':name!=='code'&&(name!=='label'||!team);
+      const show=siteFields.includes(name)?site:verify?name==='code':name!=='code'&&(name!=='label'||!team);
       el(name).closest('label').hidden=!show;
       el(name).disabled=!show;
-      el(name).required=show;
+      el(name).required=show&&!['login','destination'].includes(name);
     }
     form.hidden=false;
     el(verify?'code':team?'email':'label').focus();
@@ -59,7 +60,7 @@ const loadConnections=(()=>{
         if(confirm('Remove this login and its saved session from Nora?'))send({action:'remove',id:item.id});
       });
     }
-    el('reserve').hidden=false;
+    el('site').hidden=el('reserve').hidden=false;
   }
   async function seal(payload){
     const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
@@ -149,7 +150,7 @@ const loadConnections=(()=>{
         status.textContent='Could not complete that step. Check the status below. Wait 30 seconds before retrying sign-in.';
       }catch(error){
         status.textContent=error.message==='Walkthrough'?'Walkthrough in progress. Open Watch Nora to follow along.':'Hosted browser busy or offline. Refresh to retry.';
-        list.replaceChildren();el('reserve').hidden=true;
+        list.replaceChildren();el('site').hidden=el('reserve').hidden=true;
       }
     }finally{busy=false;el('refresh').disabled=false;list.inert=false;el('reserve').disabled=false;}
   }
@@ -159,6 +160,13 @@ const loadConnections=(()=>{
     const kind=mode,verify=kind==='verify',action=verify?'verify':'save';
     const payload=verify?{action,code:el('code').value}:{action,platform:kind,label:el('label').value,
       email:el('email').value.trim(),password:el('secret').value};
+    if(kind==='site'){
+      const lines=id=>el(id).value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+      Object.assign(payload,{pages:lines('pages'),actors:lines('actors'),login:el('login').value.trim(),submit:el('destination').value.trim()});
+      if(!confirm('Authorize these Slack accounts to use the dedicated login on the listed pages?\n'+
+        payload.actors.join(', ')+'\n'+payload.pages.join('\n')+'\nSign-in: '+(payload.login||'HTTP Basic')+
+        '\n'+(payload.submit?'Reviewed form submissions to '+payload.submit:'Read only')))return;
+    }
     close();
     try{
       const box=await seal(payload);
@@ -167,6 +175,7 @@ const loadConnections=(()=>{
   };
   el('cancel').onclick=close;
   el('reserve').onclick=()=>edit('reserve');
+  el('site').onclick=()=>edit('site');
   el('refresh').onclick=()=>send();
   // Reads do not take a browser lease. Stop polling and drop the image
   // when the tab is hidden, the operator session expires, or the dialog closes.

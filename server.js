@@ -2582,7 +2582,7 @@ const {timeBilling} = collaboration;
 const rollover = require('./src/surfaces/slack/project-rollover').projectRollover({ access: collaboration.access, store: collaboration.store,
   get: twApiGet, send: twApiSend, approved: isFinancialApproved, financial:containsFinancialContent, botId:()=>noraBotUserId, bind: bindJobOrigin, queue: enqueueDeferredJob });
 const browserTasks = require('./src/surfaces/slack/browser-tasks').browserTasks({bridge:trainingBrowser,store:collaboration.store,
-  access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent});
+  access:collaboration.access,get:twApiGet,bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent,botId:()=>noraBotUserId,mark:markThreadJoined});
 require('./src/routes/connections').registerConnections(app, {bridge:trainingBrowser, browserTasks, agency:collaboration.agency, requireAuth, requireOperatorAuth});
 const privateVideo = videoNotes({store:collaboration.store, bind:bindJobOrigin, authorized:authorizedJob,
   browser:trainingBrowser,

@@ -189,7 +189,9 @@
     #nc-step{font-size:14px;color:var(--text);font-weight:600}
     @media(max-width:600px){.nc-bar{padding:10px;gap:6px;font-size:13px}.nc-screen{min-height:0}#nc-empty{font-size:12px;gap:4px}#nc-empty svg{height:27px}.nc-footer{font-size:11px}}
     #nc-form label{display:block;font-size:13px;margin-top:12px}
-    #nc-form input{display:block;width:100%;margin-top:5px}
+    #nc-form input,#nc-form textarea{display:block;width:100%;margin-top:5px;box-sizing:border-box}
+    #nc-form label[hidden]{display:none}
+    #nc-form textarea{font:inherit;padding:8px;border:1px solid #aaa;border-radius:5px;resize:vertical}
     #nora-connections .admin-meta,#nc-list .admin-list-meta{font-family:inherit;font-size:13px;line-height:1.55;color:var(--text-2)}
     #nc-list .admin-list-item{gap:8px;padding:14px 0}
     #nc-list .admin-list-primary{font-size:15px;overflow-wrap:anywhere}
