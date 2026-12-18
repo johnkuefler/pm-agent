@@ -73,9 +73,26 @@ async function draftBanter(packet, { post = axios.post, capabilities } = {}) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
+// A valid model response can still contain a closing delimiter inside the prose.
+// Keep matched braces, quoted examples and code intact. Only clean Nora's own lines.
+function socialLine(value) {
+  const text = String(value || '').trim();
+  const tail = /[.!?…][ \t]*(}+)$/.exec(text);
+  if (!tail) return text;
+  const prefix = text.slice(0, tail.index).replace(/`[^`]*`/g, '');
+  if (prefix.includes('`')) return text;
+  let depth = 0;
+  for (const ch of prefix) {
+    if (ch === '{') depth++;
+    if (ch === '}' && depth) depth--;
+  }
+  const extra = tail[1].length - depth;
+  return extra > 0 ? text.slice(0, -extra).trimEnd() : text;
+}
+
 function safeReply(reply, financialContent) {
   if (typeof reply !== 'string') return null;
-  const text = reply.trim();
+  const text = socialLine(reply);
   if (!text || text.length > 350 || /[\r\n\u2014]|<|>|https?:\/\/|@(here|channel|everyone)\b/i.test(text)
     || financialContent(text) || detectClaims(text).length) return null;
   return text;
@@ -134,7 +151,7 @@ function createAmbientBanter({ capabilities, expression, participation, loadMark
           && (!message.bot_id || message.user === botId)
           && !financialContent(message.text || ''))
           .slice(-11).map(message => ({ speaker: message.user === botId ? 'Nora' : message.user,
-            text: String(message.text || '').slice(0, 1000) }));
+            text: (message.user === botId ? socialLine(message.text) : String(message.text || '')).slice(0, 1000) }));
         if (financialContent(event.text)) return finish({ status: 'sensitive_input' });
         // Randomness changes the format of an otherwise eligible reply, never the decision to
         // interrupt. The model still has to find a fitting reaction and may choose silence.
@@ -189,5 +206,5 @@ function createAmbientBanter({ capabilities, expression, participation, loadMark
   };
 }
 
-module.exports = { createAmbientBanter, draftBanter, eligibleEvent, safeReply,
+module.exports = { createAmbientBanter, draftBanter, eligibleEvent, safeReply, socialLine,
   currentState, replyAllowed, PM_TEAM_CHANNEL, STATE_KEY };

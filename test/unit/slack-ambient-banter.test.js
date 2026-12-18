@@ -148,6 +148,19 @@ test('a reply uses the original thread for context but posts in the main convers
   assert.equal(f.markers[STATE_KEY].unprompted_count, 0);
 });
 
+test('social replies remove orphan sentence endings without damaging literal braces', async () => {
+  const line='Zero tasks moved, zero complaints.';
+  const f=fixture({draft:async()=>({...funny,reply:line+'}'})});
+  await f.runtime.handle(f.event(),BOT);
+  assert.equal(f.sent[0][1],line);
+  for(const text of ['Use {name}.','That’s {it.}','Type }','The symbol is `}`','{"label":"Ready."}','Try {{this!}}','That’s a smile. :}'])
+    assert.equal(safeReply(text,financial),text);
+  assert.equal(safeReply('Nice!}}',financial),'Nice!');
+  assert.equal(safeReply('Why? }',financial),'Why?');
+  assert.equal(safeReply('That’s $500.}',financial),null);
+  assert.equal(safeReply('I created a task for that.}',financial),null);
+});
+
 test('silence, malformed replies, financial disclosure, links, and execution claims never post', async () => {
   for (const decision of [null, {}, { reply: null }, { reply: 'hi', participation: 'invalid' },
     { reply: '$5000 is a funny budget', participation: 'invited' },

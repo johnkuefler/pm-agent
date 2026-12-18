@@ -5,7 +5,7 @@ const { groupJudgment, groupAnswer } = require('./group-answer');
 const { audit, hash } = require('../../runtime/source-attestation');
 const { keyFor } = require('../../runtime/collaboration-store');
 const { requestedFamilies } = require('../../runtime/execution-claim-guard');
-const { safeReply } = require('./ambient-banter');
+const { safeReply, socialLine } = require('./ambient-banter');
 const social = require('../../runtime/brain/social/policy');
 const {socialReply} = require('../../runtime/brain/social/participation');
 const { fetchSlackThread, fetchSlackChannelHistory, getSlackUserIdentity, postSlackMessageReceipt } = require('./web-api');
@@ -123,14 +123,14 @@ function threadTurns({ capabilities, groupAssistant, botId, active, joined, revi
       if (!continuing && !addressed) return false;
       prior = continuing ? prior.slice(start).map(({ts,user,text,bot_id,app_id})=>({ts,user,text,bot_id,app_id})) : [];
     }
-    const redact = value => {
-      const content = String(value || '');
+    const redact = (value, own) => {
+      const content = own ? socialLine(value) : String(value || '');
       return financial(content) || /\b(?:password|token|passcode|secret|api key)\b/i.test(content)
         ? '[restricted]' : content.replace(/https?:\/\/\S+/gi,'[link]').slice(0,shared ? 1800 : 600);
     };
     const recent = prior.length ? prior.map(r => ({ speaker:r.user === bot ? 'Nora' : r.bot_id ? 'bot' : 'teammate',
-      ...(groupRequest && r.user !== bot && {sameRequester:r.user === user}), text:redact(r.text) }))
-      : shared ? [] : history.slice(-6).map(r => ({speaker:r.role === 'assistant' ? 'Nora' : 'teammate', text:redact(r.content)}));
+      ...(groupRequest && r.user !== bot && {sameRequester:r.user === user}), text:redact(r.text,r.user===bot) }))
+      : shared ? [] : history.slice(-6).map(r => ({speaker:r.role === 'assistant' ? 'Nora' : 'teammate', text:redact(r.content,r.role==='assistant')}));
     // Two teammates may pick up a joke before Nora has another turn. Never
     // cross a bot message, private material or a side exchange aimed elsewhere.
     const lastNora = prior.findLastIndex(r=>r.user === bot);

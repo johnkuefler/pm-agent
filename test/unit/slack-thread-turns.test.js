@@ -145,6 +145,18 @@ test('work continues through normal permissions and unsafe model drafts are drop
     const f=setup(base,{decide:async()=> 'REPLY '+text});await f.run();assert.equal(f.sent.length,0);
   }
 });
+test('a valid structured line cannot leak a stray closing brace into delivery, history or audit',async()=>{
+  const line='I do reactions, a little restraint, and apparently zero tasks moved.';
+  const decide=packet=>chooseTurn(packet,async()=>{
+    assert.equal(packet.recent.at(-1).text,'Zero complaints.');
+    return {data:{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({decision:'REPLY',line:line+'}'})}]}};
+  });
+  const f=setup({...base,text:'Oh she does reactions?!'},{decide});
+  f.rows[1].text='Zero complaints.}';
+  await f.run();
+  assert.deepEqual(f.sent,[['G1',line]]);
+  assert.equal(f.marks[0].response_text,line);
+});
 test('the thread decision model has no tools and rejects incomplete generations',async()=>{
   const decision=await chooseTurn({allowBanter:true},async(url,req)=>{
     assert.equal(req.tools,undefined);
@@ -217,6 +229,17 @@ test('group DM after an uploaded video gets one main reply without a tag or a re
   assert.equal(f.prompts[0].speakerName,'Current Speaker');
   assert.deepEqual(f.joined,[['G1','main']]);
   assert.equal(f.marks[0].response_kind,'channel_reply');
+});
+test('top-level callbacks keep human braces and compare cleaned replies before posting',async()=>{
+  const f=sharedSetup('group',{active:()=>true,decide:async packet=>{
+    f.prompts.push(packet);
+    return 'REPLY Same joke.';
+  }});
+  f.rows[1].text='Same joke.}';
+  f.rows.splice(2,0,{user:'U7',ts:String(Number(ts)-10),text:'I typed this.}'});
+  await f.run();
+  assert.deepEqual(f.prompts[0].recent.map(row=>row.text),['Same joke.','I typed this.}']);
+  assert.deepEqual(f.sent,[]);
 });
 test('top-level social replies require recent channel participation and never route to work',async()=>{
   for (const type of ['group','channel']) {
