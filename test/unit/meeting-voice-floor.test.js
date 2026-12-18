@@ -9,6 +9,17 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('late AI invitations have one outcome on the original turn and never replay an audible answer',()=>{
+  const decision={invited:true};
+  const floor=createVoiceFloor({current:()=>true,group:()=>true,send(){},recoverInvitation:assert.fail});
+  floor.input(packet(800,200));floor.input(packet(0,1200));
+  floor.output({type:'session.output_audio.delta',delta:packet(650)});
+  floor.invited(decision);floor.invited(decision);floor.input(packet(0,1900));
+  assert.equal(floor.stats.invitedTurns,1);
+  floor.input(packet(800,200));floor.input(packet(0,1200));floor.invited(decision);
+  floor.reset();floor.invited(decision);
+  assert.equal(floor.stats.invitedTurns,2);assert.equal(floor.stats.missedInvites,1);
+});
 test('quality counts invited silence once and measures fast ordinary audio separately',()=>{
   const f=createVoiceFloor({current:()=>true,appraisal:()=>({invited:true}),send(){}});
   f.input(packet(800,200));f.input(packet(0,1200));
@@ -18,10 +29,10 @@ test('quality counts invited silence once and measures fast ordinary audio separ
   assert.equal(f.stats.invitedTurns,2);assert.equal(f.stats.missedInvites,1);
   assert.equal(f.stats.ordinaryTurns,1);assert.equal(f.stats.ordinaryFast,1);
 });
-test('a complete solo visual opening avoids the long appraisal timeout while groups and lookups wait',()=>{
-  for(const mode of ['solo','group','lookup']){
+test('a buffered solo opening avoids the long appraisal timeout while groups and lookups wait',()=>{
+  for(const mode of ['solo','group','lookup','closing']){
     const sent=[];
-    const floor=createVoiceFloor({direct:true,current:()=>true,group:()=>mode==='group',liveView:()=>true,
+    const floor=createVoiceFloor({direct:true,current:()=>true,group:()=>mode==='group',nativeReply:()=>true,checkingClose:()=>mode==='closing',
       waitingForLine:()=>mode==='lookup',send:e=>sent.push(e),reviewing:()=>true,inFlight:()=>true});
     floor.input(packet(800,220));floor.hear('Which color?');floor.input(packet(0,500));
     floor.output({type:'session.output_audio.delta',delta:packet(600)});

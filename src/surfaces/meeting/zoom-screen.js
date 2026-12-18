@@ -157,15 +157,24 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
             denied=digest;again=now()+1800;
             return;
           }
-          if(!await sink.publish(bytes,signal)||!valid())return stop('publish');
+          const approved=view.crop||bytes;
+          if(!await sink.publish(approved,signal)||!valid())return stop('publish');
+          if(!!view.crop!==!!share.partial){
+            share.partial=!!view.crop;
+            sink.partial?.(share.partial);
+            log(share.partial?'partial view':'full view');
+          }
           if(!shown){
-            const size=format===HD?await require('@napi-rs/canvas').loadImage(bytes):null;
+            const size=format===HD?await require('@napi-rs/canvas').loadImage(approved):null;
             if(!valid())return stop();
             log(size?'visible '+size.width+'x'+size.height:'visible');
           }
           shown=true;previous=digest;share.inspecting=false;share.evaluated=view.goal;share.compared=view.check;
           sink.observe?.(view,share);
-        }catch{if(!signal.aborted)log('failed');stop();}finally{busy=false;}
+        }catch(error){
+          if(!signal.aborted)log(error.name==='TimeoutError'?'inspection timeout':error.retry?'upstream unavailable':'processing failed');
+          stop();
+        }finally{busy=false;}
       }
     });
   }

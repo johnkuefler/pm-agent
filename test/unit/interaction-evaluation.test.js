@@ -21,6 +21,17 @@ function memory() {
     }};
 }
 
+test('the Zoom quality report carries only bounded counters and never retains screen or voice evidence',async()=>{
+  const store=memory(),voice=[{at:received,turns:4,ordinaryFast:2,ordinaryTurns:3,invitedTurns:2,missedInvites:1,
+    visualRated:2,visualMismatch:1,screenCues:4,screenRequests:1,screenConflicts:1,screenExpired:0,
+    view:'sensitive evidence',reply:'sensitive evidence',untrusted:100}];
+  const result=await evaluate(store,[],[],[],voice,now);
+  assert.equal(result.daily.visualMismatch,1);
+  assert.equal(result.daily.screenConflicts,1);
+  assert.equal(result.current.ordinaryFast,2);
+  assert.equal(result.current.missedInvites,1);
+  assert.doesNotMatch(JSON.stringify([result,await store.read(historyKey)]),/untrusted|sensitive evidence/);
+});
 test('onboarding latency counts only confirmed, timed guide replies',async()=>{
   const guide={response_kind:'scoped_reply',metadata:{quality:{guideReply:true}}};
   const result=await evaluate(memory(),[turn(1500,guide),turn(90),turn(100, {...guide,handling_status:'unconfirmed'}),

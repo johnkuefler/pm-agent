@@ -82,6 +82,16 @@ test('solo voice supports fast social acknowledgments but not model-defined acti
   assert.equal((await run('invite')).move,'chat');
   for(const invalid of ['flag','aside','visible','approve'])await assert.rejects(run(invalid));
 });
+test('visual watch decisions are available before the first frame but cannot opt in a different call or grant a task',async()=>{
+  for(const turn of ['guide','watch','stop']){
+    const run=sharing=>judge({apiKey:'test',voice:true,dialogue:{group:true,context:{sharing},recentIssues:[]},post:async()=>reply({turn})});
+    const decision=await run(true);
+    assert.equal(decision.screen,turn);
+    assert.deepEqual(decision.sources,[]);
+    assert.equal(decision.move,turn==='stop'?'pause':'work');
+    await assert.rejects(run(false));
+  }
+});
 test('voice and Slack use the same labels with a bounded issue pointer',async()=>{
   const {workload,subject,...a}=action('listen',{event:'strain'});
   const run=i=>judge({apiKey:'test',voice:true,dialogue:{recentIssues:[{}]},post:async()=>reply({...a,issueIndex:i})});
