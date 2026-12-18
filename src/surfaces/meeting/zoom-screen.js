@@ -142,7 +142,8 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
           const digest=createHash('sha256').update(bytes).digest('hex');
           if(previous===digest)return;
           const view=await safe(bytes,signal,share);
-          if(!view||!valid()){if(!signal.aborted)log('blocked');return stop();}
+          if(!valid())return stop();
+          if(!view){sink.blocked?.();return stop('blocked');}
           if(!await sink.publish(bytes,signal)||!valid())return stop('publish');
           if(!shown){
             const size=format===HD?await require('@napi-rs/canvas').loadImage(bytes):null;
