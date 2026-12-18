@@ -262,6 +262,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     }
     return true;
   }
-  return { input, output, reset, hear, suppress, submitted, finish:review.finish, stats };
+  const idle=()=>current() && !holding && !silent && !playing() && !lookupPending &&
+    !waitingForLine?.() && !reviewing?.() && !waitingForAudio && quietMs>1500 && now()-lastDelivery>2000;
+  return { input, output, reset, hear, suppress, submitted, idle, finish:review.finish, stats };
 }
 module.exports = { createVoiceFloor };

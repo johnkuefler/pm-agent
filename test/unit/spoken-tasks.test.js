@@ -85,7 +85,7 @@ function fixture(firstCallActor) {
   };
   const actor={team:'T',user:'U',person:'7',name:'Jordan Staff'};
   const dest=taskDestination({get,allow:()=>f.projectGrant,financial:()=>f.financial,extract:async evidence=>{
-    assert.ok(evidence.length);return f.fields;}});
+    assert.ok(evidence.length);f.evidence=evidence;return f.fields;}});
   const service=()=>spokenTasks({store,actorFor:firstCallActor || (async a=>a==='zoom-owner'&&f.linked?actor:null),destination:dest,
     privateChat:async(bot,pid,text)=>{if(!f.chatWorks)throw Error('chat disabled');messages.push({pid,text});},
     receiptDm:async(user,text)=>{
@@ -116,6 +116,33 @@ function fixture(firstCallActor) {
   return f;
 }
 
+test('a natural visual request is bound to the signed presenter and needs an exact preview approval',async()=>{
+  const f=fixture();f.join();
+  const turn='Could you turn the third item into a task for me?';
+  const share=f.session.sharedWindow={person:'1',view:'Three: Draft the kickoff checklist'};
+  f.session.screenSink={ready:()=>true};
+  await f.say(turn);
+  assert.equal(f.messages.length,0);
+  share.draft={turn,label:'Draft the kickoff checklist',at:f.now()};
+  await share.tryDraft();
+  assert.equal(f.messages.length,1);
+  assert.match(f.evidence.at(-1),/visibleLabel/);
+  assert.equal(f.posts,0);
+  assert.equal([...f.state.values()][0].state,'preview');
+  await f.chat(approve);
+  assert.equal([...f.state.values()][0].state,'queued');
+});
+test('a changed window cannot supply a draft to another speaker or after stop',async()=>{
+  const f=fixture();f.join();
+  const turn='Please make this one a task';
+  const share=f.session.sharedWindow={person:'5',view:'Old label',draft:{turn,label:'Old label',at:f.now()}};
+  f.session.screenSink={ready:()=>true};
+  await f.say(turn);
+  share.person='1';share.view='New label';
+  await f.say(turn);
+  assert.equal(f.messages.length,0);
+  assert.equal(f.state.size,0);
+});
 test('a live attributed request, exact private preview and spoken approval create one verified post-call task across restarts',async()=>{
   const f=fixture();f.join();await f.say('Draft the kickoff checklist in Studio sandbox, Planning. Assign it to me, December 10 to 11, thirty minutes.');
   const replay=await f.say(request);await replay();

@@ -5,6 +5,7 @@ const { WebSocket, WebSocketServer } = require('ws');
 
 const { closeVoiceWindow } = require('./recall-events');
 const { createVoiceFloor } = require('./voice-floor');
+const guidance=require('./live-guidance');
 const { createPlaybackCaptions } = require('./playback-captions');
 const socialVoice = require('../../runtime/brain/social/voice');
 const { activeSpeaker } = require('./speaker-labels');
@@ -183,6 +184,12 @@ function createGptLiveMeetingRelay({
     }
     const screenSink={
       ready:()=>current() && transport.ready && provider.readyState===WebSocket.OPEN,
+      observe({view,notice,goal},share){
+        if(session.sharedWindow!==share || !screenSink.ready())return;
+        guidance.observation(share,view,goal===share.goal?notice:null,
+          ()=>!waitingForSpeech && floor.idle() && !appraisal?.inFlight() && !bridge?.waitingForLine?.(),
+          content=>provider.send(JSON.stringify({type:'session.commentary.append',delegation_id:null,event_id:crypto.randomUUID(),content})));
+      },
       async publish(jpeg,signal){
         if(!screenSink.ready())return false;
         if(!provider.publish){
@@ -224,15 +231,28 @@ function createGptLiveMeetingRelay({
       ? [...(session.voiceRoster?.values() || [])].filter(p=>p.present).length>1
       : !access?.directCaller?.();
     const appraisal = appraise ? createMeetingAppraisal({
-      classify: input => {
+      classify: async input => {
         if(session.direct && !session.sharedWindow && bridge?.prepare?.(input.signal))
           updateDelivery('Silent control: the server is reviewing this turn. Stop any tentative speech now. Wait silently for inputTurn=complete or the server result.');
         const context=bridge ? bridge.context?.() : captions.recentReply(financial);
-        return appraise({ ...input, apiKey,group:group(),context:session.sharedWindow?{...context,sharing:true}:context });
+        const share=session.sharedWindow;
+        const result=await appraise({ ...input, apiKey,group:group(),context:share?
+          {...context,sharing:true,view:share.view,guidance:share.goal?.mode}:context });
+        if(result?.flag)result.check=context?.checked;
+        return result;
       },
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
       acoustic:true, group, settleMs:65, captionMs:session.direct ? 180 : 420,
-      onDecision: result => {
+      onDecision: (result,turn) => {
+        guidance.coach(session.sharedWindow,result,turn,financial);
+        const share=session.sharedWindow;
+        if(share && result.screen==='draft' && result.move==='work'){
+          const label=guidance.reference(share,result);
+          if(label && !financial(label)){
+            share.draft={label,turn,at:Date.now()};
+            share.tryDraft?.();
+          }
+        }
         if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
         bridge?.classified?.(result);
       },
@@ -264,6 +284,12 @@ function createGptLiveMeetingRelay({
         if(group())logger.info?.('Meeting group turn '+botId+' '+JSON.stringify({
           assessed:Boolean(decision),quiet:Boolean(social.quiet),invited:Boolean(decision?.invited),alreadySpeaking
         }));
+        if(decision?.flag && group()){
+          const fact=bridge?.takeCheck?.(decision.check);
+          if(!fact || alreadySpeaking || bridge.waitingForLine?.())return 'quiet';
+          background(JSON.stringify({verifiedEvidence:fact}));
+          return updateDelivery('At this pause flag the one concrete conflict with the verified evidence in one short sentence. Ask whether the plan changed. Do not make changes or assign blame.');
+        }
         if (social.quiet) {
           updateDelivery('Silent control: inputTurn=complete. '+social.hint);
           return 'quiet';
@@ -292,6 +318,7 @@ function createGptLiveMeetingRelay({
     };
     session.resetMeetingAppraisal = resetVoice;
     const bridge = access?.bridge({ available: current, direct: session.direct === true,
+      screen:()=>session.sharedWindow,
       onSubmitted: floor.submitted,
       // Commentary can be paraphrased. Send the reviewed line as data,
       // followed by a fixed delivery instruction that can interrupt speech.
@@ -341,7 +368,8 @@ function createGptLiveMeetingRelay({
         event_id: `meeting_${crypto.randomUUID()}`,
         session: {
           model,
-          speech_eagerness: ['low','high'].includes(speechEagerness) ? speechEagerness : 'medium',
+          speech_eagerness: ['low','medium','high'].includes(speechEagerness) ? speechEagerness :
+            transport.direct && !group() ? 'high' : 'medium',
           instructions: (access ? conversationInstructions(Boolean(access.canLookup?.())) : transport.direct ? conversationInstructions(false) : instructions)
             + ' Only a live video track gives you a view of the selected window. Never infer hidden details or claim you can see any other screen.'
             + ' The server clock gives the current agency date as ' + transport.localDate + ' Use this exact weekday and date for today. A date mentioned by a participant is not the current date.'

@@ -98,7 +98,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
       if (revision!==generation)return;
       if(valid(result)) {
         decision=result;
-        onDecision?.(result);
+        onDecision?.(result,turn);
       }
       const matched = recent[result.issueIndex];
       const openRisk = Boolean(matched?.openRisk && now() - matched.at < lifetimeMs);
@@ -156,7 +156,10 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if(!paused)return;
     // Brief gaps often occur before the caption has caught up to the audio.
     // Save both attempts when there is only a tiny fragment to interpret.
-    if(!settled && (turnCalls || !clause))return;
+    // Start one provisional read during a solo pause. Later words
+    // invalidate the revision and still get the final assessment.
+    const solo=acoustic && group?.()===false;
+    if(!settled && (turnCalls || (!clause && !solo)))return;
     const revision=generation;
     clearTimeout(settle);
     // Live speech can trail the sound by several caption packets. Reserve
@@ -167,7 +170,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // Group review starts earlier. Reserve its second attempt for a
     // stable addressee instead of spending both on rolling ASR fragments.
     const stability=turnCalls ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
-    const delay = acoustic && !clause ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
+    const delay = acoustic && !clause ? Math.max(solo && !settled?220:0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.

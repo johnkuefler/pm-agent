@@ -10,7 +10,7 @@ const {zoomScreens,subscription}=require('../../src/surfaces/meeting/zoom-screen
 const {describeFrame}=require('../../src/surfaces/meeting/screen-share');
 const secret=crypto.randomBytes(32),env={RECALL_WORKSPACE_VERIFICATION_SECRET:'whsec_'+secret.toString('base64')};
 const url='https://us02web.zoom.us/j/123456789',token='private-launch';
-const config=subscription('example.test',token,url,env);
+const config=subscription('example.test',token,url,{...env,NORA_ZOOM_SCREEN:'png'});
 const [on,off,frame]=config.endpoint.events;
 const png=createCanvas(640,360).toBuffer('image/png');
 const delay=()=>new Promise(r=>setTimeout(r,35));
@@ -23,6 +23,9 @@ test('only voice Zoom joins with signed events get a separate live stream',()=>{
   assert.equal(subscription('host',token,url,{...env,NORA_ZOOM_SCREEN:'0'}),undefined);
   assert.deepEqual(config.video,{video_mixed_layout:'gallery_view_v2',video_separate_png:{}});
   assert.equal(config.endpoint.type,'websocket');
+  const hd=subscription('host',token,url,env);
+  assert.deepEqual(hd.video,{video_mixed_layout:'gallery_view_v2',video_separate_h264:{}});
+  assert.equal(hd.endpoint.events[2],'video_separate_h264.data');
   assert.ok(!config.endpoint.url.includes(token));
 });
 async function fixture(t,check=()=>true){
