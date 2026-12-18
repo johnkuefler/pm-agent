@@ -43,6 +43,11 @@ test('active voice receives startup context and late quiet context without chang
     });
   });
   assert.equal(sent[0].session.input[0].content[0].text, context);
+  assert.equal(sent[0].session.model,'gpt-live-1.2');
+  assert.equal(sent[0].session.audio.output.voice,'gleam');
+  assert.equal(sent[0].session.store,false);
+  assert.equal(sent[0].session.delegation.type,'client');
+  assert.ok(['low','medium','high'].includes(sent[0].session.speech_eagerness));
   assert.deepEqual(messages.find(m => m.type === 'nora.mute'), { type: 'nora.mute', muted: false });
   context = 'Fresh quiet context '.repeat(60);
   relay.publishContext('bot', context);

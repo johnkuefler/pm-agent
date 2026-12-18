@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self' wss:; media-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<title>Share a window with Nora</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff1fa;color:#171c3d;font:16px/1.5 system-ui,sans-serif}
+main{margin:6vh auto;width:min(94%,670px);padding:clamp(20px,5vw,46px);background:white;border:1px solid #dadff2;border-radius:24px;box-shadow:0 12px 60px #17245710}
+header{display:flex;align-items:center;gap:14px;font-weight:650}img{border-radius:50%}small{display:block;color:#596180;font-weight:450}h1{font-size:clamp(25px,4vw,34px);line-height:1.16;letter-spacing:-.035em;margin:26px 0 14px}
+p{color:#444d67;margin:12px 0}video{width:100%;max-height:37vh;background:#171c3d;border-radius:10px;object-fit:contain}
+button{background:#314ab5;color:white;border:0;padding:13px 20px;font:inherit;font-weight:620;border-radius:10px;margin:5px 7px 0 0;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}#stop{background:#a32240}#status{padding:11px 15px;border-radius:10px;color:#25315b;background:#eef1fc;font-weight:550;margin:20px 0 12px}
+.live #status{background:#e0f7ed;color:#125640}
+</style>
+</head>
+<body>
+<main>
+<header><img alt="" width="58" height="58" src="/assets/nora-profile.png"><div>Nora <small>AI assistant · LimeLight</small></div></header>
+<h1>Show Nora a window</h1>
+<p>Pick a tab or window and preview it here. When you start sharing, Nora sends snapshots to OpenAI every few seconds as the view changes. She can answer questions aloud to everyone in this Zoom call.</p>
+<p>Choose only content everyone may see. Keep passwords, financial data and private messages out of view. Nora’s page won’t access your microphone or camera.</p>
+<video muted autoplay playsinline hidden></video>
+<div role="status" id="status">Checking your meeting link…</div>
+<button id="choose" disabled>Choose a window</button>
+<button id="start" hidden>Share with Nora</button>
+<button id="stop" hidden>Stop sharing</button>
+<p><small>Sharing ends after 10 minutes or when the call audience changes. It’s separate from Zoom’s Share button. Close this tab to stop at any time.</small></p>
+</main>
+<script src="/assets/js/nora-screen.js"></script>
+</body></html>
