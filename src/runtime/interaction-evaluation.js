@@ -4,7 +4,9 @@ const { keyFor } = require('./collaboration-store');
 const {voiceKeys,scopedKeys}=require('./reply-checks');
 const hour = 3600000;
 const historyKey = keyFor('quality','hours');
-const audioKeys = ['onsetSamples','onsetFast','lookupSubmissions','lookupAudio'];
+const audioKeys = ['onsetSamples','onsetFast','lookupSubmissions','lookupAudio',
+  'ordinaryTurns','ordinaryFast','invitedTurns','missedInvites','screenRequests','screenCues','screenConflicts',
+  'visualRated','visualMismatch','screenExpired'];
 const time = value => value == null ? NaN : new Date(value).getTime();
 const bucket = at => Math.floor(at / hour);
 const request = (channel,user,ts) => channel && user && ts ? JSON.stringify([channel,user,ts]) : null;
