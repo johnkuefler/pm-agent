@@ -4,7 +4,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { meetingIntent } = require('./meeting-commands');
 const { audit } = require('../../runtime/source-attestation');
 
-function scopedConversations({ social, personal, policy, scope, store, answer, command, post, serialize, botId, engage, financial, taskIntake, reviews, now = Date.now }) {
+function scopedConversations({ social, personal, policy, scope, store, answer, command, post, serialize, botId, engage, reviewFeedback, financial, taskIntake, reviews, now = Date.now }) {
   const retention = () => Math.min(90, Math.max(1, Number(process.env.NORA_HISTORY_DAYS) || 30)) * 86400000;
   // Only explicitly identified internal users may keep the unscoped legacy tool inventory.
   function legacy(cfg, origin) {
@@ -70,7 +70,11 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
     if (!['message','app_mention'].includes(event.type)) return true;
     const mention = event.type === 'app_mention';
     if (!origin.direct && event.type === 'message' && event.text?.includes('<@' + botId() + '>')) return true;
-    if (!origin.direct && !mention && !event.thread_ts) return true;
+    if (!origin.direct && !mention && !event.thread_ts) {
+      // The shared turn gate checks active participation and the audience. Never hand off untagged channel work.
+      if (process.env.NORA_FOLLOWUPS_ENABLED==='1' && scope(origin)) await engage?.([],event.text,body,attestation);
+      return true;
+    }
     const scopeNow = () => scope(origin);
     if (!scopeNow()) {
       if (mention || origin.direct) await post(origin, 'I don’t have a knowledge binding for this conversation.');
@@ -98,6 +102,11 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
         await routing.classify(event,attestation,social,text,{directMention:mention},(history?.turns||[]).flatMap(t=>[
           {role:'user',content:t.question},{role:'assistant',content:t.answer}])) : undefined);
       if(scopeNow()?.revision!==current.revision)return;
+      if(decision?.route==='feedback' && (origin.direct || mention) && reviewFeedback) {
+        await reviewFeedback(event,attestation,()=>scopeNow()?.revision===current.revision);
+        await store.update(id,v=>({...v,status:'processed'}));
+        return;
+      }
       const intent = meetingIntent(text,false,decision);
       if (intent && (origin.direct || mention || history)) {
         const resources = [...new Set((history?.turns || []).flatMap(turn => turn.sources.map(([resource]) => resource)))];

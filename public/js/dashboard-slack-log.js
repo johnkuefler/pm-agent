@@ -72,6 +72,7 @@ const reviewLabels = {
 function reviewConcerns(item) {
   const a = item.metadata?.assessment;
   const flags=Object.keys(reviewLabels).filter(k=>a?.[k]===(k==='unwantedOffer'?'yes':'no')).map(k=>reviewLabels[k]);
+  if(item.metadata?.feedback)flags.push('Feedback · '+item.metadata.feedback);
   if(item.metadata?.quality?.scopedRepeat===true)flags.push('Similar replies');
   if(item.metadata?.quality?.sourceConcern===true)flags.push('Check source match');
   return flags;
@@ -113,6 +114,7 @@ function renderInteractionQuality(report) {
       line('Blocked claims / receipt conflicts',n(slack.counts.blockedClaim)+' / '+n(d.receiptConflicts)))+
     group('Follow-through',
       line('Text reviews this pass / waiting',n(report.reviewQueue?.processed)+' / '+n(report.reviewQueue?.waiting)),
+      line('Feedback on Nora',n(slack.counts.feedback)),
       line('Unanswered or stalled',n(f.slack.unanswered)+n(f.slack.stalled)),
       line('Failed or unconfirmed replies',n(d.deliveryIssues)),
       line('Jobs late / failed',n(f.work.late)+' / '+n(f.work.failed)),

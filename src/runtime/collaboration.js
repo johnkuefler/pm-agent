@@ -14,7 +14,7 @@ const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
 function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState, directory, expression, publicNews, financial, twGet, transcript, serialize, track, botId,
-  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, taskIntake, desktop, callKnowledgeTool }) {
+  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, reviewFeedback, taskIntake, desktop, callKnowledgeTool }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const affect = require('./brain/affect').createAffectLayer({ store, expression, financial });
@@ -108,7 +108,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const activity=github&&require('./brain/github-answers').githubAnswers({github,access,policy:githubPolicy,semantic,briefs:agency,financial});
   const briefs = require('./brain/agency-delivery').agencyDelivery({github:activity,semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
-  const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, financial, taskIntake: tasks, reviews:affect.reviews });
+  const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, reviewFeedback, financial, taskIntake: tasks, reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {

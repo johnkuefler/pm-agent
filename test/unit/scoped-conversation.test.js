@@ -16,6 +16,25 @@ function signed(event) {
   const signature = 'v0='+crypto.createHmac('sha256','test').update('v0:'+timestamp+':').update(rawBody).digest('hex');
   return [body,verifySlackRequest({ body,rawBody,timestamp,signature,signingSecret:'test' }).attestation];
 }
+test('scoped feedback rechecks access without opening knowledge or task tools, including untagged channel turns',async t=>{
+  const prev=process.env.NORA_FOLLOWUPS_ENABLED;
+  t.after(()=>{if(prev===undefined)delete process.env.NORA_FOLLOWUPS_ENABLED;else process.env.NORA_FOLLOWUPS_ENABLED=prev;});
+  process.env.NORA_FOLLOWUPS_ENABLED='1';
+  const turns=[];
+  let revision='one';
+  const c=scopedConversations({policy:()=>({workspace:'T'}),scope:()=>revision?{revision}:null,
+    store:{read:async()=>null,update:async()=>({changed:true})},serialize:async(_,fn)=>fn(),botId:()=>'B',
+    engage:async(_,text)=>turns.push(text),reviewFeedback:async (event,source,allowed)=>{
+      assert.equal(allowed(),true);revision+='x';assert.equal(allowed(),false);turns.push(event.ts);
+    },taskIntake:async()=>assert.fail('no task execution'),answer:async()=>assert.fail('no knowledge query')});
+  const msg={type:'message',user:'U1',channel:'C',channel_type:'channel',text:'Why the extra punctuation?',ts:'10'};
+  for(const event of [msg,{...msg,type:'app_mention',ts:'11'},{...msg,channel:'D',channel_type:'im',ts:'12'}]){
+    await c.inbound(...signed(event),false,{route:'feedback'});
+  }
+  revision=null;
+  await c.inbound(...signed(msg));
+  assert.deepEqual(turns,[msg.text,'11','12']);
+});
 test('only a fresh, signed and still authorized wiki DM can inform the next routing decision',async()=>{
   const now=Date.now(),event={type:'message',user:'U1',channel:'D1',channel_type:'im',text:'What sets them apart?',ts:'30.1'};
   const [,source]=signed(event);

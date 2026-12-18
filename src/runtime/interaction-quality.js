@@ -121,6 +121,7 @@ function report(rows, lookups, voice) {
     const prior = previous.get(key);
     if (text.length > 10 && text === prior?.text && Date.parse(r.received_at)-prior.at < 600000) count('repeated');
     const incoming=r.metadata?.quality||{};
+    if(r.metadata?.feedback)count('feedback');
     previous.set(key,{text,at:Date.parse(r.received_at),correction:incoming.correction});
     count(r.handling_status === 'delivered' ? 'delivered' : 'other');
     const elapsed = new Date(r.responded_at)-new Date(r.received_at);
@@ -198,7 +199,7 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
     const rows = await db.listSlackConversationAudit({since:new Date(at-day).toISOString(),limit:250});
     // Give repairs priority, but spend catch-up capacity on older exchanges.
     // Bound both wall time and spend. Leave unreviewed rows in the audit.
-    const priority=r=>r.metadata?.quality?.correction || r.metadata?.quality?.uncertain;
+    const priority=r=>r.metadata?.feedback || r.metadata?.quality?.correction || r.metadata?.quality?.uncertain;
     const eligible = rows.filter(r=>!r.metadata?.assessment && reviewable(r));
     let reviewer = !process.env.ANTHROPIC_API_KEY ? 'disabled' : 'idle';
     const first=eligible.find(priority) || eligible.at(-1);

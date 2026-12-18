@@ -3,7 +3,7 @@
 // A decision can suggest a workflow. It never supplies a tool argument, URL, actor or approval.
 const shared=['general','knowledge','brief','history','followup','local_date'];
 const slack=[...shared,'calendar_read','calendar_book','calendar_edit','meet_now','join_now','take_notes',
-  'recording','browser','new_task','task_work','project_review','orientation','portfolio','commitments','filing','video_help','capability'];
+  'recording','browser','new_task','task_work','project_review','orientation','portfolio','commitments','filing','video_help','capability','feedback'];
 const voice=[...shared,'roundup','this_meeting'];
 const detail=['ordinary','overview','another','verify','citation','deadline','owner','due','item','prepare','correction','personal_history','access','ranking','advice','preface','series','prose','unfinished','thinking'];
 const sources=['wiki','confluence','teamwork','fleet','meeting','github'];
