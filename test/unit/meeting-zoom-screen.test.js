@@ -95,6 +95,17 @@ test('stop, permission change, reconnect and audience changes discard in-flight 
     assert.equal(f.published.length,0);assert.equal(f.session.sharedWindow,undefined);
   }
 });
+test('hidden opening cannot publish until a different approved image arrives on the same signed share',async t=>{
+  let allow=false;const f=await fixture(t,()=>allow);
+  const blocked=[];f.session.screenSink.blocked=v=>blocked.push(v);
+  f.send(on);f.send();await delay();allow=true;
+  f.advance(2200);f.send();await delay();
+  assert.equal(f.published.length,0);assert.deepEqual(blocked,[true]);
+  const safe=createCanvas(100,80).toBuffer('image/png');
+  f.send(frame,{buffer:safe.toString('base64')});await delay();
+  assert.deepEqual(f.published,[safe]);assert.equal(f.reset(),0);
+  f.send(off);await delay();assert.equal(f.reset(),1);
+});
 test('a blocked change clears the prior visual context and cannot resume itself',async t=>{
   let allow=true;const f=await fixture(t,()=>allow);
   let blocked=0;f.session.screenSink.blocked=()=>blocked++;
