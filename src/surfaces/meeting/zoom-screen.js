@@ -5,6 +5,8 @@ const {WebSocketServer}=require('ws');
 const {verifyRecallWebhookRequest}=require('./recall-verification');
 const ON='participant_events.screenshare_on', OFF='participant_events.screenshare_off';
 const FRAME='video_separate_png.data';
+const HD='video_separate_h264.data';
+const {shareDecoder}=require('./share-decoder');
 const key=token=>createHash('sha256').update('zoom-screen/'+token).digest('hex');
 
 function subscription(host,token,url,env=process.env){
@@ -14,9 +16,10 @@ function subscription(host,token,url,env=process.env){
     const u=new URL(url);
     if(u.protocol!=='https:' || !/(^|\.)zoom\.(us|com)$/i.test(u.hostname))return;
   }catch{return;}
+  const format=env.NORA_ZOOM_SCREEN==='png'?FRAME:HD;
   return {
-    video:{video_mixed_layout:'gallery_view_v2',video_separate_png:{}},
-    endpoint:{type:'websocket',url:'wss://'+host+'/ws/zoom-screen/'+key(token)+'/',events:[ON,OFF,FRAME]}
+    video:{video_mixed_layout:'gallery_view_v2',[format.split('.')[0]]:{}},
+    endpoint:{type:'websocket',url:'wss://'+host+'/ws/zoom-screen/'+key(token)+'/',events:[ON,OFF,format]}
   };
 }
 
@@ -59,17 +62,18 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       const {event,data}=msg||{},frame=data?.data;
       // Recall also sends cameras. Discard their envelopes before base64
       // decoding, caching, logging, or running either model.
-      if(event===FRAME && frame?.type!=='screenshare')return;
-      if(event!==FRAME && event!==ON && event!==OFF)return;
+      const video=event===FRAME || event===HD;
+      if(video && frame?.type!=='screenshare')return;
+      if(!video && event!==ON && event!==OFF)return;
       if(data?.bot?.id!==bot || !data.recording?.id || (recording && recording!==data.recording.id))
         return ws.terminate();
       recording=data.recording.id;
       const session=sessions[bot], person=String(frame?.participant?.id);
       const at=Date.parse(frame?.timestamp?.absolute);
       if(!session || !Number.isFinite(at) || !/^\d+$/.test(person))return active?.stop();
-      if(event===FRAME){
-        if(active && active.person===person && at>=active.start && at>active.latest && Math.abs(now()-at)<6000)
-          active.put(frame.buffer,at);
+      if(video){
+        if(active && active.person===person && at>=active.start && at>=active.latest && Math.abs(now()-at)<6000)
+          active.put(frame.buffer,at,event);
         return;
       }
       if(at<=(session.zoomScreenAt??-Infinity))return;
@@ -81,7 +85,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
          member.recording!==recording || audience?.recording!==recording || at<member.admittedAt ||
          Math.abs(now()-at)>15000){log('unavailable');return;}
       const controller=new AbortController(),{signal}=controller;
-      let busy=false,previous,last=now(),sink,shown=false;
+      let busy=false,previous,last=now(),sink,shown=false,decode,format,lastSample=-Infinity;
       const share={person,start:at,latest:-Infinity,put,valid,stop};
       active=session.sharedWindow=share;
       log('started');
@@ -100,25 +104,47 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
         controller.abort();
         log('stopped');
       }
-      async function put(buffer,time){
+      function put(buffer,time,event){
         if(!valid())return stop();
+        if(format && format!==event)return stop();
+        format=event;
         share.latest=time;
         last=now();
-        // Drop frames under backpressure. Never queue a movie for later.
+        if(typeof buffer!=='string'||buffer.length>1500000)return stop();
+        const bytes=Buffer.from(buffer,'base64');
+        if(event===HD){
+          if(!decode){
+            const timeout=setTimeout(()=>{if(!shown && !signal.aborted){log('decoder timeout');stop();}},20000);
+            timeout.unref();
+            signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
+            decode=shareDecoder({signal,frame:present,failed(){log('decoder failed');stop();}});
+          }
+          return decode(bytes);
+        }
+        if(bytes.length<33 || bytes.readBigUInt64BE()!==0x89504e470d0a1a0an ||
+          bytes.toString('ascii',12,16)!=='IHDR' || bytes.readUInt32BE(16)>1280 || bytes.readUInt32BE(20)>900)return stop();
+        present(bytes);
+      }
+      async function present(bytes){
+        if(!valid())return stop();
         if(busy || !session.screenSink?.ready())return;
+        if(format===HD && now()-lastSample<450)return;
+        lastSample=now();
         sink=session.screenSink;
         busy=true;
         try{
-          if(typeof buffer!=='string'||buffer.length>1500000)return stop();
-          const digest=createHash('sha256').update(buffer).digest('hex');
+          const digest=createHash('sha256').update(bytes).digest('hex');
           if(previous===digest)return;
-          const png=Buffer.from(buffer,'base64');
-          if(png.length<33 || png.readBigUInt64BE()!==0x89504e470d0a1a0an ||
-            png.toString('ascii',12,16)!=='IHDR' || png.readUInt32BE(16)>1280 || png.readUInt32BE(20)>900)return stop();
-          if(!await safe(png,signal)||!valid()){if(!signal.aborted)log('blocked');return stop();}
-          if(!await sink.publish(png,signal)||!valid())return stop();
-          if(!shown)log('visible');
+          const view=await safe(bytes,signal,share);
+          if(!view||!valid()){if(!signal.aborted)log('blocked');return stop();}
+          if(!await sink.publish(bytes,signal)||!valid())return stop();
+          if(!shown){
+            const size=format===HD?await require('@napi-rs/canvas').loadImage(bytes):null;
+            if(!valid())return stop();
+            log(size?'visible '+size.width+'x'+size.height:'visible');
+          }
           shown=true;previous=digest;
+          sink.observe?.(view,share);
         }catch{if(!signal.aborted)log('failed');stop();}finally{busy=false;}
       }
     });

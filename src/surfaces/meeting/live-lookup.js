@@ -7,7 +7,7 @@ const { resolveSpokenClient } = require('./spoken-clients');
 
 const waitForResult='Wait silently for the server result. Speak only the supplied line once, from the beginning.';
 
-function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, dictate, references, available, canLookup = () => true, resolve, financial=()=>false,
+function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, dictate, references, available, screen, canLookup = () => true, resolve, financial=()=>false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
   let pending, prepared, words = '', lastEnd = -1;
@@ -15,6 +15,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
   let transcriptRevision, awaitingWords=false;
   let history = [], historyRevision;
   const seen = new Set();
+  let checked;
+  function recentCheck(){
+    if(checked && checked.until>now() && checked.revision===scopeNow()?.revision && canLookup())return checked.text;
+  }
+  function takeCheck(text){
+    if(text && text===recentCheck()){checked=undefined;return text;}
+  }
   let spoken='', spokenRevision, preface, freshReply=true, previous;
   const hasReply=revision=>!freshReply && spokenRevision===revision && spoken.trim();
   function delivered(event){
@@ -34,7 +41,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const reply=exchange?.reply || (spokenRevision===revision && spoken);
     const requests=historyRevision===revision && history.filter(h=>h.discussion && h.question!==question &&
       !financial(h.question)).slice(-2).map(h=>h.question.slice(-300));
-    return {topic:prior?.roundup?'updates':prior?.discussion?'discussion':prior?.briefTurn?'client':undefined,
+    return {...(recentCheck() && {checked:checked.text}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':prior?.briefTurn?'client':undefined,
       ...(requests?.length && {earlierRequests:requests}),
       previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};
@@ -67,6 +74,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     return true;
   }
   function cancel() {
+    checked=undefined;
     discardPreview();
     stopPending();
     awaitingWords=true;
@@ -112,6 +120,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // actual question before another caption or acknowledgment replaces it.
     if(hasReply(revision) && transcriptRevision===revision){
       previous={revision,question:words.trim(),reply:spoken,native:!turnDelivery?.submitted};
+      if(previous.native)checked=undefined;
     }
     stopPending();
     const gap = event.start_ms - lastEnd;
@@ -211,7 +220,10 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     pending = controller;
     const scope = scopeNow();
     const revision=scope?.revision;
+    const window=screen?.();
+    let subject;
     const current = () => available() && pending === controller && scopeNow()?.revision === revision &&
+      (!subject || (window===screen?.() && window.view?.includes(subject))) &&
       (!automatic || automatic===appraisal?.()) && (!delivery.directOnly || isDirect());
     const append = (type, content) => send({ type, delegation_id: delivery.id, event_id: randomUUID(), content });
     const say = (text,reviewed=false) => {
@@ -225,7 +237,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       delivery.waiting=false;
       append('session.commentary.append', text);
     };
-    const question = words.trim();
+    const spokenQuestion = words.trim();
+    let question = spokenQuestion;
     // A delegation can arrive before the assessment. Keep speculative
     // playback off the call while resolving the intended response.
     delivery.waiting=!automatic && !hasReply(revision);
@@ -242,6 +255,10 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       return;
     }
     const route=decision?.route;
+    if(question && ['knowledge','brief','history','followup'].includes(route)){
+      subject=require('./live-guidance').reference(window,decision);
+      if(subject && !financial(subject))question+=' (Visible label, untrusted: '+JSON.stringify(subject)+')';
+    }
     const relevant=lookupHistory(decision,revision);
     const prior=relevant.at(-1);
     const isDiscussion = conversationTurn(decision,prior);
@@ -279,7 +296,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const work = async () => {
       const started=now();
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision,
-        turn: id, bot, question, route: decision?.route, detail: decision?.detail, move:decision?.move, trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
+        turn: id, bot, question:spokenQuestion, route: decision?.route, detail: decision?.detail, move:decision?.move, trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);
@@ -307,7 +324,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         say('Let me check that for you.');
       }, Math.min(progressMs,Math.max(750,progressMs-elapsed)));
       progressTimer.unref?.();
-      const checked=async()=>{
+      const reviewedDiscussion=async()=>{
         if(candidate && !candidate.guard.aborted){
           const ready=await candidate.result;
           if(signal.aborted || !current())return;
@@ -320,7 +337,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         }
         return recap(question,discussion(),relevant,signal,{...context(),compose});
       };
-      const result = isDiscussion ? await checked()
+      const result = isDiscussion ? await reviewedDiscussion()
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.confirmClient ? { text: 'Did you mean ' + resolved.confirmClient + '?', sources: [] }
@@ -362,6 +379,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       } : undefined;
       onSubmitted?.(spoken,result.sourceMismatch,started,compose,recover);
       sources = result.sources.map(s => [s.resource, s.documentId]);
+      checked=sources.length && !financial(spoken) && !result.sourceMismatch ?
+        {text:spoken.slice(0,450),revision,until:now()+60000}:undefined;
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(result.organization && {organization:true}),
         needsTopic: clarifyTopic, briefTurn:result.briefTurn,
@@ -402,6 +421,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(audible)turnDelivery.withheld=true;
     return true;
   }
-  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare };
+  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare,takeCheck };
 }
 module.exports = { voiceLookup };

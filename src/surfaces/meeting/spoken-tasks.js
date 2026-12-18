@@ -75,9 +75,9 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
       r.pid===p.id && r.user===actor?.user && r.team===actor?.team && r.person===actor?.person && r.code===cmd.code && r.state==='preview');
     if(matches.length===1) await confirm(matches[0].key,cmd.code,'chatAt',at);
   }
-  async function hear(body,row,session) {
+  async function hear(body,row,session,visual) {
     if (row.is_assistant) return;
-    let cmd=spokenCommand(row.text);
+    let cmd=visual?{kind:'draft'}:spokenCommand(row.text);
     const at=Date.parse(row.spoken_at),bot=body.data?.bot?.id,pid=row.participant_id,recording=row.recording_id;
     if (!bot || !recording || !/^\d+$/.test(String(pid)) || !Number.isFinite(at) || Math.abs(now()-at)>90000) {session.taskStatement=null;return;}
     const roster=session.voiceRoster?.get(String(pid));
@@ -86,6 +86,32 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
         roster.recording!==recording || !Number.isFinite(roster.joinedAt) || roster.joinedAt>at ||
         (zoom?.conf_user_id && zoom.conf_user_id!==roster.stableId)) {session.taskStatement=null;return;}
     const account=roster.stableId;
+    const share=session.sharedWindow;
+    const presenting=()=>share?.person===String(pid) && session.sharedWindow===share && share.view &&
+      !session.muted && session.screenSink?.ready() && !financial(row.text) && !financial(share.view);
+    if(visual && (!presenting() || !share.view.includes(visual)))return;
+    // Recall and the live model finish in either order. Only a signed
+    // presenter turn may open a private draft, never the visual data alone.
+    if(!cmd && presenting()){
+      share.tryDraft=async()=>{
+        const draft=share.draft;
+        if(!draft || Math.abs(draft.at-at)>20000 || now()-draft.at>8000 || !presenting())return;
+        // A different person's command cannot borrow a presenter's identity.
+        // When the two transcribers disagree, verify intent on the signed
+        // text itself before accepting even a private proposal.
+        if(draft.turn!==row.text){
+          const result=await require('../../runtime/brain/meeting-appraisal').appraiseMeetingEvent({
+            group:[...session.voiceRoster.values()].filter(p=>p.present).length>1,
+            context:{sharing:true,view:share.view},turn:row.text,signal:AbortSignal.timeout(4500)
+          }).catch(()=>null);
+          if(result?.screen!=='draft'||result.move!=='work'||result.visibleSubject!==draft.label)return;
+        }
+        if(share.draft!==draft || !presenting())return;
+        delete share.tryDraft;delete share.draft;
+        await hear(body,row,session,draft.label).catch(()=>{});
+      };
+      if(share.draft && now()-share.draft.at<=8000)await share.tryDraft();
+    }
     // ASR sometimes finalizes the command and the six digits as separate utterances.
     const prefix=session.taskConfirmPrefix;
     session.taskConfirmPrefix=null;
@@ -106,7 +132,7 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
         text:((continues?last.text+' ':'')+row.text).slice(-1200)};
       return;
     }
-    const explicit=cmd.kind==='draft' && recent && explicitSpokenTask(last.text,date);
+    const explicit=!visual && cmd.kind==='draft' && recent && explicitSpokenTask(last.text,date);
     session.taskStatement=null;
     const slots=(await store.scan('spokendraft')).filter(({value})=>value.bot===bot && value.account===account && value.recording===recording);
     const latest=slots.sort((a,b)=>b.value.at-a.value.at)[0];
@@ -116,7 +142,8 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
     const prior=await store.read(key);
     if (cmd.kind==='draft' && prior) return;
     const live=()=>session.voiceRoster?.get(String(pid))?.present && session.voiceRoster.get(String(pid)).stableId===account &&
-      session.voiceRoster.get(String(pid)).joinedAt===roster.joinedAt;
+      session.voiceRoster.get(String(pid)).joinedAt===roster.joinedAt &&
+      (!visual || (presenting() && share.view.includes(visual)));
     const reply=async msg=>{if(live())await privateChat(bot,pid,msg);};
     let actor;
     try { actor=await actorFor(account); }
@@ -154,7 +181,8 @@ function spokenTasks({store,actorFor,destination,privateChat,receiptDm,ended,get
     if (!started.changed) return;
     const set=(state,extra)=>store.update(key,r=>r?.version===started.value.version?{...r,state,...extra}:null);
     try {
-      const draft=await destination.prepare(actor,bounded,date,explicit || undefined);
+      const view=visual || (!explicit && cmd.kind==='draft' && presenting() && share.view);
+      const draft=await destination.prepare(actor,view?[...bounded,JSON.stringify({visibleLabel:view})]:bounded,date,explicit || undefined);
       if (!live()) return;
       if (!draft.args) {
         if ((await set('clarify',{})).changed) await reply(draft.question+' Start your reply with “Nora, task details”.');
