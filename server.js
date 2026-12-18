@@ -1131,7 +1131,8 @@ function revokeMeetingVoiceTokens(botId) {
 
 // Recall keeps the reliable, speaker-attributed transcript. Its webpage output supplies the
 // separate low-latency audio loop used only for a directly addressed spoken conversation.
-function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
+function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null, meetingUrl) {
+  const zoom = require('./src/surfaces/meeting/zoom-screen').subscription(serverHost, sessionToken, meetingUrl);
   const SERVER_URL = `https://${serverHost}`;
   const voiceAgentUrl = sessionToken
     ? `${SERVER_URL}/voice-agent?token=${encodeURIComponent(sessionToken)}`
@@ -1142,6 +1143,7 @@ function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
       camera: { kind: 'webpage', config: { url: voiceAgentUrl } }
     },
     recording_config: {
+      ...zoom?.video,
       transcript: {
         ...(sessionToken ? { diarization: { use_separate_streams_when_available: true } } : {}),
         provider: { assembly_ai_v3_streaming: { speech_model:'universal-streaming-english',
@@ -1154,6 +1156,7 @@ function buildBotConfig(serverHost, botName = 'Nora', sessionToken = null) {
           url: `${SERVER_URL}/webhook/chat-control`,
           events: ['participant_events.chat_message', ...require('./src/surfaces/meeting/speaker-labels').EVENTS],
         }] : []),
+        ...(zoom ? [zoom.endpoint] : []),
       ],
       ...(sessionToken ? { include_bot_in_recording: { audio: true } } : {})
     },
@@ -1216,7 +1219,7 @@ async function startMeetingJoin({ meeting_url, source = 'manual_join', host, con
   if (!meeting_url) throw new Error('meeting_url is required');
   if (desktopRoom(meeting_url)) throw new Error('The dedicated desktop is the participant for this test room.');
   const sessionToken = token || issueMeetingVoiceToken();
-  const botConfig = buildBotConfig(host || publicHost(), 'Nora', sessionToken);
+  const botConfig = buildBotConfig(host || publicHost(), 'Nora', sessionToken, meeting_url);
   if (meetingKey) {
     botConfig.metadata = { nora_meeting: meetingKey };
     const seconds = Math.min(7200, Math.max(30, Number(process.env.NORA_MEETING_IDLE_SECONDS) || 1800));
@@ -1628,7 +1631,7 @@ app.post('/webhook/recall-calendar', verifyRecallDashboard, async (req, res) => 
 
       if (desktopRoom(ev.meeting_url) || await collaboration.calendar(ev)) continue;
       const sessionToken = issueMeetingVoiceToken();
-      const botConfig = buildBotConfig(SERVER_HOST, 'Nora', sessionToken);
+      const botConfig = buildBotConfig(SERVER_HOST, 'Nora', sessionToken, ev.meeting_url);
 
       try {
         const scheduleRes = await axios.post(
@@ -1706,7 +1709,7 @@ app.post('/webhook/transcript', verifyRecallRealtime, async (req, res) => {
   }
 });
 
-const meetingScreens=require('./src/surfaces/meeting/screen-share').screenSharing({server,sessions,host:publicHost,financial:containsFinancialContent,
+const meetingScreens=require('./src/surfaces/meeting/screen-share').screenSharing({server,sessions,sessionTokens,host:publicHost,financial:containsFinancialContent,
     privateChat:(bot,to,message)=>axios.post(RECALL_BASE+'/bot/'+bot+'/send_chat_message/',{to,message},{
       headers:{Authorization:'Token '+process.env.RECALL_API_KEY},timeout:RECALL_CONTROL_TIMEOUT_MS})});
 registerMeetingChatControls(app, { sessions, newSession, verifyRecallRealtime, screens:meetingScreens,

@@ -20,7 +20,7 @@ function payload(packet){
 
 function encode(jpeg){
   return new Promise((resolve,reject)=>{
-    const proc=spawn('ffmpeg',['-nostdin','-loglevel','error','-threads','1','-f','mjpeg','-i','pipe:0',
+    const proc=spawn('ffmpeg',['-nostdin','-loglevel','error','-threads','1','-f',jpeg[0]===137?'png_pipe':'mjpeg','-i','pipe:0',
       '-frames:v','1','-an','-vf','scale=trunc(iw/2)*2:trunc(ih/2)*2','-pix_fmt','yuv420p',
       '-c:v','libx264','-threads','2','-profile:v','baseline','-level:v','3.1','-tune','zerolatency',
       '-preset','veryfast','-crf','22','-f','h264','pipe:1'],{stdio:['pipe','pipe','ignore'],windowsHide:true,timeout:3000});
