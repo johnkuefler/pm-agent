@@ -25,16 +25,23 @@ async function address(host,lookup=dns.lookup){
     /^192\.0\.0\.|^192\.88\.99\.|^198\.(18|19)\./.test(r.address)))throw Error('Non-public address');
   return records[0].address;
 }
-async function request(u,body,asset=false){
+async function request(u,body,asset=false,session){
   const host=await address(u.hostname);
   const headers={Accept:'text/html, application/xhtml+xml, text/plain','Accept-Encoding':'identity',
     'User-Agent':'Nora/1.0 (LimeLight Marketing staff browser)'};
+  if(session){
+    if(u.origin!==session.origin)throw Error('Wrong origin');
+    if(session.basic)headers.Authorization='Basic '+session.basic;
+    if(session.cookie)headers.Cookie=session.cookie;
+    if(body)headers.Origin=u.origin;
+  }
   if(asset)headers.Accept='text/css, text/javascript, application/javascript';
   if(body)Object.assign(headers,{'Content-Type':'application/x-www-form-urlencoded','Content-Length':Buffer.byteLength(body)});
   return new Promise((resolve,reject)=>{
     const req=https.request({hostname:host,servername:u.hostname,agent:false,headers:{...headers,Host:u.hostname},
       path:u.pathname+u.search,method:body?'POST':'GET',signal:AbortSignal.timeout(8500)},res=>{
       const status=res.statusCode,type=res.headers['content-type']||'',location=res.headers.location;
+      if(session?.capture)session.capture(res.headers['set-cookie']||[],res.headers['www-authenticate']);
       const allowed=asset?/^(text\/css|(?:text|application)\/javascript)\b/i:/^((text\/(html|plain))|application\/xhtml\+xml)\b/i;
       if(body||status!==200||!allowed.test(type)||res.headers['content-disposition']?.includes('attachment')){
         res.destroy();resolve({status,location});return;

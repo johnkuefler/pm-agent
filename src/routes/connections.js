@@ -2,7 +2,7 @@
 
 const {Router}=require('express');
 const reserved=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const states=new Set(['reserved','saved','connected','paused','challenge','expired','unverified','unavailable']);
+const states=new Set(['reserved','saved','connected','paused','challenge','expired','unverified','unavailable','approved']);
 
 function command(input){
   const {action,id,box}=input||{};
