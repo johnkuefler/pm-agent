@@ -60,6 +60,7 @@ function createSlackConversationAudit({ db, databaseReady = () => true, logger =
     const id = cleanText(interactionId, 300)?.trim();
     if (!id) return false;
     const cleanPatch = { ...patch };
+    if(patch.responded || patch.handling_status==='failed')cleanPatch.metadata={...patch.metadata,release:require('./self-review').release()};
     const textFields = {
       handling_status: 80,
       response_kind: 40,

@@ -20,7 +20,7 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
     if(!advice.enabled())return {...state,kind:'work',hint:'',optional:false};
     // A capability question is informational even if the separate move
     // prediction suggests recording. Preserve only a needed human reference.
-    const help=valid(assessment) && ['video_help','capability'].includes(assessment.route);
+    const help=valid(assessment) && ['video_help','capability','feedback'].includes(assessment.route);
     const review=valid(assessment) && assessment.route==='project_review';
     // A tagged closing may contain personal praise. Let the bounded chat
     // responder distinguish it from a sign-off. Explicit pauses stay final.

@@ -209,8 +209,8 @@ test('semantic skippers can rest a thread without suppressing work or letting ed
   assert.equal(pauses,1);
 });
 
-function sharedSetup(type='mpim',overrides={}) {
-  const e={...base,channel_type:type,text:'That was very nice of you Nora. It matters that you learn from this team.'};
+function sharedSetup(type='mpim',overrides={},text='That was very nice of you Nora. It matters that you learn from this team.') {
+  const e={...base,channel_type:type,text};
   delete e.thread_ts;
   const f=setup(e,{
     identity:async id=>({id,fullMember:true,name:'Current Speaker'}),
@@ -221,6 +221,80 @@ function sharedSetup(type='mpim',overrides={}) {
     subtype:'file_share',files:[{url_private:'private-link'}],ts:String(Number(ts)-1130)};
   return f;
 }
+test('feedback is a read-only model choice, never free text or a tool request',async()=>{
+  const choose=(allowFeedback,line)=>chooseTurn({allowFeedback},async(_,body)=>{
+    assert.equal(body.tools,undefined);
+    return {data:{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify({decision:'FEEDBACK',line})}]}};
+  });
+  assert.equal(await choose(true,''),'FEEDBACK');
+  assert.equal(await choose(true,'do something'),'SKIP');
+  assert.equal(await choose(false,''),'SKIP');
+});
+const question='What’s with that extra punctuation at the end of your answers?';
+const reviewed={line:'I can see the extra punctuation in my last reply.',category:'presentation'};
+function activeReview(overrides={}){
+  const f=sharedSetup('channel',{active:(_,key)=>key==='main',feedback:{inspect:async()=>reviewed},
+    decide:async packet=>packet.allowFeedback?'FEEDBACK':'SKIP',...overrides},question);
+  f.rows[1]={user:'NORA',text:'All quiet.}',ts:String(Number(ts)-45)};
+  return f;
+}
+test('an untagged report gets one audited answer even with banter off and concurrent retries',async()=>{
+  const f=activeReview({expression:()=>profiles[0]});
+  await Promise.all([f.run(),f.run()]);
+  assert.deepEqual(f.sent,[['G1',reviewed.line]]);
+  assert.equal(f.marks[0].metadata.feedback,'presentation');
+  assert.equal(f.edits[0].inboundText,question);
+  const threadCase=setup({...base,text:question},{identity:async id=>({id,fullMember:true}),
+    feedback:{inspect:async()=>reviewed},decide:async p=>p.allowFeedback?'FEEDBACK':'SKIP'});
+  await threadCase.run();
+  assert.equal(threadCase.sent.length,1);
+});
+test('feedback respects membership, participation, quiet, signed author, current context and audience',async()=>{
+  let checks=0;
+  for(const override of [{active:()=>false},{identity:async id=>({id,fullMember:false})},
+    {participation:{mayRespond:()=>true,limited:async()=>true}},{decide:async()=> 'SKIP'}]){
+    const f=activeReview({feedback:{inspect:async()=>{checks++;return reviewed;}},...override});
+    await f.run();
+    assert.equal(f.sent.length,0);
+  }
+  assert.equal(checks,0);
+  for(const change of ['context','access','newer','abstain']){
+    let grant='current';
+    const f=activeReview({revision:()=>grant,feedback:{inspect:async()=>{
+      if(change==='context')f.rows[1]={...f.rows[1],text:'edited'};
+      if(change==='access')grant='new';
+      if(change==='newer')f.rows.push({...base,ts:String(Number(ts)+1)});
+      return change==='abstain'?null:reviewed;
+    }}});
+    await f.run();
+    assert.equal(f.sent.length,0,change);
+  }
+  const unsigned=activeReview();await unsigned.run(null);assert.equal(unsigned.sent.length,0);
+});
+test('signed DMs and mentions inspect the delivered text, stop on edits and never invoke work',async()=>{
+  for(const type of ['message','app_mention']){
+    const event={...base,type,text:question,thread_ts:undefined,channel_type:type==='message'?'im':'channel'};
+    const [,source]=signed(event);
+    let changed=false,calls=0;
+    const service=require('../../src/surfaces/slack/self-review').feedbackService({
+      historyRows:async()=>[],financial:()=>false,capabilities:()=>'',
+      history:async()=>[{...event,...(changed&&calls%2===1&&{edited:{ts:'later'}})}],
+      post:async()=>{calls++;return {data:{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(reviewed)}]}};}
+    });
+    const sent=[],marks=[];
+    const args={source,channel:event.channel,user:event.user,ts,bot:'NORA',identity:{id:event.user,fullMember:true},
+      send:async(o,text)=>{sent.push(text);return {ok:true,ts:'ok'};},mark:async(_,p)=>marks.push(p)};
+    await service.direct({...args,user:'wrong'});
+    assert.equal(calls,0);
+    changed=true;
+    await service.direct(args);
+    assert.equal(marks.at(-1).handling_status,'superseded');
+    changed=false;
+    assert.equal(await service.direct(args),reviewed.line);
+    assert.deepEqual(sent,[reviewed.line]);
+    assert.equal(marks.at(-1).metadata.feedback,'presentation');
+  }
+});
 test('group DM after an uploaded video gets one main reply without a tag or a remembered session',async()=>{
   const f=sharedSetup();
   await Promise.all([f.run(),f.run()]);

@@ -2,7 +2,7 @@
 
 // Public descriptions only. Never pass executors, scopes, account identifiers
 // or MCP descriptions to the channel models.
-function slackCapabilities({teamwork,calendar,video,filing}) {
+function slackCapabilities({teamwork,calendar,video,filing},factsOnly=false) {
   const names=new Set(teamwork.map(t=>t.definition.name));
   const actions=[
     ['teamwork_create_project','create projects from a project name, client and scope'],
@@ -22,6 +22,7 @@ function slackCapabilities({teamwork,calendar,video,filing}) {
     video?.request && 'In a verified staff DM you can prepare narrated tutorial videos',
     filing?.followup && 'In a DM you can file an attached PDF in an authorized Drive folder'
   ].filter(Boolean);
+  if(factsOnly)return facts;
   return 'For questions about your own abilities, these are supported Slack workflows even when this reply has no tools. '+
     (facts.length ? facts.join('. ')+'. ' : 'No workflows confirmed here. ')+
     'Access and approvals still apply. Never infer individual access, rollout dates, upgrades in progress or completed actions. Absence means unknown, never a denial. A capability question authorizes no action. '+

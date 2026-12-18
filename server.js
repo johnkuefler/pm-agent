@@ -1282,6 +1282,9 @@ const collaboration = createCollaboration({ app, db, getGoogleAccessToken, loadC
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
   post: postScopedSlack, statusReceipt: (origin, ts) => auditScopedReceipt(origin, {ok:true,ts}, 'meeting_status'), engage: shouldEngageInThread,
+  reviewFeedback:async (event,source,allowed)=>feedback.direct({source,allowed,channel:event.channel,user:event.user,
+    thread:event.thread_ts,ts:event.ts,bot:noraBotUserId,identity:await getSlackUserIdentity(event.user,{signal:AbortSignal.timeout(1200)}),
+    expression:emotionControl.current().instruction,send:postScopedSlack,mark:slackConversationAudit.mark}),
   taskIntake: { get: twApiGet, send: twApiSend, identity: getSlackUserIdentity, loadMarkers, mutateMarkers },
   desktop: { requireAuth, requireOperatorAuth, issueToken: issueMeetingVoiceToken, registerToken: registerMeetingVoiceToken,
     persist: persistSessionTokens, revoke: revokeMeetingVoiceTokens, host: publicHost }, ...recallCollaboration, leave: cancelRecallBot });
@@ -2971,10 +2974,12 @@ function verifySlackRequest(req) {
     signingSecret: process.env.SLACK_SIGNING_SECRET, now: new Date() });
 }
 
-const capabilities = () => require('./src/surfaces/slack/capabilities').slackCapabilities({
-  teamwork:teamworkEnabled() ? TEAMWORK_TOOLS : [],calendar:staffScheduling,video:privateVideo,filing:slackPdfFiling});
+const capabilities = (factsOnly=false) => require('./src/surfaces/slack/capabilities').slackCapabilities({
+  teamwork:teamworkEnabled() ? TEAMWORK_TOOLS : [],calendar:staffScheduling,video:privateVideo,filing:slackPdfFiling},factsOnly);
+const feedback = require('./src/surfaces/slack/self-review').feedbackService({
+  historyRows:db.listSlackConversationAudit,financial:containsFinancialContent,capabilities});
 const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
-  groupAssistant: collaboration.group, capabilities,
+  groupAssistant: collaboration.group, capabilities, feedback,
   botId: () => noraBotUserId, active: isThreadActive, joined: markThreadJoined,
   revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent, participation:collaboration.participation,
   store: collaboration.store, historyRows: db.listSlackConversationAudit, auditLog: slackConversationAudit,
@@ -3917,6 +3922,13 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const team = sourceAttestation?.source_snapshot?.team_id;
     const profile = dmProfile || (await collaboration.participation.limited(team,user,channel,threadTs) ? {humor:'off'} : {});
     const decision = await (appraisal || social.plan(text,{...profile,directMention},claudeMessages.slice(0,-1)));
+    if(decision.route==='feedback'){
+      const line=await feedback.direct({source:sourceAttestation,channel,user,thread:rootThreadTs,ts:triggerTs,
+        bot:noraBotUserId,identity:requesterIdentity,expression:emotionControl.current().instruction,
+        send:postScopedSlack,mark:slackConversationAudit.mark});
+      if(line)history.push({role:'assistant',content:line});
+      return;
+    }
     const conversationPolicy = slackConversationPolicy(decision);
     if (dmProfile && decision.kind === 'record' && await privateVideo.request(
       {...sourceAttestation?.source_snapshot?.event,text},sourceAttestation,decision)) return;
@@ -4401,7 +4413,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     await slackConversationAudit.mark(turnRef, {
       handling_status: 'delivered', response_kind: 'message', response_text: reply,
       metadata: {quality:{...require('./src/runtime/interaction-quality').signals(text,reply),...decision.signals,
-        blockedClaim:finalActionClaimGuard.disposition === 'blocked', verifiedTasks:verifiedTasks.length}},
+        blockedClaim:finalActionClaimGuard.disposition === 'blocked', verifiedTasks:verifiedTasks.length,
+        unverifiedTasks:taskResults.size>verifiedTasks.length,toolFailure:actionExecutionRecords.some(r=>r.status==='failed')}},
       response_slack_timestamps: postedSlackTimestamps, user_name: requesterName, responded: true,
     });
 
