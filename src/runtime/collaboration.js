@@ -14,7 +14,7 @@ const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
 function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState, directory, expression, publicNews, financial, twGet, transcript, serialize, track, botId,
-  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, reviewFeedback, taskIntake, desktop, callKnowledgeTool }) {
+  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, reviewFeedback, taskIntake, desktop, callKnowledgeTool, renewalAccess }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const affect = require('./brain/affect').createAffectLayer({ store, expression, financial });
@@ -71,7 +71,14 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     }
     await run(admission.key);
   }
-  registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope,
+  const renewals = require('../surfaces/slack/software-renewals').softwareRenewals({
+    config: JSON.parse(process.env.NORA_SOFTWARE_RENEWALS || 'null'), store, slack, post, botId, ...renewalAccess,
+    token: async () => {
+      if (loadCalendarState()?.google_email !== 'nora@limelightmarketing.com') throw Error('Unexpected Google identity');
+      return getGoogleAccessToken();
+    }
+  });
+  registerCommands(app, { track, reserve, run, unavailable, control: meetings.control, scope, confirmRenewal:renewals.button,
     confirmTime: payload=>timeBilling.button(payload) });
   require('../surfaces/meeting/desktop-transport').registerDesktop(app, { store, policy, scope, onMute, ...desktop });
   const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ db, store, financial, ...taskIntake });
@@ -112,6 +119,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
+    if (await renewals.inbound(body,attestation)) return true;
     const e=body.event;
     if(e?.type==='app_mention' && e.channel_type!=='im' && !e.subtype && !e.bot_id && !e.app_id && e.user &&
       e.text && require('./source-attestation').audit(attestation).complete_chain_verified){
