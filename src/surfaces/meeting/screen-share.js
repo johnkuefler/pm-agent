@@ -25,6 +25,26 @@ function screenSharing({server,sessions,host,privateChat,financial,inspect=descr
   const wss=new WebSocketServer({noServer:true,maxPayload:450000,perMessageDeflate:false});
   const tickets=new Map();
   const origin=()=> 'https://'+host();
+  function issue(session,person,bind){
+    const token=randomBytes(24).toString('hex');
+    for(const [key,t] of tickets)if(t.session===session&&t.person===person)tickets.delete(key);
+    tickets.set(token,{session,person,bind,expires:now()+120000});
+    setTimeout(()=>tickets.delete(token),120000).unref();
+    return {token,url:origin()+'/assets/nora-screen.html#'+token};
+  }
+  // The dashboard operator may opt in while launching a new direct call.
+  // Never accept an existing bot ID from a presenter or forward meeting data.
+  function presenter(bot){
+    const session=sessions[bot];
+    if(!session||!host())return;
+    return issue(session,'operator',()=>{
+      const sink=session.screenSink,audience=session.discussionAudience;
+      return {sink,current:()=>sessions[bot]===session && session.direct && !session.muted &&
+        session.screenSink===sink && sink?.ready() && audience===session.discussionAudience &&
+        Boolean(audience?.recording) && [...(session.voiceRoster?.values()||[])].some(p=>
+          p.present && p.admittedAt && p.recording===audience.recording)};
+    }).url;
+  }
   function upgrade(req,socket,head){
     if(req.url!=='/ws/meeting-screen')return;
     if(!host()||req.headers.origin!==origin())return socket.destroy();
@@ -39,39 +59,45 @@ function screenSharing({server,sessions,host,privateChat,financial,inspect=descr
       const token=!binary && key.length===48 && key.toString();
       const ticket=tickets.get(token);
       tickets.delete(token);
-      if(!ticket || ticket.expires<=now() || !ticket.current() || ticket.session.sharedWindow)return ws.close(4001);
-      const {session,current,sink,person}=ticket;
+      if(!ticket || ticket.expires<=now() || ticket.session.sharedWindow)return ws.close(4001);
+      const {session,person}=ticket;
+      const {current,sink}=ticket.bind();
+      if(!current())return ws.close(4001);
       const controller=new AbortController();
       const deadline=now()+600000;
       let busy=false,last=-Infinity,previous,shown=false,started=false;
       function valid(){return !controller.signal.aborted && now()<deadline && current() && session.sharedWindow===share;}
       function stop(){
         if(controller.signal.aborted)return;
-        controller.abort();clearInterval(check);
+        clearInterval(check);
         if(session.sharedWindow===share)delete session.sharedWindow;
         if(ws.readyState===1)ws.close(1000);
         // Retire visual context before continuing by voice. The avatar reconnects using its existing token.
         if(shown && session.screenSink===sink)sink.reset();
+        controller.abort();
       }
       const share={person,stop};
       session.sharedWindow=share;
-      const check=setInterval(()=>{if(!valid()||(started?now()-last>18000:now()>=ticket.expires))stop();},500);
+      const check=setInterval(()=>{if(!valid()||(started?now()-last>30000:now()>=ticket.expires))stop();},500);
       ws.once('close',stop);
       ws.send('ready');
       ws.on('message',async(bytes,isBinary)=>{
         if(!valid()||!isBinary||bytes.length<4||bytes.readUInt16BE(0)!==0xffd8||bytes.readUInt16BE(bytes.length-2)!==0xffd9)return stop();
-        if(busy||now()-last<2000)return stop();
+        if(busy||now()-last<250)return stop();
         last=now();busy=true;started=true;
         const digest=createHash('sha256').update(bytes).digest('hex');
         try{
           if(previous!==digest){
-            if(shown && !sink.publish(null))return stop();
+            // The screen model is a safety gate only. Never feed a written
+            // description to the voice model in place of the actual pixels.
             const view=await inspect(bytes,AbortSignal.any([controller.signal,AbortSignal.timeout(8500)]));
             if(!valid())return stop();
             if(!view||view.length>400||financial(view)||/https?:\/\/|@|[a-f0-9]{16,}/i.test(view)){
-              ws.send('hidden');previous=null;return;
+              ws.send('hidden');previous=null;
+              if(shown)stop();
+              return;
             }
-            if(!sink.publish(view))return stop();
+            if(!await sink.publish(bytes,controller.signal)||!valid())return stop();
             shown=true;previous=digest;
           }
           ws.send('visible');
@@ -105,15 +131,12 @@ function screenSharing({server,sessions,host,privateChat,financial,inspect=descr
         session.screenSink===sink && !session.muted && sink?.ready();
     };
     if(!current()){await tell('Please unmute Nora and wait for voice to connect before sharing.');return true;}
-    const token=randomBytes(24).toString('hex');
-    for(const [key,t] of tickets)if(t.session===session && t.person===person)tickets.delete(key);
-    tickets.set(token,{session,person,sink,current,expires:now()+120000});
-    setTimeout(()=>tickets.delete(token),120000).unref();
+    const {token,url}=issue(session,person,()=>({sink,current}));
     try{
-      await tell('Choose a window to show Nora. This private link expires in two minutes. Do not forward it. '+origin()+'/assets/nora-screen.html#'+token);
+      await tell('Choose a window to show Nora. This private link expires in two minutes. Do not forward it. '+url);
     }catch{tickets.delete(token);}
     return true;
   }
-  return {command,close(){server.off('upgrade',upgrade);tickets.clear();for(const ws of wss.clients)ws.terminate();wss.close();}};
+  return {command,presenter,close(){server.off('upgrade',upgrade);tickets.clear();for(const ws of wss.clients)ws.terminate();wss.close();}};
 }
 module.exports={screenSharing,describeFrame};

@@ -41,8 +41,24 @@ async function fixture(t,inspect=async()=>'A blue button'){
     assert.equal(String((await once(ws,'message'))[0]),'ready');
     return {key,ws};
   }
-  return {session,entry,notices,views,frames,issue,body,connect,begin,resets:()=>resets,advance:(ms=3200)=>time+=ms};
+  return {session,entry,notices,views,frames,issue,body,connect,begin,screens,resets:()=>resets,advance:(ms=3200)=>time+=ms};
 }
+test('manual direct presenters still require admission, a current voice session and explicit capture',async t=>{
+  const f=await fixture(t);
+  const connect=()=>f.connect(f.screens.presenter('b').split('#')[1]);
+  f.session.direct=true;
+  assert.equal((await once(await connect(),'close'))[0],4001);
+  f.entry.admittedAt=f.entry.joinedAt;
+  f.session.direct=false;
+  assert.equal((await once(await connect(),'close'))[0],4001);
+  f.session.direct=true;
+  const ws=await connect();
+  assert.equal(String((await once(ws,'message'))[0]),'ready');
+  assert.deepEqual(f.frames,[]);
+  f.session.discussionAudience={recording:'changed'};
+  ws.send(jpeg);await once(ws,'close');
+  assert.deepEqual(f.frames,[]);
+});
 async function frame(ws,bytes=jpeg){
   ws.send(bytes);return String((await once(ws,'message'))[0]);
 }
@@ -69,7 +85,7 @@ test('one-time private consent, origin check, deduplication, and context retirem
   assert.equal(f.frames.length,0);
   assert.equal(await frame(ws),'visible');f.advance();
   assert.equal(await frame(ws),'visible');
-  assert.deepEqual(f.frames,[5]);assert.deepEqual(f.views,['A blue button']);
+  assert.deepEqual(f.frames,[5]);assert.deepEqual(f.views,[jpeg]);
   await f.issue(f.body('Nora stop sharing'));await once(ws,'close');
   assert.equal(f.resets(),1);
   assert.equal(f.session.sharedWindow,undefined);
@@ -89,18 +105,25 @@ test('no late screen result survives mute, a participant change, a new session o
     assert.deepEqual(f.views,[]);assert.deepEqual(f.frames,[5]);
   }
 });
-test('unsafe views clear previous evidence and malformed frames end capture',async t=>{
-  const answers=['Canvas','$99','https://example.org',null];
+test('unsafe views never reach the video track and retire a previous visible screen',async t=>{
+  const answers=['$99','https://example.org',null,'Canvas','$99'];
   const f=await fixture(t,async()=>answers.shift());
   const {ws}=await f.begin();
-  for(let i=0;i<4;i++){
+  const done=once(ws,'close');
+  for(let i=0;i<5;i++){
     f.advance();
     const bytes=Buffer.from(jpeg);bytes[2]=i;
-    assert.equal(await frame(ws,bytes),i?'hidden':'visible');
+    assert.equal(await frame(ws,bytes),i===3?'visible':'hidden');
   }
-  assert.deepEqual(f.views.filter(Boolean),['Canvas']);
-  assert.equal(f.views.at(-1),null);
-  f.advance();ws.send('invalid');await once(ws,'close');assert.equal(f.resets(),1);
+  await done;
+  assert.deepEqual(f.views,[Buffer.from([255,216,3,255,217])]);
+  assert.equal(f.resets(),1);
+});
+test('malformed frames end capture before reaching either provider',async t=>{
+  const f=await fixture(t);
+  const {ws}=await f.begin();
+  ws.send('invalid');await once(ws,'close');
+  assert.deepEqual(f.frames,[]);assert.deepEqual(f.views,[]);
 });
 test('screen inspection never enables storage or tools and honors provider refusals',async()=>{
   for(const safe of [true,false]){
