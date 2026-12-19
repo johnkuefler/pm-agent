@@ -9,6 +9,24 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('a video handoff waits through queued playback and releases on silence or reset',()=>{
+  let at=0;
+  const f=createVoiceFloor({current:()=>true,now:()=>at,send(){}});
+  assert.equal(f.talking(),false);
+  f.input(packet(800,250));
+  assert.equal(f.talking(),true);
+  f.input(packet(0,1200));
+  assert.equal(f.talking(),false);
+  f.output({type:'session.output_audio.delta',delta:packet(660,900)});
+  at=750;
+  assert.equal(f.talking(),true);
+  at=1100;
+  assert.equal(f.talking(),false);
+  f.output({type:'session.output_audio.delta',delta:packet(660,900)});
+  f.reset();
+  assert.equal(f.talking(),false);
+});
+
 test('only queued audible speech can stand in for a checked restatement',()=>{
   const f=createVoiceFloor({current:()=>true,send(){}});
   f.input(packet(800,250));
