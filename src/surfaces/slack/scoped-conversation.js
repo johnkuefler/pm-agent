@@ -28,8 +28,9 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       store.read(keyFor('agencytopic',[team,channel,user])).catch(()=>null)]);
     // A topic marker lets the classifier interpret references without copying
     // any private repository details, evidence or grants into conversation history.
-    if(topic?.github && topic.expires>now() && Number(topic.ts)<Number(event.ts) &&
+    if((topic?.github || topic?.route==='history') && topic.expires>now() && Number(topic.ts)<Number(event.ts) &&
       Number(topic.ts)*1000>Math.max(last||0,row?.last||0)){
+      if(topic.route==='history')return [{role:'assistant',content:'We are discussing an earlier Zoom meeting. Continue with meeting history for related questions about decisions, reasons or screen shares.'}];
       return [{role:'assistant',content:'I just answered from GitHub activity for an identified repository.'}];
     }
     const prior=row?.turns?.at(-1);

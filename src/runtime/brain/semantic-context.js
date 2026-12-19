@@ -56,9 +56,9 @@ function semanticContext({db,store,knowledge,financial,github,embed=local.embed,
     for(const h of hits)if(!selected.includes(h))selected.push(h);
     return selected.slice(0,4);
   }
-  async function meetings(ids,question,signal){
+  async function meetings(ids,question,signal,limit=3){
     const keys=ids.map(botId=>identity({type:'meeting',botId}));
-    return (await matches(keys,question,signal,3)).filter(h=>h.key===identity({type:'meeting',botId:h.id}));
+    return (await matches(keys,question,signal,limit)).filter(h=>h.key===identity({type:'meeting',botId:h.id}));
   }
   async function brief(sections,question,signal){
     // Brief grants cover only the visible sample. Even the order of its

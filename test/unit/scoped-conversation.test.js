@@ -35,6 +35,19 @@ test('scoped feedback rechecks access without opening knowledge or task tools, i
   await c.inbound(...signed(msg));
   assert.deepEqual(turns,[msg.text,'11','12']);
 });
+test('an active meeting lookup supplies a DM topic without copying private evidence or overriding newer work',async()=>{
+  const now=Date.now(),event={type:'message',user:'U1',channel:'D1',channel_type:'im',text:'And why?',ts:String(now/1000)};
+  const [,source]=signed(event);
+  const topic={route:'history',ts:String((now-5000)/1000),expires:now+30000,question:'Private text'};
+  const c=scopedConversations({now:()=>now,scope:()=>({revision:'1'}),store:{read:async key=>key.includes('agencytopic')?topic:null}});
+  const check=last=>c.routingHistory(event,source,[],last,60000);
+  const [hint]=await check(now-8000);
+  assert.match(hint.content,/earlier Zoom meeting/);
+  assert.doesNotMatch(hint.content,/Private text/);
+  assert.deepEqual(await check(now-10),[]);
+  topic.expires=now;
+  assert.deepEqual(await check(now-8000),[]);
+});
 test('only a fresh, signed and still authorized wiki DM can inform the next routing decision',async()=>{
   const now=Date.now(),event={type:'message',user:'U1',channel:'D1',channel_type:'im',text:'What sets them apart?',ts:'30.1'};
   const [,source]=signed(event);

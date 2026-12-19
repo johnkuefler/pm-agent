@@ -76,7 +76,8 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!shared && (!first.users?.length || first.channel || (!full&&!meetings.length)))return {text:none,sources:[]};
       if(!shared && !await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
       const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
-      pages=await history.pages(meetings,first.users,signal,3,{question:context,callDate:options.callDate,...(shared && {workspace:true})});
+      pages=await history.pages(meetings,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,
+        ...(shared && {workspace:true,priorUrls:options.continuing?prior?.urls:[]})});
       q=context;
       if(!pages.length)return {text:shared?'I couldn’t find that meeting. Do you remember the title or when it happened?':full && options.callDate?'I couldn’t verify a call from that time that everyone here attended. Do you remember the meeting title?':none,sources:[]};
     } else {
@@ -248,7 +249,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         if(delivered?.ok && !result.clarify){
           const warning=result.warning ? {warning:result.warning,warningUntil:Date.now()+1800000} :
             active && prev.clientName===client.name ? {warning:prev.warning,warningUntil:prev.warningUntil} : {};
-          await store.update(topic,()=>({...warning,clientName:client.name,callDate:intent.callDate,route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,tasks,urls:result.sources.map(s=>s.url),expires:Date.now()+3600000}));
+          await store.update(topic,()=>({...warning,ts:e.ts,clientName:client.name,callDate:intent.callDate,route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,tasks,urls:result.sources.map(s=>s.url),expires:Date.now()+3600000}));
           if(direct)await personal?.remember(attestation,tasks.map(t=>t.id)).catch(()=>{});
         }
         if(result.sources.length && client.id!=='meetings')await reviews?.remember(origin,delivered,q,client.id);

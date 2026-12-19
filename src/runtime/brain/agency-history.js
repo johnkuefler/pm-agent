@@ -80,7 +80,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false}={}) {
+  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false,priorUrls=[]}={}) {
     const found=[];
     if(!workspace && !users?.length)return [];
     signal?.throwIfAborted();
@@ -104,6 +104,10 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     // Score eligible calls before applying the excerpt limit.
     // Keep a slot for the most recent call, which may correct an older decision.
     const ranked=[];
+    // Repeated questions can outrank the original answer. Let the same
+    // synthesis compare more distinct meetings without a second model call.
+    const expanded=workspace && question && !prep && callDate!=='latest';
+    const breadth=expanded ? 8 : 2;
     if(question && semantic && !prep && !financial(question)) {
       signal?.throwIfAborted();
       const ids=new Set(eligible.filter(m=>{
@@ -113,10 +117,10 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       }).map(m=>m.id));
       if(ids.size) {
         try {
-          const matches=await semantic.meetings([...ids],question,signal);
+          const matches=await semantic.meetings([...ids],question,signal,breadth+1);
           for(const hit of matches) {
             if(ids.delete(hit.id))ranked.push({id:hit.id,hit});
-            if(ranked.length===2)break;
+            if(ranked.length===breadth)break;
           }
         } catch { /* Keep the chronological lookup when search is down. */ }
         signal?.throwIfAborted();
@@ -127,11 +131,14 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         }
       }
     }
-    const candidates=callDate==='latest' ? [...pending,...ranked,...eligible] : [...ranked,...eligible,...pending];
+    const prior=expanded && priorUrls.length ? eligible.filter(m=>priorUrls.includes('https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id))
+      .slice(0,3).map(m=>ranked.find(r=>r.id===m.id)||m) : [];
+    const candidates=callDate==='latest' ? [...pending,...ranked,...eligible] : [...prior,...ranked,...eligible,...pending];
+    const cap=expanded ? Math.min(limit,Math.max(3,ranked.length+1),9) : Math.min(limit,3);
     for(const m of candidates) {
       if(callDate==='latest' && found.length)break;
       if(found.some(p=>p.key===m.id))continue;
-      if(found.length>=Math.min(limit,3))break;
+      if(found.length>=cap)break;
       signal?.throwIfAborted();
       if(!workspace){
         const ids=await attendees(m.id,signal).catch(()=>[]);
@@ -186,7 +193,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       const lines=prep && notes ? [...topics('decisions','Decision'),...topics('open_questions','Question'),
         ...topics('risks','Risk'),...topics('todos','Follow-up'),notes.summary] :
         drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...discussion.slice(-15).map(t=>t.text)] :
-        evidence ? (excerpt ? [] : [meetingText(discussion.slice(-18),financial)]) :
+        evidence ? (excerpt && !(workspace && visual) ? [] : [meetingText(discussion.slice(-18),financial)]) :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         excerpt ? [] : discussion.slice(-30).map(t=>t.text);
       const text=[excerpt,recent,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);

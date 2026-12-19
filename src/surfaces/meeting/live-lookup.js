@@ -41,7 +41,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const reply=exchange?.reply || (spokenRevision===revision && spoken);
     const requests=historyRevision===revision && history.filter(h=>h.discussion && h.question!==question &&
       !financial(h.question)).slice(-2).map(h=>h.question.slice(-300));
-    return {...(recentCheck() && {checked:checked.text}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':prior?.briefTurn?'client':undefined,
+    return {...(recentCheck() && {checked:checked.text}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':
+      prior?.briefTurn?.route==='history'?'earlier meeting':prior?.briefTurn?'client':undefined,
       ...(requests?.length && {earlierRequests:requests}),
       previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};

@@ -33,6 +33,21 @@ function fixture(){
   return {meetings,calls,links,requests,reads,hits,semantic,history,pages,add};
 }
 
+test('several later calls repeating a question cannot crowd out the original evidence and its follow-up',async()=>{
+  const f=fixture();
+  for(const m of f.meetings.slice(0,4)){
+    const doc=f.calls.get(m.id).doc;
+    doc.transcript=[{text:question}];
+    f.hits.unshift({id:m.id,version:digest(doc.transcript),start:0,end:question.length});
+  }
+  const read=priorUrls=>f.history.pages(f.meetings,[],undefined,9,{workspace:true,question,priorUrls});
+  const pages=await read([]);
+  const original=pages.find(p=>p.key==='first');
+  assert.match(original.text,/satin glaze/);
+  assert.equal((await read([original.url]))[0].key,'first');
+  f.calls.get('first').row.deleted=true;
+  assert.ok(!(await read([original.url])).some(p=>p.key==='first'));
+});
 test('workspace searches can find earlier speech and screen notes without guessing attendee identity',async()=>{
   const f=fixture();
   f.links.clear();
