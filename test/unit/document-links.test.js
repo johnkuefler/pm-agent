@@ -47,3 +47,16 @@ test('only the direct DM link request can select a document by citation, without
     assert.equal(result.sources[0].url,privateDm?form:'https://example.org/page/12');
   }
 });
+test('a direct document is distinguishable from its identically titled source in a follow-up',async()=>{
+  const result=await answerKnowledge({scopeNow:()=>scope,privateDm:true,financial,lookup:reader(article),
+    history:[{question:'Where is our guide?',answer:'Old answer',sources:[[resource,documentId]]}],
+    question:'Send it here?',appraisal:{route:'knowledge',detail:'resource_link',sources:['confluence']},
+    internalContext:{find:()=>[[resource,documentId]]},post:async(_,body)=>{
+      const {recentPages:[page],priorConversation}=JSON.parse(body.messages[0].content);
+      assert.deepEqual(priorConversation,[{question:'Where is our guide?'}]);
+      return {data:{content:[{type:'text',text:JSON.stringify({answer:'Here’s the guide.',kind:'fact',
+        citations:[page.citation,page.documents[0].citation]})}]}};
+    }});
+  assert.deepEqual(result.sources.map(s=>[s.title,s.url]),[
+    ['Office guide (Google document)',doc],['Office guide','https://example.org/page/12']]);
+});
