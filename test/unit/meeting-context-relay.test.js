@@ -139,4 +139,11 @@ test('calendar voice starts with the muted discussion and accepts delayed finals
   assert.equal(session.voiceStartedAt, undefined);
   assert.equal(session.previousVoiceWindow.start, speakingSince);
   assert.ok(session.previousVoiceWindow.end >= speakingSince);
+  session.transcript.push(row('New attendee asked a question',60));
+  await connect();
+  const restart=messages.findLastIndex(m=>m.type==='session.start');
+  assert.deepEqual(messages[restart].session.input,[]);
+  const background=messages.slice(restart+1).filter(m=>m.type==='session.thinking.append').map(m=>m.content).join('');
+  assert.match(background,/New attendee asked a question/);
+  assert.doesNotMatch(background,/Silver Orchard/);
 });

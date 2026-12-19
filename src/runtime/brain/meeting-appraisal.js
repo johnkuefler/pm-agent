@@ -150,7 +150,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     words = (words + event.delta).slice(-700);
     const punctuation=acoustic && /^[\s.,!?…]+$/.test(event.delta);
     if(punctuation && !/[.!?…]/.test(event.delta))return;
-    if(punctuation && turnCalls)return;
+    // A final punctuation packet can arrive while the revised caption is
+    // settling. Release that timer without launching a duplicate request.
+    if(punctuation && turnCalls){schedule();return;}
     lastCaptionAt=now();
     decision=null;
     generation++;
@@ -177,7 +179,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     const lagging=speechEnd-lastEnd>captionMs;
     const stability=group?.() && (lagging || turnCalls) ? Math.max(480,captionMs) :
       final ? Math.max(360,captionMs) : captionMs;
-    const delay = acoustic && (final || lagging || !clause) ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
+    const complete=clause && Number.isFinite(speechEnd) && !lagging;
+    const delay = acoustic && !complete && (final || lagging || !clause)
+      ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision,final);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.

@@ -439,13 +439,15 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         if (systems.length) sourceCue='Verified sources for this answer: '+systems.join(', ')+'.';
         if (sourceCue && !result.briefTurn) append('session.thinking.append',sourceCue);
       }
-      if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
+      // When the provider is already waiting for checked wording, deliver
+      // it directly. Asking it to compose another response adds a second
+      // pause and can change what the evidence actually established.
+      const readyLine=notified && dictate && !progressSpoken && !hasReply(revision) && !result.sourceMismatch;
+      if (!readyLine && !isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
-      // The provider has already been told to say only the supplied result.
-      // Reserve forced restarts for interrupted readings and exact dictation.
-      say(spoken,isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
+      say(spoken,readyLine || isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
       if(sourceCue && result.briefTurn && current()){

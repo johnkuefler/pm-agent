@@ -177,9 +177,9 @@ function createGptLiveMeetingRelay({
       }
     }
     session.lateMeetingTranscript = lateTranscript;
-    // A media handoff isn't a turn. Seeding a fresh session with the prior
-    // question as user input can make it answer again before anyone speaks.
-    let startup, waitingForSpeech=Boolean(session.returningFromVideo);
+    // A media or roster handoff isn't a new turn. A prior question in the
+    // new session's user input can trigger a duplicate answer before speech.
+    let startup, waitingForSpeech=Boolean(session.returningFromVideo || session.previousVoiceWindow);
     function background(context){
       if(!context || !canCatchUp())return;
       for(const content of contextChunks(context))provider.send(JSON.stringify({
@@ -469,8 +469,9 @@ function createGptLiveMeetingRelay({
         event_id: `meeting_${crypto.randomUUID()}`,
         session: {
           model,
+          // Let the provider prepare while the floor checks the addressee.
           speech_eagerness: ['low','medium','high'].includes(speechEagerness) ? speechEagerness :
-            transport.direct && !group() ? 'high' : 'medium',
+            transport.direct ? 'high' : 'medium',
           instructions: (access ? conversationInstructions(Boolean(access.canLookup?.())) : transport.direct ? conversationInstructions(false) : instructions)
             + ' Only a live video track gives you a view of the selected window. Never infer hidden details or claim you can see any other screen.'
             + ' The server clock gives the current agency date as ' + transport.localDate + ' Use this exact weekday and date for today. A date mentioned by a participant is not the current date.'
@@ -556,7 +557,7 @@ function createGptLiveMeetingRelay({
         transport.ready = true;
         if (current()) session.voiceStartedAt = Date.now();
         background(transport.background);
-        if(waitingForSpeech && !session.sharedWindow)background('The presentation ended. Past screen notes are history. If asked about current visibility say the share is off.');
+        if(session.returningFromVideo && !session.sharedWindow)background('The presentation ended. Past screen notes are history. If asked about current visibility say the share is off.');
         delete transport.background;
         for (const row of session.transcript?.slice(seedLength) || []) lateTranscript(row);
         if (access && [...(session.voiceRoster?.values() || [])].some(p => p.present && p.human)) session.greetHuman();
