@@ -86,6 +86,21 @@ test('a prepared group answer skips idle caption time but still waits for an act
   assert.equal(sent.length,1);
 });
 
+test('progress audio cannot make a slow read count as a fast conversation',()=>{
+  let now=0;
+  const floor=createVoiceFloor({current:()=>true,send(){},progress:()=>true,now:()=>now});
+  const audio={type:'session.output_audio.delta',delta:packet(640)};
+  floor.input(packet(800,200));floor.input(packet(0,1100));
+  floor.output(audio);
+  assert.equal(floor.stats.onsetSamples,0);
+  now=3200;
+  floor.submitted('Answer',false,0);
+  floor.output(audio);
+  assert.equal(floor.stats.lookupStarts,1);
+  assert.equal(floor.stats.lookupFast||0,0);
+  assert.equal(floor.stats.ordinaryTurns||0,0);
+});
+
 test('group assessment overlaps the pause without releasing an aside or speaking mid-thought',()=>{
   const phases=[],sent=[];
   let reviewing=true,decision;

@@ -14,7 +14,7 @@ function requested(decision,prior){
 function overview(d){
   return d?.route==='brief' && ['overview','ordinary'].includes(d.detail) && !d.sources?.length;
 }
-function select(repos,question,client,prior){
+function select(repos,question,client,prior,allowPortfolio=true){
   // Punctuation is significant in a GitHub slug. Normalizing it like prose
   // can turn a request for a provider into a request for its namesake repo.
   const tokens=new Set((question.toLowerCase().match(/[a-z0-9_.-]+/g)||[]).map(t=>t.replace(/\.+$/,'')));
@@ -28,7 +28,8 @@ function select(repos,question,client,prior){
     });
   }
   if(prior?.keys?.length)return repos.filter(r=>prior.keys.includes(key(r)));
-  return repos;
+  // A targeted check without a subject must not search the whole portfolio.
+  return allowPortfolio ? repos : [];
 }
 function githubAnswers({github,semantic,briefs,policy,financial,access,synthesize=summarize,now=Date.now}){
   // Only Slack's verified one-person DM path supplies a requester.
@@ -103,7 +104,8 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
       // organization-wide similarity to guess a client for an overview.
       const pool=combine && client ? select(repos,'',client).filter(r=>!r.archived && !r.sponsor &&
         !(briefs.clients?.()||[]).some(c=>c.id!==client.id && select([r],'',c).length))
-        : select(repos,question,named || (!prior && client),prior);
+        : select(repos,question,named || (!prior && client),prior,
+          !first.spoken || !(decision.detail==='verify' || decision.route==='followup' || decision.focus==='last'));
       if(!pool.length)return unavailable;
       const same=prior&&!named&&pool.every(r=>prior.keys.includes(key(r)));
       const q=same?prior.question+'\nFollow-up: '+question:question;

@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, nativeReply }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, progress, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, nativeReply }) {
   let quietMs, inputMs, lastDelivery, playbackEnd, warned, pending, onset, stale;
   const playing=()=>now()<Math.max(lastDelivery+500,playbackEnd);
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
@@ -109,7 +109,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     playbackEnd=(playbackEnd>lastDelivery ? playbackEnd : lastDelivery+100)+duration;
     // Count first audible relay output, including the caller's measured pause.
     // Captions, silence and buffered audio that never left the relay do not qualify.
-    if (waitingForAudio !== false) {
+    // A progress phrase is neither an ordinary reply nor the lookup result.
+    if (waitingForAudio !== false && (lookupPending || !progress?.())) {
       stats.onsetSamples++;
       const onsetMs = waitingForAudio + lastDelivery - releasedAt;
       if(!lookupPending){

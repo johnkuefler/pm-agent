@@ -130,6 +130,17 @@ test('staff DM permission needs the same verified requester twice and never gran
   f.client.request=async()=>({id:99,owner:{id:10},full_name:repo.fullName});
   assert.equal((await f.ask(async()=>dm)).sources.length,0);
 });
+test('spoken verification without a project never falls through to a portfolio search',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const audience=async()=>({...ctx,direct:false,spoken:true});
+  const request={...decision,route:'knowledge',detail:'verify',sources:['github']};
+  const answer=await f.service.respond('Can you check that in GitHub?',request,null,audience,signal);
+  assert.equal(answer.sources.length,0);
+  assert.equal(f.keys.length,0);
+  assert.equal(f.asked.length,0);
+  assert.equal((await f.service.respond('Please verify abc-shop',request,null,audience,signal)).sources.length,1);
+});
+
 test('approved shared destinations still require live individual repo access',async()=>{
   const f=fixture();await f.github.refresh(signal);
   Object.assign(f.policy,{channels:['C1'],staffDms:true});
