@@ -205,6 +205,32 @@ test('a late group addressee and screen request can replace two incomplete capti
   assert.equal(f.decision(),null);
 });
 
+test('a late group question can finish after three obsolete fragments but can never reopen after new speech',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:20000});
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {event:'routine',issueIndex:-1,move:'work',initiative:false,focus:'current',route:'knowledge'};
+  },{acoustic:true,group:()=>true,captionMs:120,now:Date.now});
+  t.after(f.reset);
+  for(const resume of [true,false]){
+    f.resume(true);
+    f.fragment('I mean the estimate.');
+    f.pause(false,2500);f.pause(true);
+    t.mock.timers.tick(520);
+    for(const part of [' Who',' needs to',' approve it?']){
+      f.fragment(part,0);
+      if(resume && part.endsWith('?'))f.resume(true);
+      t.mock.timers.tick(530);
+    }
+    await Promise.resolve();
+    assert.equal(Boolean(f.decision()),!resume);
+  }
+  assert.equal(calls.filter(s=>s.endsWith('approve it?')).length,1);
+  assert.equal(calls.at(-1),'I mean the estimate. Who needs to approve it?');
+  f.fragment(' Extra',0);t.mock.timers.tick(800);
+  assert.equal(calls.length,7);
+});
 test('final punctuation releases a pending revision on the same audio clock exactly once',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];

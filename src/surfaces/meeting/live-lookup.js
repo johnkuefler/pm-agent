@@ -48,7 +48,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         unresolved.unshift({request:row.question.slice(-300),reply:row.unresolved});
       }
     }
-    return {...(recentCheck() && {checked:checked.text}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':
+    return {...(recentCheck() && {checked:checked.text,...(checked.systems?.length && {checkedSources:checked.systems})}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':
       prior?.briefTurn?.route==='history'?'earlier meeting':prior?.briefTurn?'client':undefined,
       ...(requests?.length && {earlierRequests:requests}),
       ...(unresolved.length && {unresolved}),
@@ -461,10 +461,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       say(spoken,isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
       // Source names are only needed for follow-ups. The next speech
       // boundary rechecks access before passing them to the live model.
+      let systems;
       if(result.sources.length && current()){
         const types = result.sources.map(s=>scope.catalog?.[s.resource]?.type ||
           (s.resource?.startsWith('agency:') && s.resource.split(':')[1]));
-        const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet','github'].includes(t)))];
+        systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet','github'].includes(t)))];
         const continuity=result.briefTurn?.route==='history' ?
           ' Keep this meeting in focus for short follow-up questions. Use only the verified reason or delegate for more evidence. A new statement about this call is an update, not a lookup.' : '';
         if(systems.length)delivery.nextCue='Verified sources for this answer: '+systems.join(', ')+'.'+continuity;
@@ -490,7 +491,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       onSubmitted?.(spoken,result.sourceMismatch,started,compose,recover);
       sources = result.sources.map(s => [s.resource, s.documentId]);
       checked=sources.length && !financial(spoken) && !result.sourceMismatch ?
-        {text:spoken.slice(0,450),revision,until:now()+60000}:undefined;
+        {text:spoken.slice(0,450),systems,revision,until:now()+60000}:undefined;
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
         ...(!sources.length && !isDiscussion && !financial(spoken) && {unresolved:spoken.slice(0,300)}),
         ...(readback && {readback}),

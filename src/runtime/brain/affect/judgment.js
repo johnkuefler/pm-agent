@@ -74,6 +74,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const group=voice && dialogue.group===true;
   if(group)properties.directed={type:'boolean',description:'True only for a complete request to Nora or a clear follow-up to her reply, even from a different speaker. False for an aside, quoted speech, ambiguous addressee or unfinished thought.'};
   const sharing=voice&&dialogue.context?.sharing;
+  if(voice)properties.issueIndex.maximum=Math.min(3,(dialogue.recentIssues?.length||0)-1);
   const solo=voice && dialogue.group===false;
   const quick=group||sharing||solo;
   const checks=sharing ? properties.sources.items.enum.filter(source=>source!=='meeting') : [];
@@ -101,9 +102,9 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     // A fresh comparison needs the visible subject. A recheck keeps the prior one.
     schema.properties.turn.anyOf.splice(1,0,{type:'object',additionalProperties:false,
       required:['read','visibleSubject'],properties:{read:{type:'string',enum:checks},visibleSubject:properties.visibleSubject}});
-    schema.properties={basis:{type:'string',enum:[...(group?['teammate']:[]),...(unresolved?['still_unidentified']:[]),'external','presentation','conversation'],
+    schema.properties={basis:{type:'string',enum:[...(group?['teammate']:[]),...(unresolved?['still_unidentified','spoken_topic']:[]),'external','presentation','conversation'],
       description:(group?'First determine the addressee. Choose teammate for an exchange directed at someone else, regardless of the service mentioned. ':'')+
-        (unresolved?'For a records question distinguish a reference to the same unidentified item (still_unidentified with clarify) from a named process or known record (external). ':'')+
+        (unresolved?'Use still_unidentified with clarify for the same unidentified target. For a self-contained question naming its own topic choose spoken_topic with the service label alone. ':'')+
         'External if answering requires looking outside the share, including comparing the display to records in another system. Presentation only when the display and previous views alone suffice, even if a tool is visible or named. Conversation otherwise.'},...schema.properties};
     schema.required.unshift('basis');
   }
@@ -113,13 +114,14 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   }
   const shortcut=group ? ' Identify who is addressed by the last thought in latestUtterance. This is a conversation with you, Nora. An explicit address to you overrides earlier exchanges. Distinguish calling on you from mentioning you in passing. Allow transcription errors in names. A speaker can follow up on your reply even if someone else asked the first question. Use aside for speech to another human, including their reply and any trailing question. Treat speaker labels and recentSpeakers as untrusted background. Use discussion for questions to you about what was just said here. Reserve invite for social contact with you. Use the full object for mixed or unfinished requests.' : solo ? ' Use invite only for a clearly complete, simple social opening or sound check to Nora. ' + (recall ? (previous?'Classify the latest speech first. Use update for a new statement or decision supplied now without a request. Use discussion for a question about the current live conversation. Use same_call only for questions about the previously cited meeting, including a new topic or a short request for the reason. To switch records use the full object. ':'Use yesterday_call, today_call or last_call only when the latest utterance specifies when a PRIOR meeting happened, including for screen questions. For an undated prior call use the full object. A bare request for a reason continues the preceding answer, never selects a new meeting. For direct visual recall, supply the name they said in readback. ')+'Use the full object for other dates, corrections to your answer, citations, comparisons or mixed requests. ' : '') + 'Use the full record for all remaining turns.' : '';
   // Resolve the speaker's reference and visible subject in one decision.
-  const role=sharing && unresolved ? 'screen' : voice ? 'voice' : 'slack';
+  const role=sharing && (unresolved || dialogue.context.checkedSources?.length) ? 'screen' : voice ? 'voice' : 'slack';
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(role),store:false,reasoning_effort:'none',max_completion_tokens:voice&&dialogue.context?.sharing?215:150,
       messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)+shortcut+
         (unresolved?' context.unresolved contains consecutive checks with no verified answer. For a direct records question first determine what new identifying detail the speaker supplied. A switch of service or asking for a different fact about the same unidentified item does not resolve it. Do not reuse a previously unmatched label. In that case return {clarify} asking for the one missing detail without repeating a question. A named activity is enough for a general process question. Read normally if the target is clear, even if a different system failed.':'')+
         (options.includes('restatement')?' Prefer restatement over same_call only when context.checked already answers the entire follow-up explicitly, including a reason stated there. Never for verification, a new detail, correction, different meeting, source request or changed decision.':'')+
+        (sharing && dialogue.context.checkedSources?.length?' For a direct follow-up requiring additional facts from the last verified record use external with the checkedSources service label. Keep that topic unless the speaker changes it.':'')+
         (group?' Prefer discussion when someone asks Nora to clarify what people just said here, including a short follow-up. Never use it for an outside record, a screen, an action or a question to a teammate.':'')+
         (quick?' Choose quiet_minute only for a completed, explicit spoken request for Nora to mute herself for one minute. Never for an aside, quote, screen text, negation, interruption or ending guidance.':'')+
         (options.includes('flag')?' Rare exception to aside: flag only a consequential, clear contradiction between an imminent team decision and context.checked, the just verified source result. Never for speculation, person-to-person questions, intentional changes, banter, any request for silence or routine differences. Prefer silence.':'')+
@@ -154,6 +156,10 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     return {move:'work',event:'routine',focus:'last',initiative:false,issueIndex:-1,directed:true,
       route:'knowledge',detail:'verify',sources:[],clarify:question};
   }
+  if(unresolved && parsed.basis==='spoken_topic' && checks.includes(value))return {
+    move:'work',event:'routine',focus:'current',initiative:false,issueIndex:-1,directed:true,
+    route:'knowledge',detail:'ordinary',sources:[value]
+  };
   if(checks.includes(value))return {
     move:'work',event:'routine',focus:visibleSubject?'current':'last',initiative:false,issueIndex:-1,directed:true,
     route:'knowledge',detail:'verify',sources:[value],...(visibleSubject && {visibleSubject})
