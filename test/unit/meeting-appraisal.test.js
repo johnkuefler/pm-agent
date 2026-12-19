@@ -205,6 +205,23 @@ test('a late group addressee and screen request can replace two incomplete capti
   assert.equal(f.decision(),null);
 });
 
+test('final punctuation releases a pending revision on the same audio clock exactly once',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {event:'routine',issueIndex:-1,move:'work',initiative:false,focus:'current'};
+  },{acoustic:true,group:()=>true,captionMs:120,now:Date.now});
+  t.after(f.reset);
+  f.resume(true);f.fragment('What');f.pause(false,2300);f.pause(true);
+  t.mock.timers.tick(550);
+  f.fragment(' changed',0);t.mock.timers.tick(20);
+  f.fragment('?',0);t.mock.timers.tick(5);
+  assert.deepEqual(calls,['What','What changed?']);
+  await f.resolve();t.mock.timers.tick(600);
+  assert.equal(calls.length,2);
+});
+
 test('rolling captions leave room for repeated questions and a short follow-up',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];

@@ -459,7 +459,20 @@ test('recovery cannot repeat a spoken answer or cross a new audience',async t=>{
   assert.deepEqual(state.lines,['The draft.','The draft.','The draft.']);
 });
 
-test('dictation is reserved for verified discussion and cannot replay after access changes',async t=>{
+test('a provider waiting for a checked lookup gets one complete line without a second composition',async t=>{
+  const heard=[];
+  const {state,input,bridge}=room(t,(text,id)=>heard.push([text,id]),async()=>state.decision);
+  state.grant=true;
+  state.decision={route:'knowledge',move:'work',sources:['confluence']};
+  input('Who signs off?');
+  await bridge.delegate({delegation:{target:'client',id:'request'}});
+  await bridge.delegate({delegation:{target:'client',id:'duplicate'}});
+  assert.deepEqual(heard,[['Document answer.','request']]);
+  assert.equal(state.reads.length,1);
+  assert.deepEqual(state.lines,[]);
+});
+
+test('automatic document responses do not force a restart and discussion cannot replay after access changes',async t=>{
   const heard=[];
   const {input,state,decide}=room(t,(text,id)=>heard.push([text,id]));
   input('Help me say that.');await decide('general','compose');
