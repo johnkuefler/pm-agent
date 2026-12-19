@@ -216,10 +216,11 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
     // request start. Keep the shorter caption wait for unsent work.
     // The live model often begins before the last ASR revision. Keep
     // that audio intact through the natural pause, without serializing
-    // two models. Never accelerate group or delegated replies.
-    const prepared=assessing && direct && !shared && nativeReply?.() && pending.some(([,audible])=>audible) &&
-      !checkingClose?.() && !lookupPending && !waitingForLine?.();
-    const waiting=assessing && !prepared && quietMs < (shared||!direct?1800:inFlight?.()?5000:2600);
+    // two models. Keep the group addressee check while it is running.
+    const prepared=assessing && nativeReply?.() && !checkingClose?.() && pending.some(([,audible])=>audible);
+    const solo=direct && !shared;
+    const waitMs=solo ? (prepared?0:inFlight?.()?5000:2600) : (prepared && !inFlight?.()?1250:1800);
+    const waiting=assessing && quietMs<waitMs;
     if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
       holding = false;
@@ -289,7 +290,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   }
   const idle=()=>!holding && current() && (!silent || appraisal?.()?.move==='pause') && !playing() && !lookupPending &&
     !waitingForLine?.() && !reviewing?.() && (!waitingForAudio || (!expected && now()-releasedAt>5000)) && quietMs>1500 && now()-lastDelivery>2000;
-  return { input, output, reset, hear, suppress, submitted, idle, invited, talking:()=>holding || playing(),
+  return { input, output, reset, hear, suppress, submitted, idle, invited, released:()=>!holding && Number.isFinite(releasedAt), talking:()=>holding || playing(),
     finishingSpeech:()=>!holding && playing(),
     bufferedReply:()=>holding && !silent && !stale && pending.some(([,audible])=>audible), openCue(){
     closeExpected();waitingForAudio=false;silent=false;dictation=null;invitation=null;

@@ -183,7 +183,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
     const prior=lookupHistory(decision,transcriptRevision).at(-1);
     const conversational=conversationTurn(decision,prior);
-    const checkWords=conversational && isDirect();
+    const directed=decision.directed===true && !isDirect();
+    const checkWords=conversational && (isDirect() || directed);
     if(!checkWords && !(prepared?.historyDraft && ['history','followup'].includes(decision.route)))discardPreview();
     if(['close','pause','listen','celebrate','chat'].includes(decision.move) || (decision.move==='recall' && !checkWords)){
       clearTimeout(timer);
@@ -191,12 +192,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       return;
     }
     const local=conversational || decision.route==='local_date';
-    if(conversational && (hasReply(transcriptRevision) || (!isDirect() && decision.route!=='this_meeting')))return;
-    if(local || isDirect() && (['brief','history','knowledge','roundup'].includes(decision.route) ||
-      (decision.route==='followup' && (prior?.roundup||prior?.sources?.length||prior?.briefTurn))))
-      schedule(local,decision,checkWords);
+    if(conversational && !checkWords && decision.route!=='this_meeting')return;
+    if((conversational || directed) && hasReply(transcriptRevision))return;
+    if(local || (isDirect() || directed) && (['brief','history','knowledge','roundup'].includes(decision.route) ||
+      (decision.route==='followup' && (decision.sources?.length||prior?.roundup||prior?.sources?.length||prior?.briefTurn))))
+      schedule(local,decision,checkWords,directed);
   }
-  function schedule(local,decision,checkWords){
+  function schedule(local,decision,checkWords,directed){
     if(!available())return;
     const revision=transcriptRevision;
     // The classifier has already established a complete question or a
@@ -204,7 +206,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const sharedRead=!local && decision.route!=='roundup';
     const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup' || decision.route==='history') ||
       checkWords);
-    const directOnly=!local || checkWords;
+    const directOnly=!directed && (!local || checkWords);
     clearTimeout(timer);
     // Classification completes inside the audio hold. Give the next input
     // packets a chance to release a checked follow-up before replacing it.
@@ -217,7 +219,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       (bufferedReply?.() && decision.compact && decision.focus==='last' && decision.detail==='personal_history'));
     const start=()=>{
       if(turnDelivery||decision!==appraisal?.()||!available()||(directOnly&&!isDirect())||
-        ((checkWords || grace) && hasReply(revision))||
+        ((directed || checkWords || grace) && hasReply(revision))||
         (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };

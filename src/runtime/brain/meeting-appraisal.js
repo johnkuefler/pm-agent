@@ -169,14 +169,15 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // always works even on transports without aligned caption clocks.
     if(!settled && (turnCalls || revisions.at(-4)>now()-60000 ||
         (!clause && (!solo || speechEnd-lastEnd>captionMs))))return;
-    if(final && !solo)return;
+    if(final && !solo && !Number.isFinite(speechEnd))return;
     const revision=generation;
     clearTimeout(settle);
     // Credit silence already observed. Keep more room for a revised
     // addressee in a group and for the last solo revision.
-    const stability=final ? Math.max(360,captionMs) :
-      turnCalls && !solo ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
-    const delay = acoustic && (final || !clause) ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
+    const lagging=speechEnd-lastEnd>captionMs;
+    const stability=group?.() && (lagging || turnCalls) ? Math.max(480,captionMs) :
+      final ? Math.max(360,captionMs) : captionMs;
+    const delay = acoustic && (final || lagging || !clause) ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision,final);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
@@ -189,10 +190,16 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     generation++;
     if(newTurn)cancel();
     clearTimeout(settle);
+    speechEnd=undefined;
     if(newTurn) {words='';turnContext=issues;turnCalls=0;lastEnd=-1;}
   }
   // Reserve the second attempt for sustained silence, never a mid-word gap.
-  function pause(final=true, end) {paused=true;settled=final;speechEnd=end;schedule();}
+  function pause(final=true, end) {
+    paused=true;
+    settled=final;
+    if(Number.isFinite(end))speechEnd=end;
+    schedule();
+  }
   return {hear,reset,resume,pause,resolve,decision:()=>decision,timing:()=>decision && timing,
     inFlight,
     reviewing:()=>!decision && !!words.trim() && (inFlight() || lastRequest!==generation && turnCalls<2),

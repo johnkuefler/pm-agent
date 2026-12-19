@@ -72,6 +72,20 @@ test('a buffered solo opening avoids the long appraisal timeout while groups and
     assert.equal(sent.length,mode==='solo'?1:0);
   }
 });
+test('a prepared group answer skips idle caption time but still waits for an active addressee check',()=>{
+  const sent=[];
+  let running=true;
+  const floor=createVoiceFloor({current:()=>true,group:()=>true,nativeReply:()=>true,
+    reviewing:()=>true,inFlight:()=>running,send:e=>sent.push(e)});
+  floor.input(packet(800,240));floor.input(packet(0,500));
+  floor.output({type:'session.output_audio.delta',delta:packet(600)});
+  floor.input(packet(0,790));
+  assert.equal(sent.length,0);
+  running=false;
+  floor.input(packet(0,40));
+  assert.equal(sent.length,1);
+});
+
 test('group assessment overlaps the pause without releasing an aside or speaking mid-thought',()=>{
   const phases=[],sent=[];
   let reviewing=true,decision;
