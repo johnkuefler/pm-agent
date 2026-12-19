@@ -30,6 +30,23 @@ test('workspace answers are independent of Zoom roster, Slack destination and pr
   }
 });
 
+test('a follow-up remains grounded in the cited meeting even when another call ranks higher',async()=>{
+  const calls=['second','first'].map(key=>({type:'meeting',key,title:'Review',url:'https://example.org/'+key,text:key}));
+  const prior={route:'history',question:'What did we see?',urls:[calls[1].url]};
+  const service=agencyDelivery({briefs:{meetingList:async()=>[]},
+    history:{pages:async()=>calls,allowed:async()=>true},
+    synthesize:async(_,pages,gate,signal,q)=>{
+      assert.deepEqual(pages.map(p=>p.key),['first']);
+      assert.equal(pages[0].previouslyCited,true);
+      assert.deepEqual(q,{latestQuestion:'What did we decide?',previousQuestion:prior.question});
+      return {text:pages[0].text,refs:[0]};
+    }});
+  const result=await service.respond('What did we decide?',{id:'meetings'},
+    ()=>({scope:workspaceKnowledge(cfg,'T','zoom:one'),users:[]}),undefined,prior,{route:'history',continuing:true});
+  assert.equal(result.text,'first');
+  assert.equal(result.sources[0].url,prior.urls[0]);
+});
+
 test('the live composition grants reads to calendar and requested Zoom sessions without changing mute or writes',async t=>{
   const saved={...process.env};
   t.after(()=>{process.env=saved;});

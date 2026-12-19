@@ -75,10 +75,19 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!full && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:none,sources:[]};
       if(!shared && (!first.users?.length || first.channel || (!full&&!meetings.length)))return {text:none,sources:[]};
       if(!shared && !await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
+      const priorUrls=prior?.route==='history' && Array.isArray(prior.urls) ? prior.urls : [];
       const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
       pages=await history.pages(meetings,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,
-        ...(shared && {workspace:true,priorUrls:options.continuing?prior?.urls:[]})});
-      q=context;
+        ...(shared && {workspace:true,priorUrls})});
+      // The same conversation can span several calls on the same day. A
+      // previous citation identifies the call, even if the topic changes.
+      if(shared && priorUrls.length){
+        pages=pages.map(p=>priorUrls.includes(p.url)?{...p,previouslyCited:true}:p);
+        if(options.continuing && pages.some(p=>p.previouslyCited))pages=pages.filter(p=>p.previouslyCited);
+      }
+      if(shared && prior?.question && (options.continuing || pages.some(p=>p.previouslyCited)))
+        q={latestQuestion:q,previousQuestion:prior.question};
+      else q=context;
       if(!pages.length)return {text:shared?'I couldn’t find that meeting. Do you remember the title or when it happened?':full && options.callDate?'I couldn’t verify a call from that time that everyone here attended. Do you remember the meeting title?':none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>full || readableSection(s,first.scope,client));
@@ -253,12 +262,13 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
           if(direct)await personal?.remember(attestation,tasks.map(t=>t.id)).catch(()=>{});
         }
         if(result.sources.length && client.id!=='meetings')await reviews?.remember(origin,delivered,q,client.id);
-      }catch{
+      }catch(error){
         // A bookkeeping failure after Slack accepted the answer is not a
         // failed lookup. Never follow a delivered brief with a false apology.
         if(deliveryStarted)return true;
         await store.update(topic,()=>({expires:0}));
-        await post(origin,'I couldn’t verify a current brief and its audience for this request.');}
+        if(intent.route==='history')console.warn('Meeting answer unavailable',{reason:error.name,status:error.response?.status});
+        await post(origin,intent.route==='history'?'I couldn’t finish checking that meeting. Please try again.':'I couldn’t verify a current brief and its audience for this request.');}
       return true;
     });
   }
