@@ -62,7 +62,12 @@ function screenQuote(pages,label){
   return {text:'The screen showed “'+line+'”.',refs:[i]};
 }
 function draftKey(name,question,pages){
-  return JSON.stringify([name,question,fingerprint(pages),pages.map(p=>[p.revision,p.meetingDay,p.updated,p.previouslyCited,p.attendanceVerified])]);
+  // The speech provider can close the same caption with a separate
+  // punctuation packet. Preserve all words, internal punctuation and IDs.
+  const caption=s=>typeof s==='string'?s.trim().replace(/[\s?.!…]+$/u,''):s;
+  const turn=typeof question==='string' ? caption(question) :
+    [caption(question.latestQuestion),caption(question.previousQuestion)];
+  return JSON.stringify([name,turn,fingerprint(pages),pages.map(p=>[p.revision,p.meetingDay,p.updated,p.previouslyCited,p.attendanceVerified])]);
 }
 function agencyDelivery({github,semantic,personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal,prior,options={}) {
