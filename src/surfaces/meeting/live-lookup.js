@@ -41,10 +41,17 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const reply=exchange?.reply || (spokenRevision===revision && spoken);
     const requests=historyRevision===revision && history.filter(h=>h.discussion && h.question!==question &&
       !financial(h.question)).slice(-2).map(h=>h.question.slice(-300));
+    const unresolved=[];
+    if(prior?.unresolved && canLookup()){
+      for(const row of history.slice(-3).reverse()){
+        if(!row.unresolved || financial(row.question))break;
+        unresolved.unshift({request:row.question.slice(-300),reply:row.unresolved});
+      }
+    }
     return {...(recentCheck() && {checked:checked.text}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':
       prior?.briefTurn?.route==='history'?'earlier meeting':prior?.briefTurn?'client':undefined,
       ...(requests?.length && {earlierRequests:requests}),
-      ...(prior?.unresolved && canLookup() && {unresolved:prior.unresolved}),
+      ...(unresolved.length && {unresolved}),
       previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};
   }
@@ -205,7 +212,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // The classifier has already established a complete question or a
     // follow-up anchored to this audience. Playback still waits for the floor.
     const sharedRead=!local && decision.route!=='roundup';
-    const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup' || decision.route==='history' ||
+    const ready=!preface && (sharedRead && (decision.clarify || decision.focus==='current' || decision.route==='followup' || decision.route==='history' ||
       (decision.detail==='verify' && decision.sources?.length)) ||
       checkWords);
     const directOnly=!directed && (!local || checkWords);
@@ -229,7 +236,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };
     // Claim the turn before any buffered voice can be released.
-    if(ready && !grace && (checkWords || historical))return start();
+    if(ready && !grace && (checkWords || historical || decision.clarify))return start();
     timer=setTimeout(start,grace?180:ready?0:Math.max(0,settleMs-(now()-received))).unref();
   }
   async function delegate(event) {
@@ -431,7 +438,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       };
       const result = isDiscussion ? await reviewedDiscussion()
         : decision?.clarify && prior?.unresolved && !financial(decision.clarify) && decision.clarify!==prior.unresolved ?
-          {text:decision.clarify,sources:[]}
+          {text:decision.clarify,sources:[],timing:{clarified:true}}
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }

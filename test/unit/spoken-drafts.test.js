@@ -519,10 +519,22 @@ test('a missing subject can be clarified without searching or naming candidates'
   state.grant=true;
   state.answer={text:'Which repository?',sources:[]};
   input('Check the code');await decide('knowledge','work',{sources:['github']});
-  assert.equal(bridge.context().unresolved,state.answer.text);
-  input('And who approved this?');await decide('knowledge','work',{detail:'verify',clarify:'Which change was up for approval?',sources:[]});
+  assert.deepEqual(bridge.context().unresolved,[{request:'Check the code',reply:state.answer.text}]);
+  input('And who approved this?');
+  state.decision={route:'knowledge',move:'work',focus:'last',detail:'verify',clarify:'Which change was up for approval?',sources:[]};
+  bridge.classified(state.decision);
+  // No additional settle timer once the model has asked for clarification.
+  await new Promise(setImmediate);
   assert.equal(state.reads.length,1);
   assert.equal(state.lines.at(-1),'Which change was up for approval?');
+  assert.deepEqual(bridge.context().unresolved.map(t=>t.request),['Check the code','And who approved this?']);
+  state.grant=false;
+  assert.equal(bridge.context().unresolved,undefined);
+  state.grant=true;
+  state.answer={text:'The review team.',sources:[{resource:'guide',documentId:'page'}]};
+  input('I mean the website launch process');await decide('knowledge','work',{sources:['confluence']});
+  assert.equal(state.reads.length,2);
+  assert.equal(bridge.context().unresolved,undefined);
   state.revision='other';
   assert.equal(bridge.context().unresolved,undefined);
 });

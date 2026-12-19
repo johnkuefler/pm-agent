@@ -95,7 +95,11 @@ test('a visual verification request can select a single approved record service 
 test('the appraiser can clarify an unresolved subject or accept a newly identified visual subject',async()=>{
   const run=(turn,unresolved)=>judge({apiKey:'test',voice:true,
     dialogue:{group:true,context:{sharing:true,view:'Page proof',unresolved},recentIssues:[]},
-    post:async()=>reply({basis:'external',turn})});
+    post:async(url,options)=>{
+      const body=JSON.parse(options.body);
+      assert.equal(body.model,require('../../src/runtime/models').model(unresolved?'screen':'voice'));
+      return reply({basis:turn.clarify?'still_unidentified':'external',turn});
+    }});
   const clarify='Which page should I check?';
   await assert.rejects(run({clarify}));
   for(const bad of [{clarify,read:'github'},{clarify,move:'work'},{clarify:'Do this.'},{clarify:'Which? Where?'}])
