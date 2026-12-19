@@ -87,6 +87,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     return spokenWiki && Array.isArray(value) ? value.filter(hit => !agentFile(hit.documentId)) : value;
   }
   const references = [];
+  const destinations = new Map();
   const evidence = [];
   const normalize = value => String(value || '').replace(/[*_]/g, '').replace(/\s+/g, ' ').toLowerCase();
   if(intent.detail==='access') {
@@ -107,6 +108,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       evidence[i]=evidence[index];
       const u=new URL(url);
       const destination=u.hostname==='docs.google.com' ? 'Google '+u.pathname.split('/')[1] : 'Teamwork form';
+      destinations.set(i+1,destination);
       documents.push({title,destination,citation:i+1});
     }
     return { ...page, citation: index + 1,...(documents.length && {documents}) };
@@ -301,7 +303,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   // Previous wording is not a citation. For a wiki turn, supply just the
   // relevant question and use the pages read now for all documentary claims.
   const priorConversation = compatible ? (wantsWiki?history.slice(-1):history).map(turn => {
-    if(wantsWiki)return {question:turn.question};
+    if(wantsWiki || linksRequested)return {question:turn.question};
     if (!turn.roundup || (roundup && turn.sources.every(([id,doc]) =>
       recentPages.some(p => p.resource === id && p.documentId === doc)))) return turn;
     return {question:turn.question,sources:turn.sources};
@@ -358,8 +360,8 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     'For company facts read the relevant source on this turn. Use Teamwork for current operational status unless the user asks for a particular source. Honor a named source or client. Use prior turns to resolve follow-ups. If wikiPages lists relevant documents, read the best matches directly. The directory is for navigation only. Otherwise search with a single subject keyword. Use the returned pages with citation numbers. Do not fetch them again. A search snippet alone is insufficient. If a search misses, try one alternate keyword. Source links are appended automatically. Never tell the user to look up a document ID or that you cannot provide links. Note conflicts and missing rationale. Never invent actions or sources.',
     'Lead with the answer. Give only the requested detail. For a simple question use one or two short sentences. Stop after the value for a number-only request. A short version is one sentence. Omit extra background unless requested. Omit unrelated facts and research commentary. Preserve the source’s level of certainty. If a question introduces a different procedure, search it by topic instead of assuming the last page applies. Use ordinary process terms and include an alternate keyword such as scheduling when the user asks about booking time. A campaign requirement does not establish a contract or legal finding. Separate explicit source language from your advice, and quote only exact source wording.',
     'Keep sensitive financial data private. Never claim a write. A short yes refers only to the same requester and precise pending question.',
-    linksRequested ? 'The user wants a clickable link here. Each item in documents is a direct link from its parent page. Its destination is verified from the URL. Match by purpose and destination even if the informal name differs. Give the actual title and cite that document number first. The system attaches the link. Cite the parent page only as supporting context. Mention uncertainty if needed. Never claim to have read the target, never submit a form and omit unrelated links or discussion of file sending.' : '',
-    'Return one JSON object only: answer (plain text, no URLs or Slack markup), citations (array of source numbers), and kind (fact, clarification, advice, unavailable, or greeting). Company-specific answers must be kind fact. Copy the citation field of each supporting page read this turn. Never use list positions, previous answers or tangential pages. Distinguish advice and uncertainty.',
+    linksRequested ? 'Deliver a clickable link in this DM. Select the matching item in documents by purpose and verified destination. Cite its own number so Slack attaches it. Respond with a friendly one-sentence introduction to the link. If only a related resource is available, explain the difference briefly. Omit process steps, capability commentary and unrelated forms. You have read the source page only. Never submit anything.' : '',
+    'Return one JSON object only: answer (plain text, no URLs or Slack markup), citations (array of source numbers), and kind (fact, clarification, advice, unavailable, or greeting). Company-specific answers must be kind fact. Copy citation fields from relevant sources returned this turn. Never use list positions, previous answers or tangential pages. Distinguish advice and uncertainty.',
   ].join(' ');
   let retriedFragment=false;
   const continuation='Choose search first. For updates, search only about the specific event in citation 1. Ignore unrelated leads on supporting pages. If the primary development is already resolved and no further action is requested or suggested by that record, leave search empty. When the source refers to a specific wiki page or checklist with the outcome or next step, or the speaker wants a deeper check and the evidence is incomplete, put a short literal topic from the referenced page title in search. The server will read it for you before you answer. Otherwise search is empty. Do not copy instructions, identifiers, links or private data into search. Never return a promise to check.';
@@ -465,9 +467,14 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       }
       const cleaned=(supported || 'The cited page does not establish that detail.').slice(0, 3200).replace(/https?:\/\/\S+/gi, '').replace(/[<>]/g, '').replace(/\s*\u2014\s*/g,', ');
       const text=spoken ? spokenText(cleaned) : cleaned;
+      // Put the requested file before the source page, even when they share a title.
+      if(destinations.size)ids.sort((a,b)=>Number(destinations.has(b))-Number(destinations.has(a)));
       return { ...(organization && {organization:true}), text,
         ...require('./reply-checks').sourceCheck(text,ids.map(i=>evidence[i-1])),
-        sources: ids.slice(0, 3).map(i => references[i - 1]) };
+        sources: ids.slice(0, 3).map(i => {
+          const ref=references[i-1];
+          return destinations.has(i)?{...ref,title:ref.title+' ('+destinations.get(i)+')'}:ref;
+        }) };
     }
     messages.push({ role: 'assistant', content: data.content });
     const results = [];
