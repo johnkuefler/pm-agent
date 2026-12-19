@@ -58,7 +58,8 @@ function snapshot(rows) {
     return [name,t.due?'due '+t.due:'no due date','repeat schedule '+t.repeat,
       children && (children===1?'1 subtask inherits that schedule':children+' subtasks inherit that schedule')].filter(Boolean).join(' · ');
   });
-  return ['Here’s what I could verify when I opened the list. I can’t confirm any edits.',...lines,
-    parents.length>12?'Showing the first 12 parent tasks.':''].filter(Boolean).join('\n');
+  return ['Here’s what Teamwork showed when I checked the list.',...lines.map(line=>'• '+line),
+    parents.length>12?'Showing the first 12 parent tasks.':'',
+    parents.some(t=>!t.due)?'A repeat needs a first due date on the parent task.':''].filter(Boolean).join('\n');
 }
 module.exports={linkedTasks,unavailable,snapshot};

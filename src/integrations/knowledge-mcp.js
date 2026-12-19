@@ -25,7 +25,8 @@ function documentText(page,links) {
       const doc=u.origin==='https://docs.google.com' && /^\/(?:document|spreadsheets|presentation)\/d\/[\w-]{12,}(?:\/(?:edit|view|preview))?\/?$/.test(u.pathname);
       if(!doc && !(u.origin===new URL(process.env.TEAMWORK_BASE_URL).origin && /^\/app\/public\/forms\/[\w-]+\/?$/.test(u.pathname)))return;
       const url=u.origin+u.pathname;
-      const title=String(name||page.title||'').replace(/<[^>]*>/g,' ').trim().slice(0,130);
+      const label=String(name||'').replace(/<[^>]*>/g,' ').trim();
+      const title=(label && !/^https?:/i.test(label) ? label : String(page.title||'')).slice(0,130);
       if(title && !/[<>|@\r\n]|https?:/i.test(title) && !links.some(l=>l.url===url))links.push({title,url});
     } catch { /* Invalid or unconfigured destination. */ }
   }

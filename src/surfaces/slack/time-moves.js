@@ -127,7 +127,7 @@ function timeMoves({get,send,authorize,list,editable,stamp,financial}) {
     const unknown=entries.length-verified-skipped-blocked;
     return {complete:verified===entries.length,text:'I verified '+verified+' of '+entries.length+' time '+(entries.length===1?'entry':'entries')+' moved from '+info.source+' to '+info.target+' '+info.suffix+'.'+
       (skipped?' I skipped '+skipped+' that changed or became restricted.':'')+
-      (blocked?' Teamwork blocked '+blocked+' in approved timesheets.':'')+
+      (blocked?' Teamwork blocked '+blocked+' in approved timesheets. Ask the timesheet approver to review those entries. If they become editable, request a fresh preview before moving them.':'')+
       (unknown?' I couldn’t verify '+unknown+'. Please check Teamwork before retrying.':'')};
   }
   return {preview,apply};

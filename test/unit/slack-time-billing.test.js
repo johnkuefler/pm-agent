@@ -335,7 +335,7 @@ test('time move can target a verified task, never a private, mismatched or missi
 });
 test('moves report partial failures, approval blocks, changed billing and uncertain responses without retry',async()=>{
   for(const [patch,result] of [[{timeout:true},/verified 2 of 2/],[{ignore:2},/verified 1 of 2/],
-    [{conflict:true},/blocked 2/],[{after:{isBillable:false,billable:false}},/couldn’t verify 1/],[{after:{taskId:12}},/couldn’t verify 2/]]){
+    [{conflict:true},/blocked 2.*timesheet approver.*fresh preview/],[{after:{isBillable:false,billable:false}},/couldn’t verify 1/],[{after:{taskId:12}},/couldn’t verify 2/]]){
     const f=Object.assign(moving(),patch);
     await f.move();
     assert.match(await f.confirm('yes'),result);
