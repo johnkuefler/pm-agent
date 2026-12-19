@@ -303,6 +303,30 @@ test('already spoken or unrelated group replies stay out of the fallback',async 
   assert.equal(state.lines.length,0);
 });
 
+for(const change of ['same','revoked','scope','cancel'])test('an automatic knowledge reply goes first and its source waits for the next permitted turn: '+change,async t=>{
+  const {state,input,bridge}=room(t);
+  state.grant=true;
+  state.direct=false;
+  let finish;
+  state.answer=new Promise(resolve=>{finish=resolve;});
+  input('Can you check the release notes?');
+  state.decision={route:'knowledge',move:'work',focus:'current',sources:['github'],directed:true};
+  bridge.classified(state.decision);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(bridge.waitingForLine(),true);
+  assert.equal(state.events,undefined);
+  finish({text:'The change shipped.',sources:[{resource:'agency:github:42',documentId:'42'}]});
+  await new Promise(setImmediate);
+  assert.equal(bridge.waitingForLine(),false);
+  assert.deepEqual(state.events.map(e=>e.content),['The change shipped.']);
+  if(change==='revoked')state.grant=false;
+  if(change==='scope')state.revision='other';
+  if(change==='cancel')bridge.cancel();
+  bridge.resume();bridge.resume();
+  assert.deepEqual(state.events.slice(1).map(e=>e.content),change==='same'?['Verified sources for this answer: github.']:[]);
+});
+
 test('a native acknowledgment cannot stand in for the requested source check',async t=>{
   const {state,input,bridge,decide}=room(t);
   state.grant=true;
