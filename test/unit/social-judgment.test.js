@@ -35,6 +35,15 @@ test('direct appreciation retains its tag context without forcing an acknowledgm
     assert.equal(s.finish(text,line,decision,false),expected);
   }
 });
+test('a project search tool cannot establish time editing, browser status is live',()=>{
+  const {slackCapabilities}=require('../../src/surfaces/slack/capabilities');
+  let available=false;
+  const deps={teamwork:[{definition:{name:'teamwork_find_projects'}}],browser:{ready:()=>available}};
+  assert.doesNotMatch(slackCapabilities(deps),/billability/);
+  assert.match(slackCapabilities(deps),/busy or disconnected/);
+  available=true;
+  assert.match(slackCapabilities({...deps,timeBilling:{attach(){},inbound(){}}}),/billability.*browser is available/);
+});
 test('capability questions stay informational even with a contradictory predicted move',()=>{
   const {slackConversationPolicy}=require('../../src/surfaces/slack/conversation-policy');
   const {slackCapabilities}=require('../../src/surfaces/slack/capabilities');

@@ -13,7 +13,7 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       && !Object.hasOwn(cfg.actors || {}, origin.user) && !Object.hasOwn(cfg.channels || {}, origin.channel);
   }
   // Scoped answers do not enter the general tool session. Give the same
-  // router one fresh DM exchange when it is newer than that session.
+  // router a contiguous run of same-source DM exchanges newer than that session.
   async function routingHistory(event,source,messages,last,ttl){
     if(event.thread_ts || event.channel_type!=='im')return [];
     const fallback=now()-last<ttl ? messages : [];
@@ -38,7 +38,18 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       Number(prior.ts)>=Number(event.ts) || row.last<=(last||0) || row.last<=now()-3600000 ||
       row.expires<=now() || row.revision!==current.revision || scope(origin)?.revision!==current.revision ||
       !prior.sources.every(([id])=>current.resources.includes(id)))return fallback;
-    return [{role:'user',content:prior.question},{role:'assistant',content:prior.answer.slice(0,300)}];
+    const shared=new Set(prior.sources.map(([id])=>id));
+    const turns=[];
+    let before=Number(event.ts);
+    for(const t of row.turns.slice(-4).reverse()){
+      if(t.user!==user || t.thread || !(Number(t.ts)<before) || !t.sources?.length ||
+          !t.sources.every(([id])=>shared.has(id) && current.resources.includes(id)) ||
+          (turns.length && !(Number(t.ts)*1000>Math.max(now()-3600000,last||0))) ||
+          !t.answer || financial?.(t.question) || financial?.(t.answer))break;
+      turns.unshift({role:'user',content:t.question.slice(0,450)},{role:'assistant',content:t.answer.slice(0,300)});
+      before=Number(t.ts);
+    }
+    return turns.length?turns:fallback;
   }
   async function knowledgeTurn(origin, event) {
     const text = (event.text || '').trim();

@@ -14,7 +14,7 @@ Own a visible mistake without assuming the complaint is accurate. Only the visib
 Give the strongest relevant finding. If there is a comparison, describe what changed when you ran the same line through today's formatter. If a tool failed, say what remains unverified. If the reason is unknown be candid in your own words.
 Slack delivery only proves a message appeared. A tool failure shows one step failed. Evaluations are clues. Capabilities describe available workflows, never individual access or proof of completion. Don't speculate about frequency or cause, claim a fix, offer monitoring or promise work. No internal field names, code, logs, identifiers, private details, mentions, links or technical jargon. Pick the closest category for human review. For skip return an empty line.`;
 const fallback='Thanks for pointing that out. I can’t verify what happened from this exchange.';
-const fields=['blockedClaim','unverifiedTasks','toolFailure','scopedRepeat','sourceConcern','uncertain','restricted'];
+const fields=['blockedClaim','unverifiedTasks','toolFailure','interruptedTools','scopedRepeat','sourceConcern','uncertain','restricted'];
 const ratings=['understood','completed','accurate','advanced','natural','necessaryQuestions'];
 const statuses=['delivered','unconfirmed','failed','error_message_delivered','intentionally_skipped','superseded','processing','no_response_needed'];
 

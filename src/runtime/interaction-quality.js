@@ -132,6 +132,7 @@ function report(rows, lookups, voice) {
     for (const [name,value] of Object.entries(flags)) if (value === true) count(name);
     if (!r.metadata?.assessment) continue;
     count('reviewed');
+    if(['scoped_reply','pm_reply'].includes(r.response_kind))count('receiptReviews');
     for (const [d,value] of Object.entries(normalize(r.metadata.assessment))) {
       reviews[d] ||= {yes:0,no:0,unknown:0};
       reviews[d][value]++;
@@ -146,7 +147,7 @@ function report(rows, lookups, voice) {
   return {slack:{counts,medianMs:latency(.5),p90Ms:latency(.9),reviews},zoom};
 }
 
-function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
+function interactionQuality({db,store,financial,review=assess,readReceipt,now=Date.now}) {
   const checkScoped=scopedChecks(financial,now);
   function scoped(origin,message,delivered,observation) {
     const guide=delivered && observation?.guideReply===true;
@@ -167,6 +168,18 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
   function reviewable(r) {
     return ['message','thread_reply'].includes(r.response_kind) && r.handling_status==='delivered'
       && !r.metadata?.file_count && [r.inbound_text,r.response_text].every(safe);
+  }
+  function receipt(r) {
+    return readReceipt && ['scoped_reply','pm_reply'].includes(r.response_kind) &&
+      r.handling_status==='delivered' && !r.metadata?.file_count && r.user_id && r.channel_id &&
+      r.response_slack_timestamps?.length===1 && privateSafe(r.inbound_text);
+  }
+  async function markTest(bot) {
+    const at=now();
+    if(bot)await store.update(keyFor('zoomtest',bot),()=>({bot,at,expires:at+2*day}));
+  }
+  async function testCalls(at) {
+    return (await store.scan('zoomtest')).map(r=>r.value).filter(v=>v.bot && v.expires>at);
   }
   function previousRow(rows,sample) {
     if(!sample.user_id || !sample.channel_id || (!sample.thread_ts && sample.channel_type!=='im'))return;
@@ -200,21 +213,38 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
     // Give repairs priority, but spend catch-up capacity on older exchanges.
     // Bound both wall time and spend. Leave unreviewed rows in the audit.
     const priority=r=>r.metadata?.feedback || r.metadata?.quality?.correction || r.metadata?.quality?.uncertain;
-    const eligible = rows.filter(r=>!r.metadata?.assessment && reviewable(r));
+    const eligible = rows.filter(r=>!r.metadata?.assessment && (reviewable(r) ||
+      (receipt(r) && !(r.metadata?.reviewAfter>at))));
     let reviewer = !process.env.ANTHROPIC_API_KEY ? 'disabled' : 'idle';
     const first=eligible.find(priority) || eligible.at(-1);
     const queue=[first,...eligible.filter(r=>r!==first).reverse()];
     const budget=eligible.length>2 || eligible.some(r=>at-new Date(r.received_at)>=300000) ? 3 : 1;
     const deadline=AbortSignal.timeout(18000);
     const bounded=signal ? AbortSignal.any([signal,deadline]) : deadline;
-    const spoken=zoom.run(at,bounded);
+    const tests=await testCalls(at);
+    const excluded=new Set(tests.map(v=>v.bot));
+    const spoken=zoom.run(at,bounded,[...excluded]);
     let processed=0;
     for (const sample of queue.slice(0,budget)) {
       if (!sample || !process.env.ANTHROPIC_API_KEY || bounded.aborted) break;
       try {
         const earlier=[];
-        const prior=previous(rows,sample,earlier);
-        const assessment = normalize(await review({question:sample.inbound_text,answer:sample.response_text,...(prior && {previous:prior}),...(earlier.length && {earlier}),
+        const scoped=receipt(sample);
+        let answer=sample.response_text;
+        if(scoped){
+          const text=await readReceipt(sample,bounded).catch(()=>null);
+          answer=text?.replace(/<https?:\/\/[^>]+>|https?:\/\/\S+/gi,'[link]');
+          if(!privateSafe(answer) || financial(text)) {
+            if(!bounded.aborted){
+              const reviewAfter=at+(text ? day : 3600000);
+              await db.updateSlackConversationAudit(sample.interaction_id,{metadata:{reviewAfter}});
+              sample.metadata={...sample.metadata,reviewAfter};
+            }
+            continue;
+          }
+        }
+        const prior=!scoped && previous(rows,sample,earlier);
+        const assessment = normalize(await review({question:sample.inbound_text,answer,...(prior && {previous:prior}),...(earlier.length && {earlier}),
           evidence:evidence(sample.metadata?.quality)},bounded));
         if(!prior)assessment.advanced='unknown';
         if (bounded.aborted) break;
@@ -226,9 +256,14 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
       } catch { reviewer = 'unavailable'; console.warn('Interaction review unavailable'); break; }
     }
     const recent = async kind => (await store.scan(kind)).map(r=>r.value).filter(v=>v.expires>at);
-    const [lookups,voice,tasks,jobs,feedback] = await Promise.all([recent('lookup'),recent('voicequality'),
+    const [allLookups,allVoice,tasks,jobs,feedback] = await Promise.all([recent('lookup'),recent('voicequality'),
       recent('spokendraft'),db.recentJobs?.(100) || [],recent('affectreviews')]);
+    const lookups=allLookups.filter(v=>!excluded.has(v.bot));
+    const voice=allVoice.filter(v=>!excluded.has(v.bot) && (v.bot || !tests.length));
     const summary = report(rows,lookups,voice);
+    summary.zoom.tests={calls:tests.filter(v=>v.at>=at-day).length,lookups:allLookups.length-lookups.length,
+      sessions:allVoice.filter(v=>excluded.has(v.bot)).length,
+      unclassified:allVoice.filter(v=>!v.bot).length};
     // Each private receipt has one current verdict. Never export the
     // individual question, actor, timestamp, or their personal score.
     summary.feedback={helped:0,harm:0,repaired:0};
@@ -242,18 +277,18 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
     const projects=await store.scan('pmproject');
     if(projects.length)summary.pm=require('./pm/manager').quality(projects,at);
     summary.reviewer=reviewer;
-    summary.reviewQueue={processed,waiting:eligible.length-processed};
+    summary.reviewQueue={processed,waiting:eligible.filter(r=>!r.metadata?.assessment && !(r.metadata?.reviewAfter>at)).length};
     const {samples,...coverage}=await spoken;
     summary.zoom.review=coverage;
     summary.evaluation=await evaluate(store,rows,jobs,lookups,voice,at,samples);
     await store.update(reportKey,prev=>prev?.at>at ? null : {...summary,at,windowHours:24,slackSampleLimit:250,expires:at+day});
   }
-  async function recordVoice(stats) {
+  async function recordVoice(stats,bot) {
     if (!stats.turns && !stats.yields && !stats.lookupSubmissions) return;
     const counters=Object.fromEntries(['turns','yields','extendedPauses',...social.voiceKeys,...audioKeys,...voiceKeys]
       .map(k=>[k,Number.isSafeInteger(stats[k]) && stats[k]>0?stats[k]:0]));
     const at=now();
-    await store.update(keyFor('voicequality',require('node:crypto').randomUUID()),()=>({...counters,at,expires:at+day}));
+    await store.update(keyFor('voicequality',require('node:crypto').randomUUID()),()=>({...counters,bot,at,expires:at+day}));
   }
   // Reopen the original eligible pairs only for private abstraction. No second conversation log.
   async function examples(at) {
@@ -269,8 +304,8 @@ function interactionQuality({db,store,financial,review=assess,now=Date.now}) {
       slack.push({ref:keyFor('lesson',row.interaction_id),surface:'Slack',flags,question:row.inbound_text,answer:row.response_text,previous:context});
       if(slack.length===4) break;
     }
-    return (await zoom.examples(at)).concat(slack).slice(0,6);
+    return (await zoom.examples(at,(await testCalls(at)).map(v=>v.bot))).concat(slack).slice(0,6);
   }
-  return {tick,recordVoice,scoped,examples,annotate:zoom.annotate};
+  return {tick,recordVoice,markTest,scoped,examples,annotate:zoom.annotate};
 }
 module.exports = { interactionQuality, reportKey, signals, report, assess };

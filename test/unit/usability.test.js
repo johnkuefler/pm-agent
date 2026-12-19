@@ -58,6 +58,25 @@ test('explicit preferences work across conversations, can be changed and erased,
   assert.match(await ask('Show my preferences'),/no saved/);
 });
 
+test('verified task goals and corrections survive a restart but never become approval for a different task',async()=>{
+  const store=memory();
+  const build=()=>workingMemory({store,access:{staff:async()=>true},financial:s=>s.includes('$')});
+  async function reply(text,ids,decision){
+    const agent=build(),{event,attestation}=signed(text);
+    await agent.prepare(event,attestation);
+    const result=agent.prompt(attestation,decision);
+    await agent.remember(attestation,ids,decision);
+    return result;
+  }
+  const follow={route:'followup'};
+  await reply('Prepare the handoff by Monday',['33']);
+  await reply('Actually Tuesday',['33'],{event:'repair'});
+  const status=await reply('Where are we?',[],follow);
+  assert.match(status,/never approval.*handoff.*Tuesday/);
+  assert.match(await reply('Who owns it?',[],follow),/Tuesday/);
+  await reply('New job $35',['50']);
+  assert.doesNotMatch(await reply('Which one?',[],follow),/Tuesday|35/);
+});
 test('task corrections retain ordered IDs only for the same DM, thread and staff member',async()=>{
   const agent=workingMemory({store:memory(),access:{staff:async()=>true},financial:()=>false});
   const start=signed('Create two tasks');

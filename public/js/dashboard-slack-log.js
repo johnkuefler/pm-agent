@@ -114,6 +114,9 @@ function renderInteractionQuality(report) {
       line('Blocked claims / receipt conflicts',n(slack.counts.blockedClaim)+' / '+n(d.receiptConflicts)))+
     group('Follow-through',
       line('Text reviews this pass / waiting',n(report.reviewQueue?.processed)+' / '+n(report.reviewQueue?.waiting)),
+      line('Reviews from scoped and PM receipts',n(slack.counts.receiptReviews)),
+      line('Separate Zoom tests (joins / lookups / sessions)',[zoom.tests?.calls,zoom.tests?.lookups,zoom.tests?.sessions].map(n).join(' / ')),
+      line('Voice sessions without a call ID',n(zoom.tests?.unclassified)),
       line('Feedback on Nora',n(slack.counts.feedback)),
       line('Unanswered or stalled',n(f.slack.unanswered)+n(f.slack.stalled)),
       line('Failed or unconfirmed replies',n(d.deliveryIssues)),

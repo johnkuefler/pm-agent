@@ -14,7 +14,7 @@ const { registerCommands } = require('../surfaces/slack/meeting-commands');
 const { meetingDmScope, meetingDm } = require('../surfaces/slack/meeting-dm');
 
 function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState, directory, expression, publicNews, financial, twGet, transcript, serialize, track, botId,
-  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, reviewFeedback, taskIntake, desktop, callKnowledgeTool, renewalAccess }) {
+  join, recoverBot, observe, leave, onMute, chat, post, statusReceipt, engage, reviewFeedback, taskIntake, desktop, callKnowledgeTool, renewalAccess, readReceipt }) {
   const store = collaborationStore({ db, directory });
   const scope = origin => origin.meetingOnly || !enrolled(policy(), origin) ? meetingDmScope(origin) : slackScope(policy(), origin);
   const affect = require('./brain/affect').createAffectLayer({ store, expression, financial });
@@ -132,7 +132,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const access = require('./brain/agency-access').agencyAccess({db,store,slack,twGet});
   const timeBilling = require('../surfaces/slack/time-billing').timeBilling({access,store,slack,post,botId,
     get:twGet,send:taskIntake?.send,financial});
-  const quality = require('./interaction-quality').interactionQuality({db,store,financial});
+  const quality = require('./interaction-quality').interactionQuality({db,store,financial,readReceipt});
   const learning=require('./brain/learning').learning({store,quality,financial});
   require('../routes/learning')(app,learning);
   const personal = require('../surfaces/slack/working-memory').workingMemory({store,access,financial,historyRows:db.listSlackConversationAudit});

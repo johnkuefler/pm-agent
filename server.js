@@ -1170,7 +1170,7 @@ function newSession() {
 }
 const publicAiNews = require('./src/runtime/brain/public-news').publicNews({ db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent });
 const meetingVoiceRelay = createGptLiveMeetingRelay({
-  recordVoice: stats => collaboration.quality.recordVoice(stats),
+  recordVoice: (stats,bot) => collaboration.quality.recordVoice(stats,bot),
   recordScreen: (bot,at,text) => meetingAssistance.screen(bot,at,text),
   onTaskCode: (bot,code) => collaboration.spokenTasks.microphone(bot,code),
   publicNews: publicAiNews,
@@ -1259,6 +1259,8 @@ app.post('/join', requireAuth, async (req, res) => {
     if(present && (!process.env.DASHBOARD_PASSWORD || !process.env.NORA_API_KEY || req.body.mode!=='conversation' ||
       !require('./src/middleware/auth').verifyOperatorToken(req.headers['x-nora-operator-token'])))return res.sendStatus(403);
     const result=await startMeetingJoin({ meeting_url, host: publicHost(req.get('host')), direct: req.body.mode === 'conversation' });
+    if(process.env.NORA_API_KEY && req.body.evaluation==='test')
+      await collaboration.quality.markTest(result.bot_id).catch(()=>console.warn('Test call classification failed'));
     if(present)result.screen_url=meetingScreens.presenter(result.bot_id);
     res.set('Cache-Control','no-store').json(result);
   } catch (err) {
@@ -1291,6 +1293,7 @@ const collaboration = createCollaboration({ app, db, getGoogleAccessToken, loadC
   renewalAccess: { approved:isFinancialApproved, mark:markThreadJoined },
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
+  readReceipt:async(row,signal)=>require('./src/surfaces/slack/web-api').readReceipt(row,await getNoraBotUserId({signal}),signal),
   post: postScopedSlack, statusReceipt: (origin, ts, kind='meeting_status') => auditScopedReceipt(origin, {ok:true,ts}, kind), engage: shouldEngageInThread,
   reviewFeedback:async (event,source,allowed)=>feedback.direct({source,allowed,channel:event.channel,user:event.user,
     thread:event.thread_ts,ts:event.ts,bot:noraBotUserId,identity:await getSlackUserIdentity(event.user,{signal:AbortSignal.timeout(1200)}),
@@ -2987,8 +2990,14 @@ function verifySlackRequest(req) {
     signingSecret: process.env.SLACK_SIGNING_SECRET, now: new Date() });
 }
 
-const capabilities = (factsOnly=false) => require('./src/surfaces/slack/capabilities').slackCapabilities({
-  teamwork:teamworkEnabled() ? TEAMWORK_TOOLS : [],calendar:staffScheduling,video:privateVideo,filing:slackPdfFiling},factsOnly);
+const capabilities = (factsOnly=false) => {
+  const google=process.env.GOOGLE_OAUTH_CLIENT_ID && process.env.GOOGLE_OAUTH_CLIENT_SECRET &&
+    (process.env.MCP_CREDENTIALS_ENCRYPTION_KEY || process.env.NORA_API_KEY);
+  return require('./src/surfaces/slack/capabilities').slackCapabilities({
+    teamwork:teamworkEnabled() ? TEAMWORK_TOOLS : [],timeBilling,calendar:google && staffScheduling,
+    video:process.env.OPENAI_API_KEY && privateVideo,filing:google && slackPdfFiling,
+    knowledge:process.env.NORA_KNOWLEDGE_ENABLED==='1',browser:trainingBrowser},factsOnly);
+};
 const feedback = require('./src/surfaces/slack/self-review').feedbackService({
   historyRows:db.listSlackConversationAudit,financial:containsFinancialContent,capabilities});
 const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
@@ -4183,6 +4192,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     let firedTools = [];
     let actionExecutionIds = [];
     const taskResults = new Map();
+    let interruptedTools=false;
     // Enrichment shares the end-to-end budget with the answer, so a slow identity lookup, thread
     // read, or prompt build could leave the model a single millisecond. The tool loop turns that
     // into an empty response with no error, which reads downstream as "the model said nothing."
@@ -4221,6 +4231,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       } else if (toolDefs.length) {
         console.warn('Slack reply with tools/MCP failed; retrying without them:', err.response?.data?.error?.message || err.message);
         delete reqBody.tools;
+        interruptedTools=true;
+        reqBody.system=cachedSystem(slackStable,tail+'\nThe tool-enabled attempt was interrupted. There is no verified outcome. Never infer a missing capability, denial or successful change. If work was requested, identify the unverified step and suggest a read-back before any repeat. Do not promise a later update.');
         // Drop any partial tool turns the loop appended so the retry is a clean (copied) slate.
         reqBody.messages = newsMessages.slice();
         // The connector failure already cost most of the budget. Guarantee the tool-free retry a
@@ -4436,7 +4448,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       handling_status: 'delivered', response_kind: 'message', response_text: reply,
       metadata: {quality:{...require('./src/runtime/interaction-quality').signals(text,reply),...decision.signals,
         blockedClaim:finalActionClaimGuard.disposition === 'blocked', verifiedTasks:verifiedTasks.length,
-        unverifiedTasks:taskResults.size>verifiedTasks.length,toolFailure:actionExecutionRecords.some(r=>r.status==='failed')}},
+        unverifiedTasks:taskResults.size>verifiedTasks.length,interruptedTools,toolFailure:actionExecutionRecords.some(r=>r.status==='failed')}},
       response_slack_timestamps: postedSlackTimestamps, user_name: requesterName, responded: true,
     });
 
