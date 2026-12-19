@@ -147,7 +147,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     pmReceipt:(origin,ts)=>statusReceipt?.(origin,ts,'pm_reply'),
     meetings,authorized,calendar:sessions.calendarTools(getGoogleAccessToken,loadCalendarState,axios,store)});
   require('../routes/pm')(app,pm);
-  const activity=github&&require('./brain/github-answers').githubAnswers({github,access,policy:githubPolicy,semantic,briefs:agency,financial});
+  const activity=github&&require('./brain/github-answers').githubAnswers({github,access,history,policy:githubPolicy,semantic,briefs:agency,financial});
   const briefs = require('./brain/agency-delivery').agencyDelivery({github:activity,semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
   const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, reviewFeedback, financial,
@@ -232,7 +232,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
             current:roster(),scope:scopeNow(),meeting:m,bot,store,access
           }),automatic?AbortSignal.any([options.signal,AbortSignal.timeout(8000)]):options.signal);
         // Missing optional evidence must not turn a routine brief into an access error.
-        if(!automatic || result.sources.length)return result;
+        if(result.sources.length || !(automatic || priorTurn?.combined && activity.continuation(options.decision,priorTurn)))return result;
       }
       if (!agencyRoom() || options.appraisal?.organization) return scopedAnswer();
       const intent=briefIntent(options.decision,priorTurn);

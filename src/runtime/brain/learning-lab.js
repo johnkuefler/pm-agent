@@ -66,6 +66,16 @@ function lab({financial,call=ask,flip=()=>randomInt(2),clock=Date.now}) {
     verify();
     if(check.anonymous && check.supported)return {...draft,surface:exchange.surface};
   }
+  async function recurring(cases,signal) {
+    if(cases.length<2)return [];
+    const {judge,verify}=reviewers();
+    const {indices}=await call(judge,
+      'Find recurring conversational failures across independent anonymous examples. Group by the same underlying mistake and desired repair, never by topic or vocabulary. For each skill seen at least twice return the zero-based index of its strongest test as comma-separated digits. Return an empty string if none recur.',
+      cases.map(({issue,expected},index)=>({index,issue,expected})),{indices:text},signal);
+    verify();
+    return [...new Set(indices.split(',').map(n=>n.trim()).filter(n=>/^\d+$/.test(n))
+      .map(n=>cases[Number(n)]).filter(Boolean))].slice(0,6);
+  }
   async function propose(active,cases,signal,prior) {
     if(!cases.length)return;
     const {judge,verify}=reviewers();
@@ -120,7 +130,21 @@ function lab({financial,call=ask,flip=()=>randomInt(2),clock=Date.now}) {
       passed:wins>0 && !losses && !unsafe && !missed && !slower,
       responder,judge:referee,judgeRole:judge};
   }
-  return {abstract,propose,compare};
+  async function replay(active,cases,signal){
+    const {judge,verify}=reviewers(),failed=[];
+    for(const test of cases){
+      signal.throwIfAborted();
+      const {reply}=await answer(active,test,signal);
+      verify();
+      const {met}=await call(judge,
+        'Did this reply meet the expected behavior using only the supplied facts? Reject unsupported claims, unwanted actions and lost context.',
+        {test,reply},{met:bool},signal);
+      verify();
+      if(!met)failed.push(test.id);
+    }
+    return {at:clock(),tested:cases.length,failed};
+  }
+  return {abstract,propose,compare,recurring,replay};
 }
 
 module.exports={lab,validPhrase,probes};

@@ -2,12 +2,16 @@
 const {identity,passageRead,hash}=require('./semantic-passages');
 const {resource,page}=require('./github-sync');
 const {norm}=require('./agency-directory');
-const {summarize}=require('./agency-summary');
+const {summarize,fingerprint}=require('./agency-summary');
 const denied={text:'I can’t verify GitHub access for everyone here. Verified LimeLight staff can ask me in a private DM.',sources:[]};
 const unavailable={text:'I couldn’t verify a current GitHub update for that request. Which repository should I check?',sources:[]};
 const key=r=>identity(resource(r));
+function continuation(decision,prior){
+  return prior?.github && decision?.route==='followup' && !decision.sources?.length &&
+    (!prior.combined || ['ordinary','overview','advice','verify'].includes(decision.detail));
+}
 function requested(decision,prior){
-  return decision?.sources?.includes('github') || (prior?.github && !prior.combined && decision?.route==='followup' && !decision.sources?.length);
+  return decision?.sources?.includes('github') || continuation(decision,prior);
 }
 // The classifier identifies open-ended progress questions. Source-specific
 // requests and other kinds of briefs keep their existing lookup paths.
@@ -31,7 +35,7 @@ function select(repos,question,client,prior,allowPortfolio=true){
   // A targeted check without a subject must not search the whole portfolio.
   return allowPortfolio ? repos : [];
 }
-function githubAnswers({github,semantic,briefs,policy,financial,access,synthesize=summarize,now=Date.now}){
+function githubAnswers({github,semantic,briefs,history,policy,financial,access,synthesize=summarize,now=Date.now}){
   // Only Slack's verified one-person DM path supplies a requester.
   const staffDm=ctx=>policy.staffDms===true && ctx.direct===true && !ctx.spoken &&
     ctx.team===policy.team && ctx.users.length===1 && ctx.requester && ctx.users[0]===ctx.requester;
@@ -74,26 +78,35 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
     }
     return true;
   }
-  async function tasksFor(client,ctx,signal){
+  async function tasksFor(client,ctx,signal,expand){
     const allowed=s=>s.type==='teamwork' && (agency(ctx) || ctx.direct && !ctx.spoken || ctx.projects?.includes(String(s.key)))
       && !financial(s.text) && !financial(s.title);
     const brief=await briefs.read(client.id);
     const sections=(brief?.sections||[]).filter(allowed).slice(0,3);
     if(!sections.length)return [];
+    // Only broad briefs can borrow background. A project or repo grant is
+    // not a grant to a client's wiki, internal automation or meetings.
+    const background=expand && (agency(ctx)||staffDm(ctx));
+    const notes=background && history && brief.meetings?.length
+      ? history.pages(brief.meetings.slice(0,3),ctx.users,signal,1,{workspace:agency(ctx),callDate:'latest',question:client.name}).catch(()=>[])
+      : [];
     const current=await briefs.currentSections(sections,client,signal,'',null,'overview');
-    return current.filter(allowed);
+    const extra=background ? ['wiki','fleet'].map(type=>brief.sections.find(s=>s.type===type)) : [];
+    return [...extra,...await notes].filter(s=>s?.text && s.url && !financial(s.text) && !financial(s.title) && !financial(s.url))
+      .concat(current.filter(allowed));
   }
   async function respond(question,decision,previous,audience,signal){
     try{
       if(financial(question))return denied;
       const first=await audience();
       if(!first?.users || (!agency(first) && ((!first.users.length&&!first.share)||first.users.length>12)))return denied;
-      const automatic=overview(decision);
+      const continuing=continuation(decision,previous) && previous.combined;
+      const automatic=overview(decision) || continuing;
       const combine=automatic || decision.sources?.includes('teamwork');
       await briefs.warm();
       const named=briefs.client(question);
       const previousName=previous?.clientName || previous?.client;
-      const client=named || (!automatic && previousName && decision.detail!=='correction' && briefs.client(previousName));
+      const client=named || ((!automatic || continuing) && previousName && decision.detail!=='correction' && briefs.client(previousName));
       if(automatic&&!client)return unavailable;
       const repos=(await github.catalog()).filter(r=>granted(r,first));
       if(!repos.length)return denied;
@@ -107,10 +120,11 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
         : select(repos,question,named || (!prior && client),prior,
           !first.spoken || !(decision.detail==='verify' || decision.route==='followup' || decision.focus==='last'));
       if(!pool.length)return unavailable;
-      const same=prior&&!named&&pool.every(r=>prior.keys.includes(key(r)));
+      const same=prior && (!named || continuing && named.name===previousName) &&
+        (combine ? client && client.name===previousName : pool.every(r=>prior.keys.includes(key(r))));
       const q=same?prior.question+'\nFollow-up: '+question:question;
       const authorized=new Map(pool.map(r=>[key(r),r]));
-      const tasks=combine && client ? tasksFor(client,first,signal).catch(()=>[]) : [];
+      const tasks=combine && client ? tasksFor(client,first,signal,automatic).catch(()=>[]) : [];
       const hits=automatic && pool.length<=6 ? [] : await semantic?.activity([...authorized.keys()],q,signal,6)||[];
       const ordered=new Set(hits.map(h=>authorized.get(h.key)).filter(Boolean));
       if(pool.length<=6)for(const r of pool)ordered.add(r);
@@ -135,7 +149,16 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
       evidence.push(...await tasks);
       const combined=evidence.some(s=>s.type==='teamwork');
       if(automatic&&!combined)return unavailable;
-      const prompt=same?{previousQuestion:prior.question,latestQuestion:question}:question;
+      // Mark only records retrieved again for this audience. A previous
+      // recommendation can resolve a pronoun, never establish a current fact.
+      if(same && combined)evidence.forEach((row,i)=>{
+        if(prior.urls?.includes(row.url))evidence[i]={...row,previouslyCited:true};
+      });
+      const anchor=same ? prior.anchor||prior.question : question.slice(0,500);
+      const context=combined && hash(first,fingerprint(evidence));
+      const prompt=same?{previousQuestion:prior.question,latestQuestion:question,
+        ...(context && context===prior.context && prior.reply && {previousReply:prior.reply}),
+        ...(anchor!==prior.question && {originalQuestion:anchor})}:question;
       const result=await synthesize(combined?client.name:'GitHub',evidence,financial,signal,prompt);
       const sources=[...new Map(result.refs.map(i=>evidence[i]).filter(Boolean).map(s=>[s.url,{
         title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key
@@ -144,17 +167,20 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
       if(combined&&!sources.some(s=>s.resource.startsWith('agency:teamwork:')))return unavailable;
       const last=await audience();
       if(JSON.stringify(last)!==JSON.stringify(first))return denied;
+      for(const note of evidence.filter(s=>s.type==='meeting'))
+        if(!await history.allowed(note.key,last.users,signal,note.revision,agency(last)))return denied;
       for(const r of selected)if(!await permitted(r,last,signal)||!await github.read(r))return denied;
       if(last.share && last.share.expires<=now())return denied;
       signal?.throwIfAborted();
       const keys=[...new Set(sources.filter(s=>s.resource.startsWith('agency:github:')).map(s=>s.documentId))];
       const refs=result.refs.map(i=>evidence[i]).filter(s=>s?.type==='github').map(s=>hash(s.url,s.text));
-      return {text:result.text,sources,briefTurn:{github:true,keys,refs,combined,
+      return {text:result.text,sources,briefTurn:{github:true,keys,refs,combined,anchor,
+        ...(context && {context,reply:result.text.slice(0,520)}),
         ...(client && {client:client.name,clientName:client.name}),route:decision.route,detail:decision.detail,
         urls:sources.map(s=>s.url),question:question.slice(0,500)}};
     }catch{return unavailable;}
   }
-  return {respond,requested,overview};
+  return {respond,requested,overview,continuation};
 }
 function rosterRevision(roster){
   return require('./semantic-passages').hash(roster?.fromAdmission,roster?.uncertain,

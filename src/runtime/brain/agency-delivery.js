@@ -137,7 +137,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
     // Colloquial overviews use the same evidence rules as the hourly snapshot.
     // A recent-task sample cannot establish the client's next deadline or release date.
-    const overview=!hist && !target && !due && detail==='overview';
+    const overview=!hist && !target && !due && detail==='overview' && !options.continuing;
     const canReuse=overview && fingerprint(evidence)===brief.hash && brief.summary &&
       !inferredTiming(brief.summary.text) && !ranksDeadline(brief.summary.text) && !claimsSampleTotal(brief.summary.text) && brief.summary;
     let summary, taskRefs;
@@ -200,6 +200,9 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         if(summary)timing.prepared=true;
       }
       signal?.throwIfAborted();
+      // The short question alone can omit the entire decision under discussion.
+      if(!hist && !citing && options.continuing && prior?.question)
+        q={latestQuestion:q,previousQuestion:prior.question};
       summary ||= await synthesize(client.name,evidence,financial,signal,q);
       if(timing)Object.assign(timing,{readMs:start-readStart,answerMs:Date.now()-start});
     }
@@ -283,7 +286,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
             const users=shared ? (direct?[origin.user]:[]) : await access.slackAudience(origin,botId());
             return {team:origin.team,direct,requester:origin.user,channel:origin.channel,workspace:shared,users};
           },AbortSignal.timeout(automatic?9000:26000));
-          if(!automatic || result.sources.length){
+          if(result.sources.length || !(automatic || prior?.combined && github.continuation?.(decision,prior))){
             const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
             const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
             deliveryStarted=true;
