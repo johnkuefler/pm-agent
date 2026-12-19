@@ -83,6 +83,20 @@ test('a visual verification request can select a single approved record service 
   await assert.rejects(run('arbitrary'));
 });
 
+test('a new screen comparison preserves the subject without inheriting a prior query or permitting extra actions',async()=>{
+  const run=(turn,basis='external')=>judge({apiKey:'test',voice:true,
+    dialogue:{group:true,context:{sharing:true},recentIssues:[]},post:async()=>reply({basis,turn})});
+  const turn={read:'teamwork',visibleSubject:'Test plan'};
+  const result=await run(turn);
+  assert.deepEqual(result.sources,['teamwork']);
+  assert.equal(result.focus,'current');
+  assert.equal(result.visibleSubject,'Test plan');
+  assert.equal((await run(turn,'presentation')).screen,'visible');
+  await assert.rejects(run({...turn,read:'other'}));
+  await assert.rejects(run({...turn,action:'write'}));
+  await assert.rejects(run(turn,'conversation'));
+});
+
 test('group voice shortcuts are closed labels, never an alternate source of instructions or permissions',async()=>{
   const run=value=>judge({apiKey:'test',voice:true,dialogue:{group:true,recentIssues:[]},post:async()=>reply(value)});
   const invited=await run({turn:'invite'});

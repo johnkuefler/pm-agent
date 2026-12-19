@@ -204,7 +204,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // The classifier has already established a complete question or a
     // follow-up anchored to this audience. Playback still waits for the floor.
     const sharedRead=!local && decision.route!=='roundup';
-    const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup' || decision.route==='history') ||
+    const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup' || decision.route==='history' ||
+      (decision.detail==='verify' && decision.sources?.length)) ||
       checkWords);
     const directOnly=!directed && (!local || checkWords);
     clearTimeout(timer);
@@ -450,15 +451,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         if (systems.length) sourceCue='Verified sources for this answer: '+systems.join(', ')+'.';
         if (sourceCue && !result.briefTurn) append('session.thinking.append',sourceCue);
       }
-      // When the provider is already waiting for checked wording, deliver
-      // it directly. Asking it to compose another response adds a second
-      // pause and can change what the evidence actually established.
-      const readyLine=notified && dictate && !progressSpoken && !hasReply(revision) && !result.sourceMismatch;
-      if (!readyLine && !isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
+      if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
-      say(spoken,readyLine || isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
+      say(spoken,isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
       if(sourceCue && result.briefTurn && current()){

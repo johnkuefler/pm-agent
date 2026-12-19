@@ -303,6 +303,20 @@ test('already spoken or unrelated group replies stay out of the fallback',async 
   assert.equal(state.lines.length,0);
 });
 
+test('an explicit verification starts without a second caption wait and shares the read with the voice provider',async t=>{
+  const {state,input,bridge}=room(t);
+  state.grant=true;
+  state.direct=false;
+  input('Could you double check that in the repository?');
+  state.decision={route:'knowledge',move:'work',focus:'last',detail:'verify',sources:['github'],directed:true};
+  bridge.classified(state.decision);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(state.reads.length,1);
+  await bridge.delegate({delegation:{id:'late',target:'client'}});
+  assert.equal(state.reads.length,1);
+});
+
 test('only a directed group follow-up can recover a missed source request, once within scope',async t=>{
   const {input,bridge,state,decide}=room(t);
   state.direct=false;
@@ -470,7 +484,7 @@ for(const move of ['work','chat'])for(const answered of [false,true])test('gener
   assert.equal(bridge.waitingForLine(),false);
 });
 
-test('a provider waiting for a checked lookup gets one complete line without a second composition',async t=>{
+test('a provider waiting for a checked lookup gets one complete line without restarting speech',async t=>{
   const heard=[];
   const {state,input,bridge}=room(t,(text,id)=>heard.push([text,id]),async()=>state.decision);
   state.grant=true;
@@ -478,9 +492,9 @@ test('a provider waiting for a checked lookup gets one complete line without a s
   input('Who signs off?');
   await bridge.delegate({delegation:{target:'client',id:'request'}});
   await bridge.delegate({delegation:{target:'client',id:'duplicate'}});
-  assert.deepEqual(heard,[['Document answer.','request']]);
+  assert.deepEqual(heard,[]);
   assert.equal(state.reads.length,1);
-  assert.deepEqual(state.lines,[]);
+  assert.deepEqual(state.lines,['Document answer.']);
 });
 
 test('automatic document responses do not force a restart and discussion cannot replay after access changes',async t=>{
