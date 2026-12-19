@@ -139,6 +139,31 @@ test('a delegation resolves the final caption once after two obsolete partial ca
   assert.deepEqual(calls,['What','What did we','What did we see on the last call?']);
 });
 
+for(const mode of ['early delegation','late delegation','group','continued speech'])test('last stable caption shares the final check: '+mode,async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {move:'work',focus:'current',initiative:false,event:'routine',issueIndex:-1,route:'history'};
+  },{acoustic:true,captionMs:120,group:()=>mode==='group',now:Date.now});
+  t.after(f.reset);
+  f.resume(true);f.fragment('What');f.pause(true);t.mock.timers.tick(500);
+  f.fragment(' did',0);t.mock.timers.tick(500);
+  f.fragment(' we',0);t.mock.timers.tick(280);
+  f.fragment(' see?',0);t.mock.timers.tick(350);
+  assert.equal(calls.length,2);
+  if(mode==='early delegation')await f.resolve();
+  if(mode==='continued speech')f.resume(false);
+  t.mock.timers.tick(500);
+  if(['group','continued speech'].includes(mode)){
+    assert.equal(calls.length,2);
+    return;
+  }
+  assert.equal(calls.length,3);
+  assert.equal((await f.resolve()).route,'history');
+  assert.deepEqual(calls,['What','What did','What did we see?']);
+});
+
 test('rolling captions leave room for repeated questions and a short follow-up',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];
