@@ -162,7 +162,9 @@ function createGptLiveMeetingRelay({
     const permitted = () => !access || (access.valid() && access.scopeNow()?.revision === initialRevision);
     const current = () => client.readyState === WebSocket.OPEN && session.voiceClientWs === client && !session.muted && permitted();
     const audience = session.discussionAudience;
-    const discussionHere=()=>liveDiscussion(session,financial,access?.allowTranscript,!!access?.scopeNow()?.workspace);
+    let unseenShare='';
+    const discussionHere=()=>[liveDiscussion(session,financial,access?.allowTranscript,!!access?.scopeNow()?.workspace),
+      unseenShare].filter(Boolean).join('\n');
     const canCatchUp = () => current() && audience === session.discussionAudience && (!access || access.scopeNow());
     let catchUpUntil, seedLength;
     function lateTranscript(row) {
@@ -213,7 +215,14 @@ function createGptLiveMeetingRelay({
         };
         check();
       },
-      starting(){background('Zoom has signaled a share. The picture is still arriving. If asked before video arrives, say it is connecting. Never guess what is shown.');},
+      starting(){
+        unseenShare='';
+        background('Zoom has signaled a share. The picture is still arriving. If asked before video arrives, say it is connecting. Never guess what is shown.');
+      },
+      unseen(){
+        unseenShare='The most recent Zoom share ended without a picture. Its contents are unknown. Never substitute an older slide or another call for that share. If asked about it, ask to see it again.';
+        background(unseenShare);
+      },
       check:()=>bridge?.recentCheck?.(),
       record(share,at,text){
         if(!recordScreen || !current() || session.sharedWindow!==share || session.muted ||
@@ -289,7 +298,8 @@ function createGptLiveMeetingRelay({
         if(!group() && !session.sharedWindow)bridge?.prepare?.(input.signal);
         const context={...(bridge ? bridge.context?.() : captions.recentReply(financial))};
         if(canCatchUp()){
-          if(!session.sharedWindow && session.recentScreens?.length)context.earlierScreenHere=session.recentScreens.at(-1).text;
+          if(!session.sharedWindow && unseenShare)context.earlierScreenHere=unseenShare;
+          else if(!session.sharedWindow && session.recentScreens?.length)context.earlierScreenHere=session.recentScreens.at(-1).text;
           // An answer to a teammate can itself end with a question.
           // Restore the addressee without borrowing a private conversation.
           context.recentSpeakers=(session.transcript||[]).slice(-12)
