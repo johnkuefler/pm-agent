@@ -5,6 +5,7 @@ const {voiceKeys,scopedKeys}=require('./reply-checks');
 const hour = 3600000;
 const historyKey = keyFor('quality','hours');
 const audioKeys = ['onsetSamples','onsetFast','lookupSubmissions','lookupAudio',
+  'conversationFast','lookupStarts','lookupFast','sharesSeen','sharesUnseen',
   'ordinaryTurns','ordinaryFast','invitedTurns','missedInvites','screenRequests','screenCues','screenConflicts',
   'visualRated','visualMismatch','screenExpired'];
 const time = value => value == null ? NaN : new Date(value).getTime();
@@ -103,6 +104,8 @@ function measure(rows, jobs, lookups, voice, at, spoken=[]) {
   for (const v of voice) {
     const add = record(v.at ?? v.expires-24*hour);
     if (Number.isSafeInteger(v.onsetSamples)) add('trackedTurns',count(v.turns));
+    // Older sessions recorded only the two-second target.
+    if (Number.isSafeInteger(v.conversationFast)) add('conversationStarts',count(v.ordinaryTurns));
     for (const k of ['turns','quietTurns','yields',...audioKeys,...voiceKeys]) add(k,count(v[k]));
   }
   for (const l of lookups) {

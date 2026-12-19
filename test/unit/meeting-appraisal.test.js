@@ -76,6 +76,24 @@ test('stale, revoked, malformed and failed appraisals do not steer speech', asyn
   assert.deepEqual(f.cues, []);
 });
 
+test('latency of rolling speech captions does not trigger a preview of an incomplete question',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(async({turn})=>{calls.push(turn);return {event:'routine',issueIndex:-1};},
+    {acoustic:true,captionMs:120,group:()=>false,now:Date.now});
+  t.after(f.reset);
+  f.resume(true);f.fragment('What did');
+  f.pause(false,3000);t.mock.timers.tick(400);
+  assert.deepEqual(calls,[]);
+  f.hear({start_ms:2100,end_ms:2960,delta:' the slide say'});
+  t.mock.timers.tick(120);
+  assert.deepEqual(calls,['What did the slide say']);
+  f.resume(true);f.fragment('Next question');
+  f.pause(false,9000);t.mock.timers.tick(300);
+  f.pause(true);t.mock.timers.tick(1);
+  assert.equal(calls.at(-1),'Next question');
+});
+
 test('stable solo captions start at the first pause and late words supersede them',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];

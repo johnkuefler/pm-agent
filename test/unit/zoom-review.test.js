@@ -114,6 +114,19 @@ function fixture(t,transcript,review) {
   return {states,doc,q,db,run:async()=>{clock+=300000;await q.tick();return states.get(reportKey);}};
 }
 
+test('only measured gaps reach the transcript and anonymous timing counts',async t=>{
+  const transcript=[row(0,'First',false,{end_seconds:1}),row(4.25,'Answer',true),
+    row(6,'Next'),row(7,'Answer',true)];
+  const f=fixture(t,transcript,async()=>({completed:'yes'}));
+  const d=(await f.run()).evaluation.daily;
+  assert.equal(d.zoomTimed,1);
+  assert.equal(d.zoomLongGap,1);
+  const {replyReviews}=await f.q.annotate(f.doc);
+  assert.equal(replyReviews[0].gapMs,3250);
+  assert.equal(replyReviews[1].gapMs,undefined);
+  assert.doesNotMatch(JSON.stringify([...f.states]),/First|Next|Private Guest/);
+});
+
 test('Zoom flags reach the original transcript and only anonymous totals reach the rolling report',async t=>{
   const calls=[];
   const f=fixture(t,sample,async p=>{

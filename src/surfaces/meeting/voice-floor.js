@@ -115,6 +115,10 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       if(!lookupPending){
         stats.ordinaryTurns=(stats.ordinaryTurns||0)+1;
         if(onsetMs<2000)stats.ordinaryFast=(stats.ordinaryFast||0)+1;
+        if(onsetMs<1500)stats.conversationFast=(stats.conversationFast||0)+1;
+      }else{
+        stats.lookupStarts=(stats.lookupStarts||0)+1;
+        if(onsetMs<3000)stats.lookupFast=(stats.lookupFast||0)+1;
       }
       if (onsetMs < 1500) stats.onsetFast++;
       // The first audio may precede the lookup, for example an acknowledgment.
@@ -174,7 +178,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       const original=invitation;
       invitation=null;
       if (!silent && !holding && original===appraisal?.() && !waitingForLine?.() && !lookupPending)
-        recoverInvitation?.();
+        recoverInvitation?.(original);
     }
     // A provider can finish a withheld utterance and ignore the checked
     // response. Only retry on a live silent input stream before any playback.
@@ -184,7 +188,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
       lookupPending.recover=null;
       recover();
     }
-    if (holding && !paused && quietMs>=180) {paused=1;pause?.(false);}
+    if (holding && !paused && quietMs>=180) {paused=1;pause?.(false,inputMs-quietMs);}
     if (voiced && playing()) {
       stats.yields++;
       send({ type: 'nora.yield' });
