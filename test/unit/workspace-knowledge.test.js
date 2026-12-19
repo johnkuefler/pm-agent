@@ -30,7 +30,7 @@ test('workspace answers are independent of Zoom roster, Slack destination and pr
   }
 });
 
-for(const change of ['none','record','excerpt','question','cancel','withdraw','failure'])
+for(const change of ['none','punctuation','record','excerpt','question','cancel','withdraw','failure'])
   test('spoken draft reopens the cited meeting before reuse: '+change,async()=>{
     const page={type:'meeting',key:'one',revision:'a',title:'Review',text:'original',
       url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/one'};
@@ -48,7 +48,7 @@ for(const change of ['none','record','excerpt','question','cancel','withdraw','f
     const client={id:'meetings',name:'My meetings'};
     const first=await service.respond(prior.question,client,audience,undefined,null,{route:'history',spoken:true});
     const controller=new AbortController();
-    const historyDraft=first.prepareHistory('Why?',controller.signal);
+    const historyDraft=first.prepareHistory(change==='punctuation'?'Why':'Why?',controller.signal);
     await historyDraft.result;
     assert.equal(reads,1);
     assert.equal(checks,1);
@@ -60,8 +60,9 @@ for(const change of ['none','record','excerpt','question','cancel','withdraw','f
     assert.equal(reads,2);
     assert.equal(checks,2);
     if(change==='withdraw')return assert.deepEqual(result.sources,[]);
-    assert.equal(result.text,change==='none'?'Answer 2':'Answer 3');
-    assert.equal(Boolean(result.timing.prepared),change==='none');
+    const reused=change==='none'||change==='punctuation';
+    assert.equal(result.text,reused?'Answer 2':'Answer 3');
+    assert.equal(Boolean(result.timing.prepared),reused);
   });
 
 test('a follow-up remains grounded in the cited meeting even when another call ranks higher',async()=>{

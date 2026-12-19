@@ -409,7 +409,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       say(spoken,isDiscussion || result.timing?.readback);
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
-      if(sourceCue && result.briefTurn && current())append('session.thinking.append',sourceCue);
+      if(sourceCue && result.briefTurn && current()){
+        const continuity=result.briefTurn.route==='history' ?
+          ' Keep this meeting in focus for short follow-up questions. Use only the verified reason or delegate for more evidence. A new statement about this call is an update, not a lookup.' : '';
+        append('session.thinking.append',sourceCue+continuity);
+      }
       submitted = true;
       delivery.submitted = true;
       prepareHistory=result.prepareHistory;
