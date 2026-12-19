@@ -39,12 +39,12 @@ function room(t,dictate,resolve){
   return {state,bridge,input,native,tick,decide};
 }
 
-for(const change of ['none','revoked','scope','mute','withheld'])test('checked screen speech and deferred source continuity: '+change,async t=>{
+for(const change of ['none','revoked','scope','mute','withheld','group','expired','mismatch'])test('checked screen speech and deferred source continuity: '+change,async t=>{
   const dictated=[];
   const {state,input,bridge,decide}=room(t,text=>dictated.push(text));
   state.grant=true;
   state.answer={text:'The screen showed 47.',sources:[{resource:'agency:meeting:one',documentId:'one'}],
-    timing:{readback:true},briefTurn:{route:'history',urls:['one']}};
+    sourceMismatch:change==='mismatch',timing:{readback:true},briefTurn:{route:'history',urls:['one']}};
   input('What was on the slide?');
   const request=decide('history');
   if(change==='withheld')bridge.waitingForLine(true);
@@ -56,8 +56,11 @@ for(const change of ['none','revoked','scope','mute','withheld'])test('checked s
   if(change==='revoked')state.grant=false;
   if(change==='scope')state.revision='B';
   if(change==='mute')bridge.cancel();
+  if(change==='group')state.direct=false;
+  if(change==='expired')t.mock.timers.tick(61000);
   bridge.resume();bridge.resume();
-  assert.equal(cues().length,['none','withheld'].includes(change)?1:0);
+  assert.equal(cues().length,['revoked','scope','mute'].includes(change)?0:1);
+  assert.equal(cues().some(e=>e.content.includes('server-verified fact')),['none','withheld'].includes(change));
 });
 
 test('a new update after a cited call does not trigger a blind read on appraisal timeout',async t=>{
