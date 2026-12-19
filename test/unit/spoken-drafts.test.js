@@ -303,6 +303,21 @@ test('already spoken or unrelated group replies stay out of the fallback',async 
   assert.equal(state.lines.length,0);
 });
 
+test('only a directed group follow-up can recover a missed source request, once within scope',async t=>{
+  const {input,bridge,state,decide}=room(t);
+  state.direct=false;
+  const request={sources:['github'],directed:true};
+  input('Can you verify this?');await decide('followup','work',request);
+  assert.equal(state.reads.length,0);
+  state.grant=true;
+  input('Could you check that?');await decide('knowledge','work',{...request,directed:false});
+  assert.equal(state.reads.length,0);
+  input('Would you double check that?');await decide('followup','work',request);
+  await bridge.delegate({delegation:{target:'client',id:'late'}});
+  assert.equal(state.reads.length,1);
+  assert.equal(state.lines.length,1);
+});
+
 test('actual document questions still open the authorized source after a draft',async t=>{
   const {input,state,decide}=room(t);
   state.grant=true;

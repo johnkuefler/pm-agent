@@ -65,6 +65,19 @@ for(const [name,value] of Object.entries({
 }))test('rejects '+name,async()=>{
   await assert.rejects(judge({apiKey:'test',dialogue:{},post:async()=>reply(value)}));
 });
+test('a visual verification request can select a single approved record service without replacing the subject',async()=>{
+  const run=(turn,sharing=true)=>judge({apiKey:'test',voice:true,
+    dialogue:{group:true,recentIssues:[],context:{sharing}},post:async()=>reply({turn})});
+  const check=await run('github');
+  assert.equal(check.route,'knowledge');
+  assert.equal(check.directed,true);
+  assert.equal(check.focus,'last');
+  assert.deepEqual(check.sources,['github']);
+  assert.deepEqual((await run('visible')).sources,[]);
+  await assert.rejects(run('github',false));
+  await assert.rejects(run('arbitrary'));
+});
+
 test('group voice shortcuts are closed labels, never an alternate source of instructions or permissions',async()=>{
   const run=value=>judge({apiKey:'test',voice:true,dialogue:{group:true,recentIssues:[]},post:async()=>reply(value)});
   const invited=await run({turn:'invite'});
@@ -72,6 +85,13 @@ test('group voice shortcuts are closed labels, never an alternate source of inst
   assert.equal(invited.move,'chat');
   assert.deepEqual(invited.sources,[]);
   assert.equal((await run({turn:'aside'})).move,'pause');
+  assert.equal((await run({turn:'aside'})).mute,undefined);
+  assert.equal((await run({turn:'quiet_minute'})).mute,true);
+  const discussion=await run({turn:'discussion'});
+  assert.equal(discussion.invited,true);
+  assert.equal(discussion.route,'this_meeting');
+  assert.deepEqual(discussion.sources,[]);
+  await assert.rejects(run({turn:'quiet_minute',seconds:900}));
   const work={event:'routine',move:'work',focus:'current',initiative:false,issueIndex:-1,route:'brief',sources:[],detail:'overview'};
   assert.deepEqual(await run({turn:work}),work);
   for(const invalid of [{turn:'invite',extra:true},{turn:'ignore'},{turn:{...work,invited:true}},{turn:{...work,issueIndex:1}}])

@@ -182,6 +182,29 @@ for(const mode of ['early delegation','late delegation','group','continued speec
   assert.deepEqual(calls,['What','What did','What did we see?']);
 });
 
+test('a late group addressee and screen request can replace two incomplete captions once',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {event:'routine',issueIndex:-1,move:'work',initiative:false,focus:'current',screen:'watch'};
+  },{acoustic:true,group:()=>true,captionMs:120,now:Date.now});
+  t.after(f.reset);
+  f.resume(true);
+  f.fragment('Nora');f.pause(false,4300);f.pause(true);
+  t.mock.timers.tick(450);
+  assert.equal(calls.length,0);
+  t.mock.timers.tick(50);
+  f.fragment(' could you tell me',0);t.mock.timers.tick(500);
+  f.fragment(' when it changes?',0);t.mock.timers.tick(500);
+  const decision=await f.resolve();
+  assert.equal(calls.length,3);
+  assert.equal(calls.at(-1),'Nora could you tell me when it changes?');
+  assert.equal(decision.screen,'watch');
+  f.resume(true);
+  assert.equal(f.decision(),null);
+});
+
 test('rolling captions leave room for repeated questions and a short follow-up',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];
