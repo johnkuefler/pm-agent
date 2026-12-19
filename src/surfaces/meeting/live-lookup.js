@@ -357,7 +357,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // not interrupt it just to rediscover the same verified observation.
     const recheck=automatic && historical && decision.callDate && decision.readback && hasReply(revision) &&
       relevant.find(h=>h.readback && h.briefTurn?.callDate===decision.callDate);
-    delivery.waiting=!recheck && (!!isDiscussion || historical);
+    // A confirmed lookup owns the response even when the appraiser won
+    // the race. Don't also cue a native answer at the end of the turn.
+    delivery.waiting=!recheck && (!!isDiscussion || historical || route==='knowledge');
     const dateAnswer = route==='local_date' && require('../../lib/scheduling').agencyDateLabel();
     const continuing=prior?.roundup && (route==='followup' || ['verify','citation','another'].includes(decision?.detail));
     const update=!isDiscussion && (route==='roundup' || (continuing && (decision.detail==='citation' || !decision.sources?.length)));
@@ -376,7 +378,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // control packet immediately in front of the result delays first audio.
     if(compose)append('session.thinking.append',
       'Wait silently for dictation. Read exactly the complete supplied text. Stop at its end. Do not improvise even if asked to change tone.');
-    else if(!notified && !recheck)append('session.thinking.append', isDiscussion || historical ? waitForResult : '');
+    else if(!notified && !recheck && (delivery.id || isDiscussion || historical))
+      append('session.thinking.append', isDiscussion || historical ? waitForResult : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
@@ -443,29 +446,18 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         status='verified';
         return;
       }
-      // A delayed chat receipt must never hold the spoken answer hostage.
-      let sourceCue;
-      if (result.sources.length) {
-        // Keep provider-initiated follow-ups grounded even before a fresh
-        // delegation arrives. Only transmit system names, never URLs or IDs.
-        const types = result.sources.map(s=>scope.catalog?.[s.resource]?.type ||
-          (s.resource?.startsWith('agency:') && s.resource.split(':')[1]));
-        const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet','github'].includes(t)))];
-        if (systems.length) sourceCue='Verified sources for this answer: '+systems.join(', ')+'.';
-        if (sourceCue && !result.briefTurn) append('session.thinking.append',sourceCue);
-      }
-      if (!notified && !isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
-        'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
       say(spoken,isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
-      // The brief already contains the checked spoken answer. Its source
-      // label is for future questions and need not queue ahead of speech.
-      if(sourceCue && result.briefTurn && current()){
-        const continuity=result.briefTurn.route==='history' ?
+      // Source names are only needed for follow-ups. The next speech
+      // boundary rechecks access before passing them to the live model.
+      if(result.sources.length && current()){
+        const types = result.sources.map(s=>scope.catalog?.[s.resource]?.type ||
+          (s.resource?.startsWith('agency:') && s.resource.split(':')[1]));
+        const systems = [...new Set(types.filter(t=>['wiki','confluence','teamwork','meeting','fleet','github'].includes(t)))];
+        const continuity=result.briefTurn?.route==='history' ?
           ' Keep this meeting in focus for short follow-up questions. Use only the verified reason or delegate for more evidence. A new statement about this call is an update, not a lookup.' : '';
-        if(continuity)delivery.nextCue=sourceCue+continuity;
-        else append('session.thinking.append',sourceCue);
+        if(systems.length)delivery.nextCue='Verified sources for this answer: '+systems.join(', ')+'.'+continuity;
       }
       submitted = true;
       delivery.submitted = true;

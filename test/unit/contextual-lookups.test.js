@@ -47,6 +47,8 @@ test('delegated read with no final assessment supplies only verified system name
   bridge.hear({type:'session.input_transcript.delta',delta:'What is happening?',start_ms:0,end_ms:100});
   await bridge.delegate({delegation:{id:'provider',target:'client'}});
   assert.equal(sent.at(-1),'The design is ready.');
+  assert.doesNotMatch(sent.join(' '),/teamwork/);
+  bridge.resume();
   assert.match(sent.join(' '),/teamwork/);
   assert.doesNotMatch(sent.join(' '),/wiki|123|https:/);
 });
@@ -66,6 +68,8 @@ test('a checked brief precedes its source cue and routing time counts toward slo
     await tick(1200);
     const read=bridge.delegate({delegation:{id:'provider',target:'client'}});
     await tick(0);await tick(ms);await read;
+    assert.equal(sent.at(-1),'Ready.');
+    bridge.resume();
     assert.deepEqual(sent.filter(Boolean),[...(ms===90?[]:['Let me check that for you.']),
       'Ready.','Verified sources for this answer: teamwork.']);
     bridge.cancel();
