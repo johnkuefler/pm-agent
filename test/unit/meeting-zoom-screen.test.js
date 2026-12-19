@@ -153,6 +153,28 @@ test('native coaching requests text only with no visibility decision or cropping
   },undefined,true);
   assert.equal(result,'Board');
 });
+test('changing video keeps the last saved note as context even without a stable coaching view',async t=>{
+  const gate=Promise.withResolvers(),contexts=[];
+  const safe=screenCheck(()=>false,async(_,signal,post,input)=>{
+    contexts.push(input);
+    return {view:'Chart',note:input?.previousNote?'':'Chart 420'};
+  });
+  const f=await fixture(t,signal=>safe(png,signal,f.session.sharedWindow));
+  f.session.screenSink.record=async(share,at,text)=>{
+    await gate.promise;
+    share.lastNote=text;
+  };
+  f.send(on);f.send();await delay();
+  show(f,picture(320));await delay();
+  assert.equal(f.published.length,2);
+  assert.deepEqual(contexts,[undefined]);
+  gate.resolve();await delay();
+  assert.equal(contexts[1].previousNote,'Chart 420');
+  assert.equal(contexts[1].previous,undefined);
+  f.send(off);await delay();f.send(on);f.send();await delay();
+  assert.equal(contexts.length,3);
+  assert.equal(contexts[2],undefined);
+});
 test('visible frames use their own timestamp and do not save text after revocation',async t=>{
   const gate=Promise.withResolvers(),items=[];
   let description={view:'Board',note:'Board: Draft'};
