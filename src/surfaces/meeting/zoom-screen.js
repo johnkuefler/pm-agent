@@ -186,7 +186,12 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
             if(!valid())return;
             // A displayed page can still belong in the timeline after the
             // presenter moves on. Only the current page may trigger speech.
-            if(result?.note)sink.record?.(share,sample.at,result.note);
+            // Carry the saved note into the next comparison even when video
+            // updates faster than coaching. Publishing pixels never waits here.
+            if(result?.note){
+              await sink.record?.(share,sample.at,result.note);
+              if(!valid())return;
+            }
             if(previous!==sample.digest)continue;
             if(latest?.digest===sample.digest && goal===share.goal && check===sink.check?.() && review===share.review)latest=null;
             share.evaluated=goal;share.compared=check;

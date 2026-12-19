@@ -205,7 +205,7 @@ function createGptLiveMeetingRelay({
       record(share,at,text){
         if(!recordScreen || !current() || session.sharedWindow!==share || session.muted ||
            typeof text!=='string' || !financial || financial(text))return;
-        recordScreen(botId,at,text).then(note=>{
+        return recordScreen(botId,at,text).then(note=>{
           if(note && session.sharedWindow===share)share.lastNote=note;
         }).catch(()=>logger.warn('Could not save a screen note'));
       },
