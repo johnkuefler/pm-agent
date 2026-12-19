@@ -104,12 +104,19 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
           (!sink || (session.screenSink===sink && sink.ready()));
       }
       function stop(reason){
-        if(signal.aborted)return;
+        if(signal.aborted || active!==share)return;
+        const finishAnswer=reason==='off' && shown && valid() && sink.finishSpeech;
         if(session.sharedWindow===share)delete session.sharedWindow;
-        if(active===share)active=null;
-        if(shown && session.screenSink===sink)sink.reset();
+        active=null;
         latest=null;
-        controller.abort();
+        // Stop frames and invalidate observations immediately. Only a normal
+        // presenter stop may finish speech already playing on the video peer.
+        const finish=()=>{
+          if(shown && session.screenSink===sink)sink.reset();
+          controller.abort();
+        };
+        if(finishAnswer)sink.finishSpeech(finish);
+        else finish();
         log('stopped '+(reason||'revoked')+' '+(shown?'visible':format?'warming':'no frames'));
       }
       function put(buffer,time,event){
