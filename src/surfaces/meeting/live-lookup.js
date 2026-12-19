@@ -454,7 +454,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         if (systems.length) sourceCue='Verified sources for this answer: '+systems.join(', ')+'.';
         if (sourceCue && !result.briefTurn) append('session.thinking.append',sourceCue);
       }
-      if (!isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
+      if (!notified && !isDiscussion && !dateAnswer && !result.briefTurn && !result.sources.length) append('session.thinking.append',
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);

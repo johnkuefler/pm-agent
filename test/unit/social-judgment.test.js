@@ -85,12 +85,19 @@ test('a visual verification request can select a single approved record service 
 
 test('a new screen comparison preserves the subject without inheriting a prior query or permitting extra actions',async()=>{
   const run=(turn,basis='external')=>judge({apiKey:'test',voice:true,
-    dialogue:{group:true,context:{sharing:true},recentIssues:[]},post:async()=>reply({basis,turn})});
+    dialogue:{group:true,context:{sharing:true,view:'Test plan'},recentIssues:[]},post:async()=>reply({basis,turn})});
   const turn={read:'teamwork',visibleSubject:'Test plan'};
   const result=await run(turn);
   assert.deepEqual(result.sources,['teamwork']);
   assert.equal(result.focus,'current');
   assert.equal(result.visibleSubject,'Test plan');
+  assert.equal(result.detail,'verify');
+  for(const visibleSubject of ['','Unrelated']){
+    const followup=await run({read:'github',visibleSubject});
+    assert.equal(followup.focus,'last');
+    assert.equal(followup.detail,'verify');
+    assert.equal(followup.visibleSubject,undefined);
+  }
   assert.equal((await run(turn,'presentation')).screen,'visible');
   await assert.rejects(run({...turn,read:'other'}));
   await assert.rejects(run({...turn,action:'write'}));
