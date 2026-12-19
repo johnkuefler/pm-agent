@@ -34,11 +34,13 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
   // Only Slack's verified one-person DM path supplies a requester.
   const staffDm=ctx=>policy.staffDms===true && ctx.direct===true && !ctx.spoken &&
     ctx.team===policy.team && ctx.users.length===1 && ctx.requester && ctx.users[0]===ctx.requester;
+  const agency=ctx=>Boolean(ctx.workspace && ctx.workspace===policy.team && ctx.team===ctx.workspace);
   function granted(r,ctx){
     if(ctx.share && (!ctx.spoken || ctx.direct || ctx.share.repo!==r.id ||
         ctx.share.expires<=now() || r.sponsor || !github.client))return false;
     if(r.sponsor)return ctx.direct && ctx.team===r.team && ctx.users.length===1 && ctx.users[0]===r.sponsor;
     if(r.owner!==policy.owner||ctx.team!==policy.team)return false;
+    if(agency(ctx))return !!github.client && !r.bootstrap;
     if(staffDm(ctx))return r.bootstrap ? r.bootstrap===policy.bootstrapOwner && policy.until>now() : !!github.client;
     if(!ctx.direct && !(ctx.spoken?policy.zoom:policy.channels?.includes(ctx.channel)))return false;
     const readers=ctx.share?[ctx.share.sponsor]:ctx.users;
@@ -61,10 +63,10 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
     const get=suffix=>github.client.request(path+suffix,auth.value,signal);
     // A deleted or transferred repository name can be reused.
     const [live,...checks]=await Promise.all([get(''),...(
-      staffDm(ctx)?[]:ctx.share?[ctx.share.sponsor]:ctx.users
+      agency(ctx)||staffDm(ctx)?[]:ctx.share?[ctx.share.sponsor]:ctx.users
     ).map(id=>get('/collaborators/'+policy.users[id].login+'/permission'))]);
     if(live.id!==r.id||live.owner?.id!==r.owner||live.full_name!==r.fullName||live.disabled)return false;
-    if(staffDm(ctx))return true;
+    if(agency(ctx)||staffDm(ctx))return true;
     for(const [i,check] of checks.entries()){
       const u=policy.users[ctx.share?.sponsor||ctx.users[i]];
       if(check.user?.id!==u.id||check.user.login!==u.login||!['admin','maintain','write','triage','read'].includes(check.permission))return false;
@@ -72,7 +74,7 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
     return true;
   }
   async function tasksFor(client,ctx,signal){
-    const allowed=s=>s.type==='teamwork' && (ctx.direct && !ctx.spoken || ctx.projects?.includes(String(s.key)))
+    const allowed=s=>s.type==='teamwork' && (agency(ctx) || ctx.direct && !ctx.spoken || ctx.projects?.includes(String(s.key)))
       && !financial(s.text) && !financial(s.title);
     const brief=await briefs.read(client.id);
     const sections=(brief?.sections||[]).filter(allowed).slice(0,3);
@@ -84,7 +86,7 @@ function githubAnswers({github,semantic,briefs,policy,financial,access,synthesiz
     try{
       if(financial(question))return denied;
       const first=await audience();
-      if(!first?.users || (!first.users.length&&!first.share)||first.users.length>12)return denied;
+      if(!first?.users || (!agency(first) && ((!first.users.length&&!first.share)||first.users.length>12)))return denied;
       const automatic=overview(decision);
       const combine=automatic || decision.sources?.includes('teamwork');
       await briefs.warm();

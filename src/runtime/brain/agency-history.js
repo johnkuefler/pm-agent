@@ -60,14 +60,17 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     await store.update(attendanceKey(id),()=>({id,verified:true,signedInOnly:true,accounts:result,title:title?.slice(0,250)||null,refreshAfter:Date.now()+30*86400000}));
     return result;
   }
-  async function allowed(id,users,signal,revision) {
-    if(!users?.length || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))return false;
-    const ids=await attendees(id,signal);
-    if(directory){
+  async function allowed(id,users,signal,revision,workspace=false) {
+    if((!workspace && !users?.length) || !/^[a-zA-Z0-9_-]{1,100}$/.test(id))return false;
+    signal?.throwIfAborted();
+    const ids=workspace ? [] : await attendees(id,signal);
+    if(directory || workspace){
       const row=await db.getState('meeting-assistance:'+id);
       if(row?.deleted || (row && row.bot_id!==id))return false;
-      const links=await directory.resolve(users);
-      if(!users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u)))return false;
+      if(!workspace){
+        const links=await directory.resolve(users);
+        if(!users.every(u=>ids.some(id=>links.get(accountKey(id))?.user===u)))return false;
+      }
       // A queued receipt can outlive a deleted transcript or a cached roster.
       const transcript=await db.getTranscript(id);
       return Boolean(transcript?.ended&&transcript.transcript?.length&&(!transcript.bot_id||transcript.bot_id===id)&&
@@ -77,19 +80,20 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate}={}) {
+  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false}={}) {
     const found=[];
-    if(!users?.length)return [];
+    if(!workspace && !users?.length)return [];
+    signal?.throwIfAborted();
     const resolve=async()=>directory ? await directory.resolve(users) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value]));
-    let linkedAccounts=await resolve();
-    if(!linkedAccounts.size)return [];
-    const verified=new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value]));
+    let linkedAccounts=workspace ? null : await resolve();
+    if(!workspace && !linkedAccounts.size)return [];
+    const verified=workspace ? null : new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value]));
     // Constrain the search before ranking. A similar conversation from a
     // different month used to crowd out the requested day's actual transcript.
     const day=/^\d{4}-\d{2}-\d{2}$/.test(callDate)?callDate:null;
     if(day)meetings=meetings.filter(m=>Number.isFinite(Date.parse(m.date))&&localDay.format(new Date(m.date))===day);
-    const eligible=meetings.filter(m=>users.every(user=>verified.get(m.id)?.accounts?.some(a=>linkedAccounts.get(accountKey(a))?.user===user)));
-    const pending=meetings.filter(m=>!verified.has(m.id)).slice(0,3);
+    const eligible=workspace ? meetings.slice() : meetings.filter(m=>users.every(user=>verified.get(m.id)?.accounts?.some(a=>linkedAccounts.get(accountKey(a))?.user===user)));
+    const pending=workspace ? [] : meetings.filter(m=>!verified.has(m.id)).slice(0,3);
     if(callDate==='latest'){
       eligible.splice(1);
       // A just-ended meeting may not have reached the attendance scan yet.
@@ -97,12 +101,13 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       const newest=eligible[0];
       if(newest)pending.splice(pending.filter(m=>Date.parse(m.date)>Date.parse(newest.date)).length);
     }
-    // Only score calls that every listener attended with a verified account.
+    // Score eligible calls before applying the excerpt limit.
     // Keep a slot for the most recent call, which may correct an older decision.
     const ranked=[];
     if(question && semantic && !prep && !financial(question)) {
       signal?.throwIfAborted();
       const ids=new Set(eligible.filter(m=>{
+        if(workspace)return true;
         const attendance=verified.get(m.id);
         return attendance.signedInOnly===true && attendance.refreshAfter>Date.now();
       }).map(m=>m.id));
@@ -116,8 +121,10 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         } catch { /* Keep the chronological lookup when search is down. */ }
         signal?.throwIfAborted();
         // A directory link may have changed while waiting for the query.
-        linkedAccounts=await resolve();
-        if(!linkedAccounts.size)return [];
+        if(!workspace){
+          linkedAccounts=await resolve();
+          if(!linkedAccounts.size)return [];
+        }
       }
     }
     const candidates=callDate==='latest' ? [...pending,...ranked,...eligible] : [...ranked,...eligible,...pending];
@@ -125,8 +132,11 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       if(callDate==='latest' && found.length)break;
       if(found.some(p=>p.key===m.id))continue;
       if(found.length>=Math.min(limit,3))break;
-      const ids=await attendees(m.id,signal).catch(()=>[]);
-      if(!users.every(user=>ids.some(id=>linkedAccounts.get(accountKey(id))?.user===user)))continue;
+      signal?.throwIfAborted();
+      if(!workspace){
+        const ids=await attendees(m.id,signal).catch(()=>[]);
+        if(!users.every(user=>ids.some(id=>linkedAccounts.get(accountKey(id))?.user===user)))continue;
+      }
       const row=await db.getState('meeting-assistance:'+m.id);
       if(row?.deleted || (row && row.bot_id!==m.id))continue;
       const transcript=await db.getTranscript(m.id);
@@ -183,7 +193,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       if(text && !financial(text) && !financial(title))found.push({type:'meeting',key:m.id,title,
         // Only the directory-backed path requires signed-in attendance.
         // Never forward a roster, identity or other attendee information.
-        ...(directory && {attendanceVerified:true}),
+        ...(directory && !workspace && {attendanceVerified:true}),
         ...(evidence && {meetingDay:localDay.format(new Date(transcript.ended))}),
         ...(revision&&{revision}),...(prep&&{followUps,receipts}),
         text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});

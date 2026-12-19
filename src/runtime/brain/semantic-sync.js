@@ -8,6 +8,17 @@ const HOUR=3600000;
 const statusKey=keyFor('semanticjob','hourly');
 const token=({key,id})=>key+'\n'+id;
 
+function clientSources(client){
+  return [
+    ...client.vaults.map(vault=>({type:'wiki',transport:'mcp',vault,clientName:client.name,title:client.name+' wiki',
+      link:'https://dashboard.tools.limelightmarketing.com/strategy/wiki/v/'+vault+'?path={path}'})),
+    ...client.projects.map(p=>({type:'teamwork',projectId:p.id,title:p.name,clientName:client.name,
+      link:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href})),
+    ...client.agents.map(a=>({type:'fleet',agentSlug:a.slug,clientName:client.name,title:client.name+' / '+a.slug,
+      link:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs'}))
+  ];
+}
+
 // Use the same directory the brief service validated. This is an inventory,
 // never an audience grant. A brief alone cannot authorize a raw read.
 async function inventory({bindings,shard,store,db,stamp,agency,github}) {
@@ -19,14 +30,7 @@ async function inventory({bindings,shard,store,db,stamp,agency,github}) {
     const reg=await store.read(registryKey);
     if(reg?.format===2 && reg.updated>stamp-2*HOUR){
       vaults=new Map((await store.scan('agencywiki')).map(({value:v})=>[v.vault,v]));
-      for(const client of reg.clients) {
-        for(const vault of client.vaults)add({type:'wiki',transport:'mcp',vault,
-          link:'https://dashboard.tools.limelightmarketing.com/strategy/wiki/v/'+vault+'?path={path}'});
-        for(const p of client.projects)add({type:'teamwork',projectId:p.id,title:p.name,
-          link:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href});
-        for(const a of client.agents)add({type:'fleet',agentSlug:a.slug,clientName:client.name,title:client.name+' / '+a.slug,
-          link:'https://fleet.limelightmarketing.com/agents/'+a.slug+'?tab=runs'});
-      }
+      for(const client of reg.clients)clientSources(client).forEach(add);
     }else unknownAgency=true;
   }
   for(const r of bindings.values())if(r.type!=='meeting')add(r);
@@ -167,4 +171,4 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,github,now=Dat
     }catch{logger.warn('Semantic refresh deferred. Existing knowledge reads remain available.');}
   };
 }
-module.exports={semanticSync,statusKey,inventory};
+module.exports={semanticSync,statusKey,inventory,clientSources};

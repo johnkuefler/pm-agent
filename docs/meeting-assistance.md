@@ -26,7 +26,7 @@ The **Shared screen** section of the dashboard meeting notes records timestamped
 
 Screen text stays separate from spoken evidence, proposed tasks, prior meeting preparation and the transcript tool. A displayed statement does not establish a decision or a commitment.
 
-Completed transcripts enter the existing semantic index. Human speech and timestamped shared screen observations are searchable by verified attendees in a private Slack DM or a verified Zoom audience where everyone attended. Nora's replies and bot speech are excluded as independent evidence. The index stores vectors and offsets. At lookup the original record is read again and its revision and audience are checked before answering. Screen observations are available for meeting history questions, never copied into shared client briefs. There is no reconstruction of screens from older calls without saved observations.
+Completed transcripts enter the existing semantic index. In the configured workspace, Slack DMs, group DMs, channels and Zoom calls can retrieve human speech and timestamped shared screen observations without linking accounts or proving attendance. Anyone who can hear the call or read the destination, including a guest, can receive those answers. Use Nora in internal conversations only. Nora's replies and bot speech are excluded as independent evidence. The index stores vectors and offsets. At lookup the original record is read again and its revision and deletion status are checked before answering. Screen observations are available for meeting history questions, never copied into shared client briefs. There is no reconstruction of screens from older calls without saved observations.
 
 The server checks invited calendar meetings every 30 seconds. When a meeting is within 15 minutes,
 one bounded background job gathers context and asks Claude to prepare a brief. This is separate
@@ -47,7 +47,7 @@ No general web research or cross-account inbox search runs.
 Legacy meetings receive the completed brief as startup history or a quiet `session.thinking.append`
 during the call. Routine calendar invitations start muted. Unmuted follow-ups can continue naturally.
 For the scoped pilot, Slack conversation calls start with voice on and the server retrieves current
-evidence within the shared audience's grants. [Pilot setup and qualification](live-collaboration.md)
+evidence from the workspace knowledge catalog. This grants no authority to change records. Financial controls, external email approval and service credentials remain separate. [Pilot setup and qualification](live-collaboration.md)
 and [GPT-Live session context](https://developers.openai.com/api/docs/guides/live-conversations).
 
 In a transcribed meeting, unmuting starts voice with finalized remarks from the current

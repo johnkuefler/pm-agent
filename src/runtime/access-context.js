@@ -61,6 +61,31 @@ function meetingScope(cfg, request, roster) {
   const resources = !restricted || verified ? list(shared.resources) : [];
   return seal(cfg, origin.resources.filter(k => resources.includes(k)), [], ['meeting', request.roomId]);
 }
+// One read catalog for Nora's workspace. Keep conversation keys distinct
+// and never derive an identity or a write capability from a knowledge read.
+function workspaceKnowledge(cfg, team, destination) {
+  if (!cfg || !team || team !== cfg.workspace || !destination) return null;
+  const resources = Object.keys(cfg.resources).filter(id => cfg.resources[id] && !cfg.resources[id].revoked).sort();
+  return { ...seal(cfg, resources, [], [team, destination]), workspace: team };
+}
+// Reuse the hourly inventory for the named client instead of placing the
+// agency's entire directory in the model input on every question.
+function clientKnowledge(scope,client){
+  if(!scope?.workspace || !client)return scope;
+  const {identity}=require('./brain/semantic-passages');
+  const {clientSources}=require('./brain/semantic-sync');
+  const resources=scope.resources.filter(id=>!scope.catalog[id].clientName || scope.catalog[id].clientName===client.name);
+  const catalog=Object.fromEntries(resources.map(id=>[id,scope.catalog[id]]));
+  const seen=new Set(resources.map(id=>identity(catalog[id])));
+  for(const source of clientSources(client)){
+    const key=identity(source);
+    if(seen.has(key))continue;
+    seen.add(key);
+    resources.push(key);
+    catalog[key]=source;
+  }
+  return {...scope,resources,catalog,actions:[],revision:createHash('sha256').update(JSON.stringify([scope.revision,catalog])).digest('hex')};
+}
 function enrolled(cfg, origin) {
   if (!cfg) return false;
   if (cfg.incremental !== true) return true;
@@ -71,4 +96,4 @@ function seal(cfg, resources, actions, audience) {
   const revision = createHash('sha256').update(JSON.stringify([cfg, audience, resources, actions])).digest('hex');
   return { revision, resources, actions, audience, catalog: cfg.resources };
 }
-module.exports = { deliveryRevision, groupReadScope, policy, slackScope, meetingScope, enrolled };
+module.exports = { deliveryRevision, groupReadScope, policy, slackScope, meetingScope, enrolled, workspaceKnowledge, clientKnowledge };

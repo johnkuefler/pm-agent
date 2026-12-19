@@ -59,26 +59,28 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
     if(citing && !prior?.urls?.length)return {text:"I don’t have a verified source for my previous answer here.",sources:[]};
     if(citing)q=prior.question;
     const first=await audience();
-    if(!first.staff && !first.scope?.resources.length)return {text:route==='history'?none:denied,sources:[]};
+    const shared=Boolean(first.scope?.workspace);
+    const full=shared || first.staff;
+    if(!full && !first.scope?.resources.length)return {text:route==='history'?none:denied,sources:[]};
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
-    if(first.staff && route!=='history' && brief.status==='unconfigured')
+    if(full && route!=='history' && brief.status==='unconfigured')
       return {text:'There’s no active project, client wiki or Fleet agent linked to that brief yet. Do you have a project link?',sources:[]};
     const target=route==='history'?'':pointer?.title || targetTaskName(q,client);
     const hist=route==='history' && !target && !prep;
     const due=detail==='deadline';
-    const meetings=(brief.meetings||[]).filter(m=>first.staff||readableSection({type:'meeting',key:m.id},first.scope,client));
+    const meetings=(brief.meetings||[]).filter(m=>full||readableSection({type:'meeting',key:m.id},first.scope,client));
     let pages;
     if(hist) {
-      if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:none,sources:[]};
-      if(!first.users?.length || first.channel || (!first.staff&&!meetings.length))return {text:none,sources:[]};
-      if(!await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
+      if(!full && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:none,sources:[]};
+      if(!shared && (!first.users?.length || first.channel || (!full&&!meetings.length)))return {text:none,sources:[]};
+      if(!shared && !await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
       const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
-      pages=await history.pages(meetings,first.users,signal,3,{question:context,callDate:options.callDate});
+      pages=await history.pages(meetings,first.users,signal,3,{question:context,callDate:options.callDate,...(shared && {workspace:true})});
       q=context;
-      if(!pages.length)return {text:first.staff && options.callDate?'I couldn’t verify a call from that time that everyone here attended. Do you remember the meeting title?':none,sources:[]};
+      if(!pages.length)return {text:shared?'I couldn’t find that meeting. Do you remember the title or when it happened?':full && options.callDate?'I couldn’t verify a call from that time that everyone here attended. Do you remember the meeting title?':none,sources:[]};
     } else {
-      pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
+      pages=(brief.sections||[]).filter(s=>full || readableSection(s,first.scope,client));
       if(options.requested?.length)pages=pages.filter(s=>options.requested.includes(s.type));
       if(target || due)pages=pages.filter(s=>s.type==='teamwork');
       if(pointer)pages=pages.filter(s=>s.key===pointer.project);
@@ -90,7 +92,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         pages.push(...await history.pages(meetings,first.users,signal));
     }
     if(pointer && !pages.some(p=>p.matches))return {text:'I couldn’t verify that task for this audience. Which task link should I check?',sources:[]};
-    if(!pages.length)return {text:first.staff?'There are no current shareable source records for this client.':denied,sources:[]};
+    if(!pages.length)return {text:full?'There are no current shareable source records for this client.':denied,sources:[]};
     const deadlines=pages.filter(s=>s.type==='teamwork' && Object.hasOwn(s,'nextDue'));
     const evidence=target ? pages : deadlines.length ? deadlines : prep ? prepEvidence(pages) : selected(pages);
     // A cached synthesis inherits every input permission, including inputs without an inline citation.
@@ -149,14 +151,14 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(note && !financial(note.text) && await options.reserve(note.warning))summary=note;
     }
     const last=await audience();
-    if(options.spoken && (first.staff!==last.staff || first.scope?.revision!==last.scope?.revision))return {text:denied,sources:[]};
-    if(!last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
+    if((shared || options.spoken) && (first.staff!==last.staff || first.scope?.revision!==last.scope?.revision))return {text:denied,sources:[]};
+    if(!shared && !last.staff && !last.scope?.resources.length)return {text:denied,sources:[]};
     if(evidence.some(s=>s.type==='confluence' && !readableSection(s,last.scope,client)))return {text:denied,sources:[]};
     if(evidence.some(p=>p.type==='meeting')) {
-      if(last.channel || !last.users?.length || last.users.length!==first.users.length || last.users.some(id=>!first.users.includes(id)))return {text:none,sources:[]};
-      for (const p of evidence.filter(s=>s.type==='meeting')) if((!last.staff&&!readableSection(p,last.scope,client))||!await history.allowed(p.key,last.users,signal,p.revision))return {text:none,sources:[]};
+      if(!shared && (last.channel || !last.users?.length || last.users.length!==first.users.length || last.users.some(id=>!first.users.includes(id))))return {text:none,sources:[]};
+      for (const p of evidence.filter(s=>s.type==='meeting')) if((!shared&&!last.staff&&!readableSection(p,last.scope,client))||!await history.allowed(p.key,last.users,signal,p.revision,shared))return {text:shared?'The meeting record changed. Could you ask again?':none,sources:[]};
     }
-    if(!last.staff && !evidence.filter(p=>p.type!=='meeting').every(p=>readableSection(p,last.scope,client)))return {text:denied,sources:[]};
+    if(!shared && !last.staff && !evidence.filter(p=>p.type!=='meeting').every(p=>readableSection(p,last.scope,client)))return {text:denied,sources:[]};
     if(summary?.extractive)summary={...summary,text:'I could only verify a partial update. '+summary.text};
     let refs=taskRefs?.length ? taskRefs : summary.refs.map(i=>evidence[i]).filter(Boolean);
     let text=summary.text;
@@ -194,7 +196,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!code)await briefs.warm();
       // Resolve the client after preceding turns have finished posting, including a client switch.
       const named=briefs.client(q);
-      const client=named || (direct && historyClient(intent,prev?.clientName)) ||
+      const client=named || historyClient(intent,prev?.clientName) ||
         (intent.continuing && decision?.detail!=='correction' && briefs.client(prev.clientName));
       const prior=active && client && prev.clientName===client.name ? prev : undefined;
       const receipt=keyFor('agencydelivery',[origin.team,origin.channel,e.ts]);
@@ -203,11 +205,13 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       let deliveryStarted=false;
       try {
         if(code){const ok=await access.redeem(code[1],origin);await post(origin,ok?'Your signed-in Zoom account is linked.':'That link could not be verified.');return true;}
-        const automatic=direct && client && !prepare && github?.overview?.(decision);
+        const automatic=(direct || slackScopeNow?.(origin)?.workspace) && client && !prepare && github?.overview?.(decision);
         if(activity || automatic){
-          const result=await github.respond(q,decision,active&&prev,async()=>({
-            team:origin.team,direct,requester:origin.user,channel:origin.channel,users:await access.slackAudience(origin,botId())
-          }),AbortSignal.timeout(automatic?9000:26000));
+          const result=await github.respond(q,decision,active&&prev,async()=>{
+            const shared=slackScopeNow?.(origin)?.workspace;
+            const users=shared ? (direct?[origin.user]:[]) : await access.slackAudience(origin,botId());
+            return {team:origin.team,direct,requester:origin.user,channel:origin.channel,workspace:shared,users};
+          },AbortSignal.timeout(automatic?9000:26000));
           if(!automatic || result.sources.length){
             const links=result.sources.map(s=>'<'+s.url+'|'+s.title.replace(/[<>|&]/g,' ')+'>');
             const plain=result.text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
@@ -218,8 +222,10 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
             return true;
           }
         }
-        if(!client){await post(origin,'Which client is this for? I need a verified client and audience to share a brief.');return true;}
+        if(!client){await post(origin,'Which client is this for? A project name works too.');return true;}
         const audience=async()=>{
+          const scope=slackScopeNow(origin);
+          if(scope?.workspace)return {scope,users:[],channel:!direct};
           const users=direct ? await access.slackAudience(origin,botId()).catch(()=>[]) : [];
           return {staff:direct && users.length>0,users,channel:!direct,scope:slackScopeNow(origin)};
         };
