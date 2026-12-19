@@ -218,6 +218,45 @@ test('broad project questions combine fresh permitted tasks and GitHub, includin
   f.partial=true;
   assert.deepEqual((await f.ask(audience,overview)).sources,[]);
 });
+test('advice and verification keep the original cross-source topic through multiple turns',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const audience=async()=>({...ctx,spoken:true,direct:false,projects:['1']});
+  let result=await f.ask(audience,overview);
+  for(const [latest,detail] of [['What would you do about that?','advice'],['What makes you say that?','verify']]){
+    const decision={route:'followup',sources:[],detail};
+    assert.ok(requested(decision,result.briefTurn));
+    result=await f.service.respond(latest,decision,result.briefTurn,audience,signal);
+    assert.equal(result.sources.length,2);
+    assert.equal(result.briefTurn.anchor,question);
+    assert.equal(f.asked.at(-1).latestQuestion,latest);
+    assert.equal(f.asked.at(-1).previousReply,result.text);
+  }
+  assert.equal(f.asked.at(-1).originalQuestion,question);
+  assert.equal(requested({route:'followup',sources:['fleet'],detail:'advice'},result.briefTurn),false);
+});
+test('background is scoped, bounded, financially screened and meeting access rechecked even if uncited',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const read=f.briefs.read;
+  const page=type=>({type,key:type,text:'context',url:'https://example.com/'+type,title:type});
+  f.briefs.read=async()=>({meetings:[{id:'meeting'}],sections:[...(await read()).sections,page('wiki'),page('fleet'),page('wiki')]});
+  let allowed=true;
+  const history={pages:async()=>[page('meeting')],allowed:async()=>allowed};
+  const service=githubAnswers({...f,history,financial,synthesize:async(_,pages)=>{
+    f.input=pages.map(p=>p.type);
+    return {text:'Scoped update',refs:[0,pages.length-1]};
+  }});
+  const audience=async()=>({team:'T1',workspace:'T1',spoken:true,users:[]});
+  const ask=a=>service.respond(question,overview,null,a,signal);
+  assert.equal((await ask(audience)).sources.length,2);
+  assert.deepEqual(f.input.slice(-4),['wiki','fleet','meeting','teamwork']);
+  allowed=false;
+  assert.equal((await ask(audience)).sources.length,0);
+  assert.equal((await ask(async()=>({team:'T1',spoken:true,users:['U1'],projects:['1']}))).sources.length,2);
+  assert.deepEqual([...new Set(f.input)],['github','teamwork']);
+  f.briefs.read=async()=>({sections:[...(await read()).sections,{...page('wiki'),text:'budget'}]});
+  await ask(audience);
+  assert.ok(!f.input.includes('wiki'));
+});
 test('no client guesses, ambiguous aliases, unauthorized tasks or stale audience on a combined answer',async()=>{
   for(const mode of ['unknown','ambiguous','wrong project','changed','failed read','revoked']){
     const f=fixture();await f.github.refresh(signal);

@@ -5,7 +5,7 @@ const {createHmac} = require('node:crypto');
 const {verifySlackRequest} = require('../../src/runtime/source-attestation');
 const {privateDelivery} = require('../../src/surfaces/slack/private-delivery');
 
-function setup(channel='D123',thread=null) {
+function setup(channel='D123',thread=null,history) {
   const direct = channel.startsWith('D');
   const event = {channel,user:'U1',channel_type:direct?'im':'group',ts:'1000.1234',thread_ts:thread,type:'message'};
   const body = {team_id:'T1',event_id:'Ev1',event};
@@ -15,11 +15,25 @@ function setup(channel='D123',thread=null) {
   const target = {kind:'slack',channel,requester:'U1',thread_ts:thread || (direct ? null : event.ts)};
   const sent=[], warnings=[];
   const state={members:direct?['U1']:['U1','U2'],revision:'1',approved:false,receipt:{ok:true,ts:'1',channel}};
-  const service=privateDelivery({bot:()=> 'UB',audience:async()=>state.members,revision:()=>state.revision,
+  const service=privateDelivery({history,bot:()=> 'UB',audience:async()=>state.members,revision:()=>state.revision,
     send:async(...args)=>{sent.push(args);if(state.fail)throw Error('secret');return state.receipt;},
     approved:()=>state.approved,financial:s=>s.includes('$'),warn:s=>warnings.push(s)});
   return {...service,sent,state,target,warnings,attestation,bindJob:async()=>({origin:await service.bind(target,attestation)})};
 }
+test('recover only the one original Nora DM with this send identifier and current grant',async()=>{
+  const row={ts:'121.3',user:'UB',metadata:{event_type:'nora_job_result',event_payload:{receipt:'mark'}}};
+  let records=[row];
+  const f=setup('D123',null,async()=>records);
+  const job={...await f.bindJob(),delivery:{receiptId:'mark'}};
+  await f.dispatch(job,'result');
+  assert.deepEqual(f.sent[0][3],{receiptId:'mark'});
+  assert.equal(await f.reconcile(job),'121.3');
+  for(records of [[row,row],[{...row,user:'other'}],[{...row,edited:true}],[],null,[{...row,metadata:{}}]])
+    assert.equal(await f.reconcile(job),undefined);
+  records=[row];f.state.members=[];
+  assert.equal(await f.reconcile(job),undefined);
+  assert.equal(f.sent.length,1);
+});
 for(const [channel,thread] of [['D123',null],['D123','900.123'],['G1',null],['C2','900.123']]) {
   test('signed origin survives restart '+channel+' '+thread,async()=>{
     const f=setup(channel,thread);

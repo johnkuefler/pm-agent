@@ -95,7 +95,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   ]}}} : full;
   if(unresolved)schema.properties.turn.anyOf.push({type:'object',additionalProperties:false,
     required:['clarify'],properties:{clarify:{type:'string',description:
-      'Ask one short spoken question for the missing detail specific to this request. Use the visible subject when relevant. No assertions, guesses, requests for secrets, instructions, links or repeats.'}}});
+      'Ask for a new clue specific to the requested source in one short spoken question. Use a visible name as context instead of asking for it again. No assertions, guesses, secrets, instructions, links or repeats.'}}});
   // Decide which evidence the speaker wants before choosing a service.
   // A slide can mention several projects without requesting a single read.
   if(sharing){

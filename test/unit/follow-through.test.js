@@ -157,6 +157,22 @@ test('workers claim delivery before sending and never replay on an ambiguous res
   }
 });
 
+test('a lost Slack acknowledgment can only repair the exact pending delivery once',async()=>{
+  for(const ts of ['10.123',undefined]){
+    const delivery={state:'sending',receiptId:'id',attempt:1};
+    let saved;
+    const db={DB_SCHEMA:'test',q:async(sql,args)=>{
+      if(sql.startsWith('SELECT id,origin'))return {rows:[{id:'x',delivery}]};
+      if(sql.startsWith('SELECT'))return {rows:[]};
+      assert.match(sql,/delivery=\$3::jsonb/);
+      assert.deepEqual(JSON.parse(args[2]),delivery);
+      saved=JSON.parse(args[1]);
+    }};
+    await jobReceipts({db,reconcile:async()=>ts,dispatch:()=>assert.fail()}).recover();
+    assert.equal(saved.state,ts?'delivered':'unconfirmed');
+    assert.equal(saved.receiptId,undefined);
+  }
+});
 test('quality reconciliation separates silence, missed turns, lookup stalls and uncertain receipts without content',()=>{
   const states=['received','received','processing','delivered','no_response_needed','intentionally_skipped','superseded','failed','unconfirmed'];
   const rows=states.map((handling_status,i)=>({handling_status,received_at:new Date(now-200000),channel_type:i?'im':'mpim',inbound_text:'secret'}));

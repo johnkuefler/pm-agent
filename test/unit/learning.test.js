@@ -65,6 +65,25 @@ test('nightly discovery and weekly replay never activate a proposal without exac
   assert.equal((await f.service.view()).confirmed.length,1);
 });
 
+test('recurring anonymous cases replay even without a proposed production change',async()=>{
+  const f=fixture();
+  f.args.quality.examples=async()=>[{question:'PRIVATE'},{question:'SECOND'}];
+  f.engine.recurring=async cases=>[cases[0]];
+  f.engine.propose=async()=>null;
+  f.engine.replay=async(active,items)=>({tested:items.length,failed:[items[0].id]});
+  await f.service.tick();
+  f.advance(3600000);await f.service.tick();
+  const s=await f.service.view();
+  assert.equal(s.active,care.original);
+  assert.equal(s.confirmed.length,0);
+  assert.equal(s.replay.tested,1);
+  assert.equal(s.replay.failed[0],s.regressions[0].id);
+  assert.doesNotMatch(JSON.stringify(s),/PRIVATE|SECOND/);
+});
+test('recurrence detector cannot insert arbitrary content or duplicate a test',async()=>{
+  const engine=lab({financial:()=>false,call:async()=>({indices:'1,1,3,-1,0.1,ignore'})});
+  assert.deepEqual(await engine.recurring([item,{...item,id:'second'}],signal),[{...item,id:'second'}]);
+});
 test('rejected, failed and outdated trials cannot update production',async()=>{
   for(const fields of [{passed:false},{judge:'changed'},{responder:'changed'}]){
     const f=fixture();

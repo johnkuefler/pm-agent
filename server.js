@@ -2575,7 +2575,7 @@ function renderJobResult(result, label) {
   return 'The connector returned a result, but I could not verify completion. Check the destination before retrying.';
 }
 
-const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, authorized: authorizedJob } = require('./src/surfaces/slack/private-delivery').privateDelivery({
+const { bind: bindJobOrigin, deliver: deliverJobMessage, dispatch, reconcile: reconcileJobReceipt, authorized: authorizedJob } = require('./src/surfaces/slack/private-delivery').privateDelivery({
   audience: collaboration.access.slackAudience, revision: collaboration.jobRevision, bot: () => noraBotUserId,
   financial: containsFinancialContent, approved: isFinancialApproved, send: postSlackMessageReceipt,
 });
@@ -2600,7 +2600,7 @@ const assignments = require('./src/surfaces/slack/assignments').assignments({db,
     documents:collaboration.documents,scopeNow:collaboration.tutorialSources.scope,bridge:trainingBrowser,financial:containsFinancialContent}),
   bind:bindJobOrigin,authorized:authorizedJob,queue:enqueueDeferredJob,financial:containsFinancialContent,
   agency:collaboration.agency,enabled:()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1'});
-const jobDelivery = jobReceipts({db,dispatch,validate:job=>jobOutcome.isBrowser(job)?browserTasks.validate(job):assignments.validate(job),render:job=>jobOutcome.render(job,renderJobResult)});
+const jobDelivery = jobReceipts({db,dispatch,reconcile:reconcileJobReceipt,validate:job=>jobOutcome.isBrowser(job)?browserTasks.validate(job):assignments.validate(job),render:job=>jobOutcome.render(job,renderJobResult)});
 async function deliverJobResult(job, { ok, result }) {
   if (job.origin?.request_ts) return jobDelivery.deliver(job.id);
   const output=jobOutcome.render({...job,status:ok?'done':'failed',result},renderJobResult);

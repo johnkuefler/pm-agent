@@ -6,6 +6,7 @@ const { audit } = require('../../runtime/source-attestation');
 // Bind the signed request to one audience before accepting delayed work. A
 // delivery failure, restart or policy change must never expand that audience.
 function privateDelivery({ audience, revision, bot, financial, approved, send,
+  history = require('./web-api').fetchSlackChannelHistory,
   warn = reason => console.warn('Deferred Slack delivery withheld:', reason) }) {
   async function fingerprint({ team, channel, thread_ts, requester }) {
     if (!/^T[A-Z0-9]+$/.test(team || '') || !/^[CGD][A-Z0-9]+$/.test(channel || '')
@@ -39,7 +40,8 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
         text = 'I withheld the result because I could not safely share it here.';
       }
       const taskThread = o.channel.startsWith('D') && job.connection_id === require('../../integrations/teamwork-subtask-move').NATIVE_CONNECTION;
-      const r = await send(o.channel, text, taskThread ? o.thread_ts || null : null);
+      const receiptId=!withheld && !o.thread_ts && o.channel.startsWith('D') && job.delivery?.receiptId;
+      const r = await send(o.channel, text, taskThread ? o.thread_ts || null : null,...(receiptId?[{receiptId}]:[]));
       if (r?.ok && r.channel === o.channel && r.ts) return {state:withheld?'withheld':'delivered',ts:r.ts};
       if (r?.ok === false && r.retry_safe && r.error === 'ratelimited') return {state:'retry'};
     } catch { /* Never log provider errors, URLs, identities or result text. */ }
@@ -52,6 +54,15 @@ function privateDelivery({ audience, revision, bot, financial, approved, send,
   async function authorized(origin) {
     return Boolean(origin?.kind==='slack' && origin.binding && origin.binding===await fingerprint(origin));
   }
-  return { bind, deliver, dispatch, authorized };
+  async function reconcile({origin,delivery},signal){
+    // A lost HTTP response must never trigger another send or another write.
+    if(!delivery?.receiptId || !bot() || !origin?.channel?.startsWith('D') ||
+       origin.thread_ts || !await authorized(origin))return;
+    const rows=await history(origin.channel,null,30,{signal,metadata:true});
+    const matches=rows?.filter(m=>m.user===bot() && !m.edited && !m.thread_ts &&
+      m.metadata?.event_type==='nora_job_result' && m.metadata.event_payload?.receipt===delivery.receiptId);
+    if(matches?.length===1 && /^\d+\.\d+$/.test(matches[0].ts))return matches[0].ts;
+  }
+  return { bind, deliver, dispatch, authorized, reconcile };
 }
 module.exports = { privateDelivery };

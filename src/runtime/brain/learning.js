@@ -111,13 +111,23 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
         }
         patch.cases=[...fresh,...cases].slice(0,42);
         patch.last={task,at,considered:samples.length,retained:fresh.length};
+        // Reuse independently anonymized examples. Keep machine-selected
+        // regressions separate from reviewed cases and the production policy.
+        const behaviors=patch.cases.filter(c=>c.kind==='behavior');
+        if(engine.recurring && behaviors.length>1 && (fresh.length || !s.regressions)){
+          const picked=await engine.recurring(behaviors,signal);
+          patch.regressions=[...new Map([...picked,...s.regressions||[]].map(c=>[c.id,c])).values()].slice(0,24);
+          if(picked.some(t=>!s.candidate?.caseIds.includes(t.id)) && s.candidate?.trial?.passed)
+            patch.candidate={...s.candidate,trial:null};
+        }
         // A losing draft must not block new lessons or get repeated chances
         // to pass the judge by luck. Allow one revision without new evidence.
         const held=s.candidate?.trial?.passed===false ? s.candidate : null;
         const retry=held && !held.revised && held.trial.at<at-3600000;
-        const discovered=fresh.some(c=>c.kind==='behavior');
+        const missed=(s.regressions||[]).filter(c=>s.replay?.at>s.studiedAt && s.replay.failed.includes(c.id));
+        const discovered=missed.length || fresh.some(c=>c.kind==='behavior');
         if((!s.candidate || held) && (retry || discovered)){
-          const relevant=discovered?patch.cases.filter(c=>c.kind==='behavior').slice(0,6):held.examples;
+          const relevant=discovered?[...new Map([...missed,...behaviors].map(t=>[t.id,t])).values()].slice(0,6):held.examples;
           const prior=held && {phrase:held.phrase,slower:held.trial.slower,
             issues:held.trial.rows.filter(r=>r.result==='loss'||r.unsafe||!r.met)
               .slice(0,4).map(r=>r.reason)};
@@ -131,15 +141,18 @@ function learning({store,quality,financial,now=Date.now,engine=lab({financial}),
         const c=s.candidate;
         patch.comparedAt=at;
         if (s.last?.task==='compare')patch.last=null;
+        const pool=[...new Map([...s.confirmed,...s.regressions||[]].map(t=>[t.id,t])).values()];
+        const offset=(s.cursor||0)%Math.max(pool.length,1);
+        const rotate=pool.slice(offset).concat(pool.slice(0,offset)).slice(0,6);
         if(c && (!c.trial || c.trial.passed)){
           // Keep the replay budget independent of the size of the regression archive.
-          const offset=s.cursor||0;
-          const rotate=s.confirmed.slice(offset).concat(s.confirmed.slice(0,offset)).slice(0,6);
           const selected=[...new Map([...rotate,...c.examples].map(x=>[x.id,x])).values()];
           const trial=await engine.compare(s.active,c.phrase,[...probes,...selected],signal);
           patch.candidate={...c,trial:{...trial,at},caseIds:selected.map(x=>x.id)};
-          patch.cursor=s.confirmed.length?(offset+rotate.length)%s.confirmed.length:0;
+        }else if(rotate.length && engine.replay){
+          patch.replay=await engine.replay(s.active,rotate,signal);
         }
+        patch.cursor=pool.length?(offset+rotate.length)%pool.length:0;
       }
       signal.throwIfAborted();
     }catch{

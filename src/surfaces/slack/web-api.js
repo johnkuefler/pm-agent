@@ -91,10 +91,11 @@ async function fetchSlackThread(channel, threadTs, { signal = undefined, oldest 
 // line and Nora would be reacting with zero context. Returns the raw Slack messages in
 // chronological order (oldest→newest, ending with the trigger) or null on failure.
 async function fetchSlackChannelHistory(channel, latestTs, limit = 12,
-  { signal = undefined } = {}) {
+  { signal = undefined, metadata = false } = {}) {
   try {
     const params = new URLSearchParams({ channel, limit: String(limit), inclusive: 'true' });
     if (latestTs) params.set('latest', latestTs);
+    if (metadata) params.set('include_all_metadata','true');
     const r = await axios.get(`https://slack.com/api/conversations.history?${params.toString()}`, {
       headers: { Authorization: `Bearer ${process.env.SLACK_BOT_TOKEN}` }, timeout: 6000, signal,
     });
@@ -196,7 +197,7 @@ async function resolveSlackUserByName(name) {
 }
 
 // Post a requested Slack reply to a channel or user, threaded if given.
-async function postSlackMessageReceipt(target, text, threadTs, { post = axios.post, head = axios.head, gifId = null } = {}) {
+async function postSlackMessageReceipt(target, text, threadTs, { post = axios.post, head = axios.head, gifId = null, receiptId } = {}) {
   if (!target || !text) return { ok: false, error: 'target and text are required' };
   let channelId = target;
   if (String(target).startsWith('U')) {
@@ -206,6 +207,7 @@ async function postSlackMessageReceipt(target, text, threadTs, { post = axios.po
     channelId = dm?.data?.channel?.id || target;
   }
   const payload = { channel: channelId, ...formatSlackMessagePayload(text) };
+  if(receiptId)payload.metadata={event_type:'nora_job_result',event_payload:{receipt:receiptId}};
   let attachedGif = null;
   const gif = getBanterGif(gifId);
   if (gif) {
