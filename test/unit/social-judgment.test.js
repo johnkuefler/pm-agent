@@ -96,9 +96,12 @@ test('the appraiser can clarify an unresolved subject or accept a newly identifi
   const run=(turn,unresolved)=>judge({apiKey:'test',voice:true,
     dialogue:{group:true,context:{sharing:true,view:'Page proof',unresolved},recentIssues:[]},
     post:async()=>reply({basis:'external',turn})});
-  await assert.rejects(run('clarify'));
-  const result=await run('clarify','Which repo?');
-  assert.equal(result.clarify,true);
+  const clarify='Which page should I check?';
+  await assert.rejects(run({clarify}));
+  for(const bad of [{clarify,read:'github'},{clarify,move:'work'},{clarify:'Do this.'},{clarify:'Which? Where?'}])
+    await assert.rejects(run(bad,'Which repo?'));
+  const result=await run({clarify},'Which repo?');
+  assert.equal(result.clarify,clarify);
   assert.deepEqual(result.sources,[]);
   assert.equal((await run({read:'confluence',visibleSubject:'Page proof'},'Which repo?')).visibleSubject,'Page proof');
 });

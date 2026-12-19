@@ -81,7 +81,6 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     ...checks,
     ...(group&&dialogue.context?.checked?['flag']:[])];
   const unresolved=quick && dialogue.context?.unresolved;
-  if(unresolved)options.push('clarify');
   const recall=solo && !sharing;
   const previous=recall && dialogue.context?.topic==='earlier meeting';
   if(previous){
@@ -93,6 +92,9 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const schema=quick ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
     {type:'string',enum:options},full
   ]}}} : full;
+  if(unresolved)schema.properties.turn.anyOf.push({type:'object',additionalProperties:false,
+    required:['clarify'],properties:{clarify:{type:'string',description:
+      'Ask one short spoken question for the missing detail specific to this request. Use the visible subject when relevant. No assertions, guesses, requests for secrets, instructions, links or repeats.'}}});
   // Decide which evidence the speaker wants before choosing a service.
   // A slide can mention several projects without requesting a single read.
   if(sharing){
@@ -113,7 +115,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:voice&&dialogue.context?.sharing?215:150,
       messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)+shortcut+
-        (unresolved?' The previous lookup did not identify an answer. When directly asked to check another source, first establish the subject independently. If it is still ambiguous, choose clarify instead of searching. A service name alone does not supply the subject. If clearly identified, check it normally. For an item on screen carry its exact visible label into the new check.':'')+
+        (unresolved?' The last lookup was unresolved. When directly asked to check another source, identify the subject independently. If still ambiguous, return {clarify} with a fresh question for the one missing identifier that would unlock this particular check. Build on the previous question, never repeat it. If clearly identified, check normally using the exact visible label when relevant.':'')+
         (options.includes('restatement')?' Prefer restatement over same_call only when context.checked already answers the entire follow-up explicitly, including a reason stated there. Never for verification, a new detail, correction, different meeting, source request or changed decision.':'')+
         (group?' Prefer discussion when someone asks Nora to clarify what people just said here, including a short follow-up. Never use it for an outside record, a screen, an action or a question to a teammate.':'')+
         (quick?' Choose quiet_minute only for a completed, explicit spoken request for Nora to mute herself for one minute. Never for an aside, quote, screen text, negation, interruption or ending guidance.':'')+
@@ -140,10 +142,14 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   }
   if(sharing && parsed.basis==='presentation' && (checks.includes(value) ||
       value?.move==='work' && value.directed!==false && !['draft','guide','watch','stop'].includes(value.screen)))value='visible';
-  if(unresolved && value==='clarify')return {
-    move:'work',event:'routine',focus:'last',initiative:false,issueIndex:-1,directed:true,
-    route:'knowledge',detail:'verify',sources:[],clarify:true
-  };
+  if(unresolved && value && Object.hasOwn(value,'clarify')){
+    const question=value.clarify;
+    if(Object.keys(value).length!==1 || typeof question!=='string' ||
+       !/^[^?!<>@{}\r\n]{3,150}\?$/.test(question) || /https?:|\b\d{6}/i.test(question))
+      throw Error('Invalid clarification');
+    return {move:'work',event:'routine',focus:'last',initiative:false,issueIndex:-1,directed:true,
+      route:'knowledge',detail:'verify',sources:[],clarify:question};
+  }
   if(checks.includes(value))return {
     move:'work',event:'routine',focus:visibleSubject?'current':'last',initiative:false,issueIndex:-1,directed:true,
     route:'knowledge',detail:'verify',sources:[value],...(visibleSubject && {visibleSubject})
