@@ -73,6 +73,11 @@ test('a visual verification request can select a single approved record service 
   assert.equal(check.directed,true);
   assert.equal(check.focus,'last');
   assert.deepEqual(check.sources,['github']);
+  const presentation=await judge({apiKey:'test',voice:true,
+    dialogue:{group:true,context:{sharing:true},recentIssues:[]},
+    post:async()=>reply({basis:'presentation',turn:'teamwork'})});
+  assert.equal(presentation.screen,'visible');
+  assert.deepEqual(presentation.sources,[]);
   assert.deepEqual((await run('visible')).sources,[]);
   await assert.rejects(run('github',false));
   await assert.rejects(run('arbitrary'));

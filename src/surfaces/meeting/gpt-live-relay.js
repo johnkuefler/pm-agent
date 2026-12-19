@@ -359,6 +359,7 @@ function createGptLiveMeetingRelay({
       recoverInvitation:decision=>provider.send(JSON.stringify({type:'session.commentary.append',delegation_id:null,
         event_id:crypto.randomUUID(),content:invitation(decision)})),
       waitingForLine:audible=>bridge?.waitingForLine?.(audible),
+      progress:()=>bridge?.progress?.(),
       reviewing:()=>appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
       nativeReply:()=>!waitingForSpeech && current() && transport.ready && !bridge?.waitingForLine?.() &&
         bridge?.context?.()?.topic!=='earlier meeting',

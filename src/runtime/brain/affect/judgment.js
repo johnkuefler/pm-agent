@@ -91,6 +91,13 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const schema=quick ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
     {type:'string',enum:options},full
   ]}}} : full;
+  // Decide which evidence the speaker wants before choosing a service.
+  // A slide can mention several projects without requesting a single read.
+  if(sharing){
+    schema.properties={basis:{type:'string',enum:['presentation','external','conversation'],
+      description:'Presentation for what can be seen now, earlier views and differences between them. External only when the speaker wants independent facts beyond the presentation. Conversation for everything else.'},...schema.properties};
+    schema.required.unshift('basis');
+  }
   if(recall && !previous){
     schema.required.push('readback');
     schema.properties.readback={type:['string','null'],description:'Only when asking what was shown on a named slide or screen in a previous meeting, copy the distinctive subject name verbatim from latestUtterance. Omit the word slide. Use null for reasoning, comparisons, decisions, unnamed screens, and everything else.'};
@@ -112,7 +119,9 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(choice?.finish_reason!=='stop'||choice.message?.refusal)throw new Error('Incomplete appraisal');
   const parsed=JSON.parse(choice.message.content);
   if(quick && (!parsed || !Object.hasOwn(parsed,'turn') || Object.keys(parsed).some(k=>!Object.hasOwn(schema.properties,k))))throw new Error('Invalid voice appraisal');
-  const value=quick ? parsed.turn : parsed;
+  let value=quick ? parsed.turn : parsed;
+  if(sharing && parsed.basis==='presentation' && (checks.includes(value) ||
+      value?.move==='work' && value.directed!==false && !['draft','guide','watch','stop'].includes(value.screen)))value='visible';
   if(checks.includes(value))return {
     move:'work',event:'routine',focus:'last',initiative:false,issueIndex:-1,directed:true,
     route:'knowledge',detail:'verify',sources:[value]

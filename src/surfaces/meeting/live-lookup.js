@@ -393,7 +393,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         // The provider can acknowledge a turn before its read finishes.
         if(hasReply(revision))return;
         if(compose)return;
-        progressSpoken=true;
+        delivery.progress=progressSpoken=true;
         say('Let me check that for you.');
       }, Math.min(progressMs,Math.max(750,progressMs-elapsed)));
       progressTimer.unref?.();
@@ -513,6 +513,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(audible)turnDelivery.withheld=true;
     return true;
   }
-  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare,takeCheck,recentCheck };
+  return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare,takeCheck,recentCheck,
+    progress:()=>turnDelivery?.progress && !turnDelivery.submitted };
 }
 module.exports = { voiceLookup };
