@@ -303,6 +303,18 @@ test('already spoken or unrelated group replies stay out of the fallback',async 
   assert.equal(state.lines.length,0);
 });
 
+test('a native acknowledgment cannot stand in for the requested source check',async t=>{
+  const {state,input,bridge,decide}=room(t);
+  state.grant=true;
+  state.direct=false;
+  input('Does our handbook say who signs off?');
+  bridge.delivered({delta:'I’ll check.'});
+  await decide('knowledge','work',{focus:'current',sources:['confluence'],directed:true});
+  await bridge.delegate({delegation:{target:'client',id:'late'}});
+  assert.equal(state.reads.length,1);
+  assert.deepEqual(state.lines,['Document answer.']);
+});
+
 test('an explicit verification starts without a second caption wait and shares the read with the voice provider',async t=>{
   const {state,input,bridge}=room(t);
   state.grant=true;

@@ -34,7 +34,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, progress, 
     if(expected || holding || silent || !decision?.invited || !Number.isFinite(releasedAt))return;
     expected=true;
     stats.invitedTurns=(stats.invitedTurns||0)+1;
-    if(waitingForAudio!==false && group?.() && !lookupPending && !waitingForLine?.())invitation=decision;
+    if(waitingForAudio!==false && (group?.() || direct && decision.move==='chat') &&
+       !lookupPending && !waitingForLine?.())invitation=decision;
   }
   const stats = {turns:0, yields:0, extendedPauses:0, onsetSamples:0, onsetFast:0,
     lookupSubmissions:0, lookupAudio:0};
@@ -220,7 +221,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, progress, 
     // two models. Keep the group addressee check while it is running.
     const prepared=assessing && nativeReply?.() && !checkingClose?.() && pending.some(([,audible])=>audible);
     const solo=direct && !shared;
-    const waitMs=solo ? (prepared?0:inFlight?.()?5000:2600) : (prepared && !inFlight?.()?1250:1800);
+    const waitMs=solo ? (prepared?0:inFlight?.()?5000:2600) : prepared ? (inFlight?.()?1500:1250) : 1800;
     const waiting=assessing && quietMs<waitMs;
     if (holding && quietMs >= threshold && !waiting) {
       stats.turns++;
