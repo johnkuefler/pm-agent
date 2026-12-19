@@ -8,7 +8,7 @@ const { resolveSpokenClient } = require('./spoken-clients');
 const waitForResult='Wait silently for the server result. Speak only the supplied line once, from the beginning.';
 
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, dictate, references, available, screen, canLookup = () => true, resolve, financial=()=>false,
-  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
+  now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal, bufferedReply }) {
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
   let pending, prepared, prepareHistory, words = '', lastEnd = -1;
   let timer, turnDelivery, received=0;
@@ -102,11 +102,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(turnDelivery?.nextCue){
       const cue=turnDelivery.nextCue;
       delete turnDelivery.nextCue;
-      if(available() && scopeNow()?.revision===historyRevision && canLookup()){
-        const repeat=isDirect() && recentCheck() ?
-          ' If the question is fully answered by a server-verified fact from that same meeting already given in this exchange, say it directly. Delegate for a fresh check, a source, any new detail or uncertainty.' : '';
-        send({type:'session.thinking.append',delegation_id:null,event_id:randomUUID(),content:cue+repeat});
-      }
+      if(available() && scopeNow()?.revision===historyRevision && canLookup())
+        send({type:'session.thinking.append',delegation_id:null,event_id:randomUUID(),content:cue});
     }
     // Acoustic interruption precedes the next words, sometimes by a full
     // second. Cancel unsent work now, retaining the last submitted exchange.
@@ -178,6 +175,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(awaitingWords || !words || !available() || decision!==appraisal?.())return;
     preface=decision.detail==='preface';
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
+    // The model can answer from the last checked line. Leave a native
+    // opening intact. An explicit delegation still reopens the record.
+    if(decision.restatement && isDirect() && !screen?.() && decision.restatement===recentCheck() &&
+        (bufferedReply?.() || hasReply(transcriptRevision))){
+      discardPreview();
+      return;
+    }
     const prior=lookupHistory(decision,transcriptRevision).at(-1);
     const conversational=conversationTurn(decision,prior);
     const checkWords=conversational && isDirect();
