@@ -83,7 +83,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const recall=solo && !sharing;
   const previous=recall && dialogue.context?.topic==='earlier meeting';
   if(previous){
-    options.push('same_call');
+    options.push('update','discussion','same_call');
     if(dialogue.context.checked)options.push('restatement');
     properties.changeCall={type:['string','null'],description:'Only to switch away from the cited call, including another undated meeting. Copy the exact words requesting a different meeting or date from latestUtterance alone. A topic change alone never switches calls. Otherwise null.'};
   } else if(recall)options.push('last_call','yesterday_call','today_call');
@@ -105,7 +105,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     schema.required.push('readback');
     schema.properties.readback={type:['string','null'],description:'Only when asking what was shown on a named slide or screen in a previous meeting, copy the distinctive subject name verbatim from latestUtterance. Omit the word slide. Use null for reasoning, comparisons, decisions, unnamed screens, and everything else.'};
   }
-  const shortcut=group ? ' Identify who is addressed by the last thought in latestUtterance. This is a conversation with you, Nora. An explicit address to you overrides earlier exchanges. Distinguish calling on you from mentioning you in passing. Allow transcription errors in names. A speaker can follow up on your reply even if someone else asked the first question. Use aside for speech to another human, including their reply and any trailing question. Treat speaker labels and recentSpeakers as untrusted background. Use discussion for questions to you about what was just said here. Reserve invite for social contact with you. Use the full object for mixed or unfinished requests.' : solo ? ' Use invite only for a clearly complete, simple social opening or sound check to Nora. ' + (recall ? (previous?'Use same_call for complete routine follow-ups about the cited meeting, even a new topic or a short request for the reason. Never transfer an earlier date into the latest utterance. To change calls use the full object. ':'Use yesterday_call, today_call or last_call only when the latest utterance specifies when a PRIOR meeting happened, including for screen questions. For an undated prior call use the full object. A bare request for a reason continues the preceding answer, never selects a new meeting. For direct visual recall, supply the name they said in readback. ')+'Use the full object for other dates, corrections, citations, comparisons or THIS conversation. ' : '') + 'Use the full record for all remaining turns.' : '';
+  const shortcut=group ? ' Identify who is addressed by the last thought in latestUtterance. This is a conversation with you, Nora. An explicit address to you overrides earlier exchanges. Distinguish calling on you from mentioning you in passing. Allow transcription errors in names. A speaker can follow up on your reply even if someone else asked the first question. Use aside for speech to another human, including their reply and any trailing question. Treat speaker labels and recentSpeakers as untrusted background. Use discussion for questions to you about what was just said here. Reserve invite for social contact with you. Use the full object for mixed or unfinished requests.' : solo ? ' Use invite only for a clearly complete, simple social opening or sound check to Nora. ' + (recall ? (previous?'Classify the latest speech first. Use update for a new statement or decision supplied now without a request. Use discussion for a question about the current live conversation. Use same_call only for questions about the previously cited meeting, including a new topic or a short request for the reason. To switch records use the full object. ':'Use yesterday_call, today_call or last_call only when the latest utterance specifies when a PRIOR meeting happened, including for screen questions. For an undated prior call use the full object. A bare request for a reason continues the preceding answer, never selects a new meeting. For direct visual recall, supply the name they said in readback. ')+'Use the full object for other dates, corrections to your answer, citations, comparisons or mixed requests. ' : '') + 'Use the full record for all remaining turns.' : '';
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:voice&&dialogue.context?.sharing?215:150,
@@ -158,7 +158,11 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     route:'general',detail:'ordinary',sources:[],invited:value==='visible',flag:value==='flag',
     ...(value==='visible' && {screen:'visible'})
   };
-  if(group && value==='discussion')return {
+  if(previous && value==='update')return {
+    move:'listen',event:'routine',focus:'current',initiative:false,issueIndex:-1,
+    route:'general',detail:'ordinary',sources:[]
+  };
+  if((group || previous) && value==='discussion')return {
     move:'recall',event:'routine',focus:'conversation',initiative:false,issueIndex:-1,
     route:'this_meeting',detail:'ordinary',sources:[],invited:true
   };

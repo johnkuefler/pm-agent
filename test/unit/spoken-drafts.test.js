@@ -546,6 +546,26 @@ test('automatic document responses do not force a restart and discussion cannot 
   assert.deepEqual(state.lines,['Document answer.']);
 });
 
+test('a new decision after historical recall stays in the room, then a question checks the current conversation',async t=>{
+  const {input,bridge,state,decide}=room(t);
+  state.grant=true;
+  state.answer={text:'The earlier decision was west.',sources:[{resource:'meeting',documentId:'one'}],briefTurn:{route:'history'}};
+  input('Which route did we decide on last week?');
+  await decide('history');
+  input('For this trip, we chose the east route.');
+  await decide('general','listen',{focus:'current',sources:[]});
+  await bridge.delegate({delegation:{target:'client',id:'update'}});
+  assert.equal(state.reads.length,1);
+  assert.equal(state.checks.length,0);
+  bridge.delivered({delta:'East for this trip.'});
+  state.excerpts='For this trip, we chose the east route.';
+  input('And what did we decide here?');
+  await decide('this_meeting','recall',{focus:'conversation',invited:true});
+  assert.equal(state.reads.length,1);
+  assert.equal(state.checks.length,1);
+  assert.equal(state.checks[0].excerpts,state.excerpts);
+});
+
 test('a native answer wins when a matching delegation is late', async t=>{
   const {native,state,bridge}=room(t);
   native('What had I asked for?', 'Review only.');
