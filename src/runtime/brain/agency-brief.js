@@ -51,6 +51,7 @@ function meetingClient(title,clients){
   return candidates.length===1?candidates[0]:null;
 }
 function briefState(row,stamp=Date.now()){
+  if(row?.unconfigured && !row.sections?.length && row.updated && stamp-row.updated<2*HOUR)return 'unconfigured';
   if(!row?.updated||stamp-row.updated>=2*HOUR||!row.summary?.text||!row.sections?.length)return 'failed';
   return row.failures||row.summary.extractive||stamp-row.updated>70*60000?'degraded':'healthy';
 }
@@ -161,10 +162,17 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   }
   async function refresh(r,historyIds,signal) {
     const key=briefKey(r.id),stamp=now();
-    const claim=await store.update(key,prev=>prev?.next>stamp&&!(prev.summary?.extractive&&!prev.status&&!prev.attempt)?null:{...prev,next:stamp+120000,attempt:stamp,
+    const claim=await store.update(key,prev=>prev?.next>stamp&&!prev.unconfigured&&!(prev.summary?.extractive&&!prev.status&&!prev.attempt)?null:{...prev,unconfigured:false,next:stamp+120000,attempt:stamp,
       forecast:affect?.forecast(prev?.observation,stamp)});
     if(!claim.changed)return;
     const jobs=[...r.projects.map(p=>()=>project(p,signal)),...r.agents.map(a=>()=>fleet(r,a,signal)),...r.vaults.map(v=>()=>wiki(v,signal))];
+    if(!jobs.length){
+      // Only a new directory snapshot can supply a source. Do not ask the
+      // summarizer to fill the gap or retry it as a failing connection.
+      await store.update(key,prev=>prev?.attempt!==stamp?null:{client:r.id,name:r.name,sections:[],meetings:historyIds,
+        unconfigured:true,status:'unconfigured',updated:stamp,next:stamp+HOUR});
+      return false;
+    }
     const sections=[];let failures=0;
     for(let i=0;i<jobs.length;i+=3) {
       signal?.throwIfAborted();
@@ -216,7 +224,8 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     const due=(await Promise.all(clients.map(async r=>{
       const previous=await store.read(briefKey(r.id));
       const legacy=previous?.summary?.extractive&&!previous.status&&!previous.attempt;
-      return {r,next:legacy?0:previous?.next||0,updated:previous?.updated||0,previous:previous?.observation};
+      const connected=previous?.unconfigured && (r.projects.length||r.vaults.length||r.agents.length);
+      return {r,next:legacy||connected?0:previous?.next||0,updated:previous?.updated||0,previous:previous?.observation};
     }))).filter(p=>p.next<=stamp).sort((a,b)=>a.next-b.next);
     const plan=await affect?.schedule(due,stamp);
     const concurrency=plan?.concurrency || 4;
@@ -235,6 +244,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     const problems=[];
     for(const c of reg?.clients||[]){
       const b=saved.get(c.id),state=briefState(b,now());
+      if(state==='unconfigured')counts.unconfigured??=0;
       counts[state]++;
       if(state!=='healthy')problems.push({name:c.name,state,next:b?.next||null});
     }

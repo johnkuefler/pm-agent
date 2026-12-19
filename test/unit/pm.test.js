@@ -464,12 +464,16 @@ function conversational(h){
 const answer={answer:'There are {shared.open} open shared tasks.',proposal:null};
 test('sponsor Slack stage totals use current data and suppress old plans after a stage change',async()=>{
   const h=conversational(harness());h.actions=[];
+  const receipts=[];
+  h.deps.pmReceipt=async(...args)=>{receipts.push(args);throw Error('audit unavailable');};
   h.restricted.tasks=Array.from({length:21},(_,i)=>({...h.restricted.tasks[0],id:String(100+i),
     stages:[{key:'1/3',name:'Client Review'}],owners:[],due:null,minutes:i===0?60:0}));
   await h.init();await h.tick();
   h.response={answer:'{private.stageAA.unassigned} items are in Client Review.'};
   await h.talk('How are things going?','status');
   assert.equal(h.previous.text,'21 items are in Client Review.');
+  assert.equal(receipts.length,1);
+  assert.deepEqual(receipts[0],[{channel:h.messages.at(-1).channel,inboundTs:String(Number(h.previous.ts)-1)},h.previous.ts]);
   assert.equal(h.questions.at(-1).work.private[0].stages[0],'Client Review');
   assert.equal(h.questions.at(-1).byStage.private[0].tokens.missingEstimate,'{private.stageAA.missingEstimate}');
   assert.equal(h.questions.at(-1).metrics['private.stageAA.missingEstimate'],20);

@@ -238,6 +238,10 @@ function dialogue({deps,read,control,decide,key}){
       signal.throwIfAborted();
       const result=await slack('chat.postMessage',{channel:event.channel,text,unfurl_links:false,unfurl_media:false,parse:'none'});
       check(result.ok&&result.channel===event.channel&&result.ts,'delivery');
+      // Private PM replies bypass the normal Slack sender. Record the
+      // delivery receipt only, never the sponsor's project details.
+      try { await deps.pmReceipt?.({channel:event.channel,inboundTs:event.ts},result.ts); }
+      catch { /* A failed audit must not send the reply twice. */ }
       await store.update(memory,last=>Number(last?.ts)>=Number(result.ts)?null:{
         project:p.id,ts:result.ts,bodyHash:hash(text),action,control:request,feedback,expires:now()+(request?600000:3600000)});
       return '';

@@ -91,6 +91,25 @@ test('group review saves the final attempt for the addressee of a rolling questi
   assert.deepEqual(calls,['Jamie','Jamie do you think Nora can hear us']);
   assert.equal(f.decision()?.move,'pause');
 });
+test('a delegation resolves the final caption once after two obsolete partial captions',async t=>{
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {move:'work',focus:'current',initiative:false,event:'routine',issueIndex:-1,route:'history'};
+  },{acoustic:true});
+  t.after(f.reset);
+  f.resume(true);f.fragment('What');f.pause(true);
+  await f.resolve();
+  f.fragment(' did we',0);await f.resolve();
+  f.fragment(' see on the last call?',0);
+  assert.equal(f.decision(),null);
+  const [a,b]=await Promise.all([f.resolve(),f.resolve()]);
+  assert.equal(a.route,'history');
+  assert.equal(a,b);
+  f.fragment(' Actually',0);await f.resolve();
+  assert.deepEqual(calls,['What','What did we','What did we see on the last call?']);
+});
+
 test('disabled access skips classification and the per-minute limit bounds spend', async t => {
   let calls = 0;
   const f = fixture(async () => { calls++; return { event: 'routine', issueIndex: -1 }; });
