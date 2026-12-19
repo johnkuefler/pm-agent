@@ -62,14 +62,40 @@ for(const change of ['none','revoked','scope','mute','withheld','group','expired
   assert.equal(cues().length,['revoked','scope','mute'].includes(change)?0:1);
   if(['none','withheld','expired','mismatch'].includes(change)){
     input('Could you say that again?');
-    state.buffered=change!=='withheld';
-    await decide('history','work',{restatement:'The screen showed 47.'});
+    state.decision={route:'history',move:'work',focus:'last',restatement:'The screen showed 47.'};
+    bridge.classified(state.decision);
+    if(change==='none')bridge.delivered({delta:'47.'});
+    await new Promise(setImmediate);
+    assert.equal(state.reads.length,['none','withheld'].includes(change)?1:2);
+    t.mock.timers.tick(200);
+    await new Promise(setImmediate);
     assert.equal(state.reads.length,change==='none'?1:2);
-    if(change==='none'){
-      await bridge.delegate({delegation:{target:'client',id:'recheck'}});
-      assert.equal(state.reads.length,2);
-    }
   }
+});
+
+for(const change of ['plays','quiet','delegated','interrupted','new date'])test('a checked follow-up yields only to active audio: '+change,async t=>{
+  const {state,input,bridge,decide,tick}=room(t);
+  state.grant=true;
+  state.answer={text:'The screen showed 47.',sources:[{resource:'agency:meeting:one',documentId:'one'}],
+    briefTurn:{route:'history',urls:['one']}};
+  input('What was on the slide?');
+  await decide('history');
+  input('What was that figure again?');
+  state.buffered=true;
+  state.decision={move:'work',focus:'last',route:'history',detail:'personal_history',compact:true,
+    ...(change==='new date' && {callDate:'2026-12-01'})};
+  bridge.classified(state.decision);
+  await new Promise(setImmediate);
+  if(change==='new date')return assert.equal(state.reads.length,2);
+  assert.equal(state.reads.length,1);
+  if(change==='plays')bridge.delivered({delta:'47.'});
+  if(change==='interrupted')bridge.resume();
+  if(change==='delegated'){
+    await bridge.delegate({delegation:{target:'client',id:'recheck'}});
+    assert.equal(state.reads.length,2);
+  }
+  await tick();
+  assert.equal(state.reads.length,['plays','interrupted'].includes(change)?1:2);
 });
 
 test('a new update after a cited call does not trigger a blind read on appraisal timeout',async t=>{
