@@ -107,6 +107,10 @@ test('a new screen comparison preserves the subject without inheriting a prior q
     dialogue:{group:true,context:{sharing:true,view:'Test plan'},recentIssues:[]},post:async()=>reply({basis,turn})});
   const turn={read:'teamwork',visibleSubject:'Test plan'};
   const result=await run(turn);
+  const aside=await run(turn,'teammate');
+  assert.equal(aside.move,'pause');
+  assert.equal(aside.invited,false);
+  assert.deepEqual(aside.sources,[]);
   assert.deepEqual(result.sources,['teamwork']);
   assert.equal(result.focus,'current');
   assert.equal(result.visibleSubject,'Test plan');
