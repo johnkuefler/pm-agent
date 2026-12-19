@@ -520,9 +520,9 @@ test('a missing subject can be clarified without searching or naming candidates'
   state.answer={text:'Which repository?',sources:[]};
   input('Check the code');await decide('knowledge','work',{sources:['github']});
   assert.equal(bridge.context().unresolved,state.answer.text);
-  input('And who approved this?');await decide('knowledge','work',{detail:'verify',clarify:true,sources:[]});
+  input('And who approved this?');await decide('knowledge','work',{detail:'verify',clarify:'Which change was up for approval?',sources:[]});
   assert.equal(state.reads.length,1);
-  assert.match(state.lines.at(-1),/\?$/);
+  assert.equal(state.lines.at(-1),'Which change was up for approval?');
   state.revision='other';
   assert.equal(bridge.context().unresolved,undefined);
 });

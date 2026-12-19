@@ -430,7 +430,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         return recap(question,discussion(),relevant,signal,{...context(),compose});
       };
       const result = isDiscussion ? await reviewedDiscussion()
-        : decision?.clarify && prior?.unresolved ? {text:'Which specific project or process should I check?',sources:[]}
+        : decision?.clarify && prior?.unresolved && !financial(decision.clarify) && decision.clarify!==prior.unresolved ?
+          {text:decision.clarify,sources:[]}
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
