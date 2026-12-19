@@ -15,7 +15,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
   let transcriptRevision, awaitingWords=false;
   let history = [], historyRevision;
   const seen = new Set();
-  let checked;
+  let checked, restating;
   function recentCheck(){
     if(checked && checked.until>now() && checked.revision===scopeNow()?.revision && canLookup())return checked.text;
   }
@@ -59,13 +59,16 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(!isDirect() || !available() || !revision || scopeNow()?.revision!==revision ||
         !recap || !discussion || awaitingWords || !question || financial(question) ||
         hasReply(revision) || signal.aborted)return;
-    const excerpts=discussion();
+    // A pinned historical record is independent of the length of this
+    // meeting. Avoid rendering the running transcript on that path.
+    const meta={...context(),preview:true};
+    const pinned=prepareHistory && meta.topic==='earlier meeting' && canLookup();
+    const excerpts=pinned ? '' : discussion();
     if(excerpts.length>6000)return;
     const controller=new AbortController();
     const guard=AbortSignal.any([signal,controller.signal,AbortSignal.timeout(4000)]);
     const turns=historyRevision===revision ? history : [];
-    const meta={...context(),preview:true};
-    if(prepareHistory && meta.topic==='earlier meeting' && canLookup()){
+    if(pinned){
       prepared={revision,controller,guard,turns,historyDraft:prepareHistory(question,guard)};
       return true;
     }
@@ -79,6 +82,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     return true;
   }
   function cancel(handoff=false) {
+    restating=undefined;
     if(handoff!==true)checked=undefined;
     prepareHistory=undefined;
     discardPreview();
@@ -133,9 +137,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // The voice model can answer without a lookup. Pair its reply with the
     // actual question before another caption or acknowledgment replaces it.
     if(hasReply(revision) && transcriptRevision===revision){
-      previous={revision,question:words.trim(),reply:spoken,native:!turnDelivery?.submitted};
+      const cited=turnDelivery?.submitted || (restating && restating===recentCheck());
+      previous={revision,question:words.trim(),reply:spoken,native:!cited};
       if(previous.native)checked=undefined;
     }
+    restating=undefined;
     stopPending();
     const gap = event.start_ms - lastEnd;
     freshReply=true;
@@ -203,10 +209,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // Classification completes inside the audio hold. Give the next input
     // packets a chance to release a checked follow-up before replacing it.
     // Provider delegations, fresh reads and new dates never wait on this.
-    const continuation=ready && sharedRead && !decision.callDate && !decision.sources?.length && !screen?.() &&
-      (decision.route==='history' || decision.route==='followup') &&
-      context()?.topic==='earlier meeting' && recentCheck();
-    const grace=continuation && (decision.restatement===continuation ||
+    const historical=decision.route==='history' || (decision.route==='followup' && context()?.topic==='earlier meeting');
+    const continuation=ready && historical && !decision.callDate && !decision.sources?.length &&
+      !screen?.() && context()?.topic==='earlier meeting' && recentCheck();
+    if(continuation && decision.restatement===continuation)restating=continuation;
+    const grace=continuation && (restating ||
       (bufferedReply?.() && decision.compact && decision.focus==='last' && decision.detail==='personal_history'));
     const start=()=>{
       if(turnDelivery||decision!==appraisal?.()||!available()||(directOnly&&!isDirect())||
@@ -214,14 +221,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };
-    if(grace){
-      timer=setTimeout(start,180).unref();
-      return;
-    }
     // Claim the turn before any buffered voice can be released.
-    if(ready && (checkWords || decision.route==='history' || (decision.route==='followup' && context()?.topic==='earlier meeting')))return start();
-    timer=setTimeout(start,ready?0:Math.max(0,settleMs-(now()-received)));
-    timer.unref?.();
+    if(ready && !grace && (checkWords || historical))return start();
+    timer=setTimeout(start,grace?180:ready?0:Math.max(0,settleMs-(now()-received))).unref();
   }
   async function delegate(event) {
     const id = event.delegation?.id;
@@ -271,7 +273,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     delivery.waiting=!automatic && !hasReply(revision);
     const notified=delivery.waiting && !!question && !!resolve;
     if(notified)append('session.thinking.append',waitForResult);
-    const decision=appraisal?.() || await resolve?.() || undefined;
+    const decision=automatic || appraisal?.() || await resolve?.() || undefined;
     if(!current() || (question && transcriptRevision!==revision)){
       if(pending===controller)stopPending();
       return;
@@ -420,6 +422,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(recheck && readback && recheck.readback===readback && recheck.sources[0]?.[1]===result.sources[0].documentId){
         sources=recheck.sources;
         delivery.timing=result.timing;
+        delivery.submitted=true;
         status='verified';
         return;
       }

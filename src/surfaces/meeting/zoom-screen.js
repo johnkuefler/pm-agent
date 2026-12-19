@@ -168,7 +168,7 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
             delete share.draft;
             delete share.pending;
             if(!await sink.publish(bytes,signal))return stop('publish');
-            if(!shown)log('visible');
+            if(!shown){log('visible');sink.visible?.();}
             shown=true;
             if(!valid())return stop('revoked');
             share.visibility='visible';

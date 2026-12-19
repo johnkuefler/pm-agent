@@ -98,6 +98,27 @@ for(const change of ['plays','quiet','delegated','interrupted','new date'])test(
   assert.equal(state.reads.length,['plays','interrupted'].includes(change)?1:2);
 });
 
+test('a checked restatement retains its citation and bypasses the long running transcript',async t=>{
+  const {state,bridge,input,decide}=room(t);
+  state.grant=true;
+  state.excerpts='x'.repeat(7000);
+  let preview;
+  state.answer={text:'The kite.',sources:[{resource:'meeting',documentId:'one'}],briefTurn:{route:'history',urls:['one']},
+    prepareHistory:question=>{preview=question;return {};}};
+  input('What did we decide?');
+  await decide('history');
+  input('Say that again?');
+  state.decision={move:'work',route:'history',restatement:'The kite.'};
+  bridge.classified(state.decision);
+  bridge.delivered({delta:'The kite.'});
+  input('Why?');
+  assert.equal(bridge.context().topic,'earlier meeting');
+  assert.equal(bridge.prepare(new AbortController().signal),true);
+  assert.equal(preview,'Why?');
+  state.revision='B';
+  assert.equal(bridge.context().topic,undefined);
+});
+
 test('a new update after a cited call does not trigger a blind read on appraisal timeout',async t=>{
   const {state,bridge,input,decide}=room(t,undefined,async()=>null);
   state.grant=true;

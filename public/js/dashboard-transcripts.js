@@ -52,9 +52,12 @@
         zoomPromiseOnly:'Check whether Nora delivered the promised result later',
         zoomNoProgress:'Did the follow-up add detail?',
         zoomContradiction:'Compare with the speaker’s earlier facts',
+        zoomEmbellishment:'Check for an unsupported detail',
+        zoomContinuityLoss:'Compare this answer with the previous turn',
         zoomTone:'Check tone or unsolicited advice'
       };
       const flags = new Map(reviews.map(r => [r.index, r.flags.map(k => labels[k]).filter(Boolean)]));
+      const delays = new Map(reviews.filter(r=>Number.isFinite(r.gapMs)).map(r=>[r.index,r.gapMs]));
       const content = document.getElementById('transcript-content');
       content.innerHTML = order.map(i => {
         const u = transcript[i];
@@ -63,6 +66,7 @@
           <div style="flex: 1;">
             <strong style="color: var(--accent-ink);">${escHtml(u.speaker)}</strong>
             <span style="color: var(--dim); font-size: 11px; margin-left: 8px;">${new Date(u.spoken_at || u.timestamp).toLocaleTimeString()}</span>
+            ${delays.has(i) ? '<small style="color:var(--dim)"> · '+(delays.get(i)/1000).toFixed(2)+'s to reply</small>' : ''}
             <div style="color: var(--text-2);">${escHtml(u.text)}</div>
             ${flags.get(i)?.length ? '<div style="color: var(--warn); font-size: 12px;">Suggested review · '+escHtml(flags.get(i).join(' · '))+'</div>' : ''}
           </div>

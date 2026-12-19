@@ -50,7 +50,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   }
   const starts = [], revisions = [];
   let paused=!acoustic, lastRequest=-1, decision=null, previousRisk=false;
-  let settled=!acoustic, possibleClose=false, lastCaptionAt;
+  let settled=!acoustic, possibleClose=false, lastCaptionAt, speechEnd;
 
   function express(next, openRisk = false) {
     if (state === next && previousRisk === openRisk) return;
@@ -88,7 +88,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     budget.push(now());
     count++;
     turnCalls++;
-    if(!acoustic)cancel();
+    // Solo captions can stream well behind the audio. Only the current
+    // request can supply the answer. Group closings can still extend a pause.
+    if(!acoustic || group?.()===false)cancel();
     const request = new AbortController();
     const began=now();
     pending.set(revision,request);
@@ -158,33 +160,22 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     schedule();
   }
   function schedule() {
-    // A second pause on the same caption must not replace the in-flight
-    // promise with a no-op just as a provider delegation starts waiting on it.
-    if(!words.trim() || lastRequest===generation || turnCalls>=3)return;
+    if(!paused || !words.trim() || lastRequest===generation || turnCalls>=3)return;
     const clause=acoustic && /[.!?…]$/.test(words.trim());
-    if(!paused)return;
-    // If revisions are running hot, wait for sustained silence instead of
-    // starting another provisional request on a partial caption.
     const solo=acoustic && group?.()===false;
-    // When both reads saw partial captions, the provider sometimes takes
-    // another second to delegate. Share its final attempt with a stable
-    // solo caption after sustained silence. Never race a group addressee.
     const final=turnCalls===2;
-    if(final && (!solo || !settled))return;
-    if(!settled && (turnCalls || (!clause && !solo) || revisions.at(-4)>now()-60000))return;
+    // Skip speculative work on a prefix when the audio clock already
+    // proves more speech is coming. A sustained pause or a delegation
+    // always works even on transports without aligned caption clocks.
+    if(!settled && (turnCalls || revisions.at(-4)>now()-60000 ||
+        (!clause && (!solo || speechEnd-lastEnd>captionMs))))return;
+    if(final && !solo)return;
     const revision=generation;
     clearTimeout(settle);
-    // Live speech can trail the sound by several caption packets. Reserve
-    // the final read for stable words instead of spending both attempts on
-    // a rolling prefix. A sentence boundary can still take the fast path.
-    // The pause and the caption stability window overlap. Restarting the
-    // whole timer here made an already stable question wait twice.
-    // Group review starts earlier. Reserve its second attempt for a
-    // stable addressee instead of spending both on rolling ASR fragments.
+    // Credit silence already observed. Keep more room for a revised
+    // addressee in a group and for the last solo revision.
     const stability=final ? Math.max(360,captionMs) :
       turnCalls && !solo ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
-    // The audio floor already detected a pause. A stable solo caption can
-    // start its first assessment now. Save the second for the final pause.
     const delay = acoustic && (final || !clause) ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision,final);},delay).unref();
   }
@@ -201,7 +192,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if(newTurn) {words='';turnContext=issues;turnCalls=0;lastEnd=-1;}
   }
   // Reserve the second attempt for sustained silence, never a mid-word gap.
-  function pause(final=true) {paused=true;settled=final;schedule();}
+  function pause(final=true, end) {paused=true;settled=final;speechEnd=end;schedule();}
   return {hear,reset,resume,pause,resolve,decision:()=>decision,timing:()=>decision && timing,
     inFlight,
     reviewing:()=>!decision && !!words.trim() && (inFlight() || lastRequest!==generation && turnCalls<2),

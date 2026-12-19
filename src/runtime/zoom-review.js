@@ -42,7 +42,9 @@ function exchanges(rows, safe) {
         at-last.end <= (bot ? 90 : 12)) {
       last.text += ' '+row.text;
       last.end = Math.max(last.end,end);
-    } else turns.push({index,id,recording,window,at,end,text:row.text,bot});
+      last.timed=last.timed && Number.isFinite(row.end_seconds) && row.end_seconds>=at;
+    } else turns.push({index,id,recording,window,at,end,text:row.text,bot,
+      timed:Number.isFinite(row.end_seconds) && row.end_seconds>=at});
   }
   // A long human turn can overlap several shorter turns before Nora replies.
   let humanEnd = -Infinity;
@@ -60,7 +62,8 @@ function exchanges(rows, safe) {
       prior.question.length<=600 && prior.answer.length<=600 ?
       {question:prior.question,answer:prior.answer} : undefined;
     const earlier=previous && prior.previous ? [...(prior.earlier||[]),prior.previous].slice(-3) : undefined;
-    pairs.push({i,index:a.index,question:q.text,answer:a.text,previous,...(earlier && {earlier})});
+    pairs.push({i,index:a.index,question:q.text,answer:a.text,previous,...(earlier && {earlier}),
+      ...(q.timed && {gapMs:Math.round((a.at-q.end)*1000)})});
   }
   return pairs;
 }
@@ -91,7 +94,8 @@ function zoomReview({db,store,safe,review,now}) {
     if (!store.read) return doc;
     const state=await store.read(key(doc.bot_id)).catch(()=>null);
     if (!state || state.expires<=now() || state.hash!==digest(doc.transcript)) return doc;
-    return {...doc, replyReviews:state.results.map(({index,flags})=>({index,flags}))};
+    return {...doc, replyReviews:state.results.map(({index,flags,gapMs})=>({index,flags,
+      ...(Number.isFinite(gapMs) && {gapMs})}))};
   }
 
   async function run(at,signal) {
@@ -130,7 +134,13 @@ function zoomReview({db,store,safe,review,now}) {
               try {
                 const r=await review({surface:'zoom',question:p.question,answer:p.answer,previous:p.previous,...(p.earlier && {earlier:p.earlier})},signal);
                 if (signal.aborted) break;
-                results.push({index:p.index,...score(r,p.previous)});
+                const result=score(r,p.previous);
+                if(Number.isFinite(p.gapMs)){
+                  result.gapMs=p.gapMs;
+                  result.counts.push('zoomTimed');
+                  if(p.gapMs>=3000)result.counts.push('zoomLongGap');
+                }
+                results.push({index:p.index,...result});
                 report.processed++;
                 report.status='reviewed';
               } catch { report.status='unavailable'; budget=0; break; }
