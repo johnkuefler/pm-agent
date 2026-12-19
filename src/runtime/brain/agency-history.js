@@ -80,7 +80,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false,priorUrls=[]}={}) {
+  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false,priorUrls=[],timing}={}) {
     const found=[];
     if(!workspace && !users?.length)return [];
     signal?.throwIfAborted();
@@ -116,6 +116,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         return attendance.signedInOnly===true && attendance.refreshAfter>Date.now();
       }).map(m=>m.id));
       if(ids.size) {
+        const start=Date.now();
         try {
           const matches=await semantic.meetings([...ids],question,signal,breadth+1);
           for(const hit of matches) {
@@ -123,6 +124,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
             if(ranked.length===breadth)break;
           }
         } catch { /* Keep the chronological lookup when search is down. */ }
+        finally {if(timing)timing.searchMs=Date.now()-start;}
         signal?.throwIfAborted();
         // A directory link may have changed while waiting for the query.
         if(!workspace){
@@ -196,7 +198,11 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         evidence ? (excerpt && !(workspace && visual) ? [] : [meetingText(discussion.slice(-18),financial)]) :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         excerpt ? [] : discussion.slice(-30).map(t=>t.text);
-      const text=[excerpt,recent,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
+      // When the whole record fits, keep the same evidence whichever chunk
+      // matched. A short follow-up may need both speech and the slide.
+      const complete=workspace && evidence?.content.length<=1450 && evidence.content
+        .replace('\n## Shared screen\n','\nShared screen observations: ').trim();
+      const text=complete || [excerpt,recent,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(text) && !financial(title))found.push({type:'meeting',key:m.id,title,
         // Only the directory-backed path requires signed-in attendance.
         // Never forward a roster, identity or other attendee information.

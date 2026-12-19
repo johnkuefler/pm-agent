@@ -10,7 +10,7 @@ const waitForResult='Wait silently for the server result. Speak only the supplie
 function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, dictate, references, available, screen, canLookup = () => true, resolve, financial=()=>false,
   now = Date.now, timeoutMs = 16000, logger = console, direct = false, settleMs = 1500, progressMs = 2100, onSubmitted, appraisal }) {
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
-  let pending, prepared, words = '', lastEnd = -1;
+  let pending, prepared, prepareHistory, words = '', lastEnd = -1;
   let timer, turnDelivery, received=0;
   let transcriptRevision, awaitingWords=false;
   let history = [], historyRevision;
@@ -65,6 +65,10 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const guard=AbortSignal.any([signal,controller.signal,AbortSignal.timeout(4000)]);
     const turns=historyRevision===revision ? history : [];
     const meta={...context(),preview:true};
+    if(prepareHistory && meta.topic==='earlier meeting' && canLookup()){
+      prepared={revision,controller,guard,turns,historyDraft:prepareHistory(question,guard)};
+      return true;
+    }
     const result=Promise.resolve().then(()=>{
       if(guard.aborted || !available() || !isDirect() || scopeNow()?.revision!==revision)return;
       return recap(question,excerpts,turns,guard,meta);
@@ -76,6 +80,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
   }
   function cancel(handoff=false) {
     if(handoff!==true)checked=undefined;
+    prepareHistory=undefined;
     discardPreview();
     stopPending();
     awaitingWords=true;
@@ -165,7 +170,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const prior=lookupHistory(decision,transcriptRevision).at(-1);
     const conversational=conversationTurn(decision,prior);
     const checkWords=conversational && isDirect();
-    if(!checkWords)discardPreview();
+    if(!checkWords && !(prepared?.historyDraft && ['history','followup'].includes(decision.route)))discardPreview();
     if(['close','pause','listen','celebrate','chat'].includes(decision.move) || (decision.move==='recall' && !checkWords)){
       clearTimeout(timer);
       discardPreview();
@@ -183,7 +188,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // The classifier has already established a complete question or a
     // follow-up anchored to this audience. Playback still waits for the floor.
     const sharedRead=!local && decision.route!=='roundup';
-    const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup') ||
+    const ready=!preface && (sharedRead && (decision.focus==='current' || decision.route==='followup' || decision.route==='history') ||
       checkWords);
     const directOnly=!local || checkWords;
     clearTimeout(timer);
@@ -290,7 +295,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const prior=relevant.at(-1);
     const isDiscussion = conversationTurn(decision,prior);
     const compose = isDiscussion && decision.move==='compose';
-    const candidate=isDiscussion && isDirect() && prepared?.revision===revision &&
+    const historical=route==='history' || (route==='followup' && prior?.briefTurn?.route==='history');
+    const compatible=prepared?.historyDraft ? historical && !isDiscussion : isDiscussion;
+    const candidate=compatible && isDirect() && prepared?.revision===revision &&
       prepared?.turns.length===relevant.length && prepared;
     if(!candidate)discardPreview();
     if(isDiscussion && hasReply(revision)){
@@ -298,7 +305,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       pending=null;
       return;
     }
-    delivery.waiting=!!isDiscussion;
+    delivery.waiting=!!isDiscussion || historical;
     const dateAnswer = route==='local_date' && require('../../lib/scheduling').agencyDateLabel();
     const continuing=prior?.roundup && (route==='followup' || ['verify','citation','another'].includes(decision?.detail));
     const update=!isDiscussion && (route==='roundup' || (continuing && (decision.detail==='citation' || !decision.sources?.length)));
@@ -342,7 +349,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       // When narrowing a cited answer, give the fresh read its normal
       // progress interval. An immediate second cue can queue ahead of it.
       const revisiting=prior?.sources?.length && (route==='followup' || decision?.focus==='last');
-      const elapsed=isDiscussion || revisiting ? 0 : Math.max(0,now()-received);
+      const elapsed=isDiscussion || historical || revisiting ? 0 : Math.max(0,now()-received);
       let progressSpoken=false;
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
@@ -371,6 +378,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
         : await answer({ question: resolved.question, history:relevant, scopeNow, signal, spoken: true, roundup,route,decision,
+          ...(candidate?.historyDraft && {historyDraft:candidate.historyDraft}),
           ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
       if (isDiscussion && automatic && hasReply(revision) && !progressSpoken)return;
@@ -395,6 +403,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(sourceCue && result.briefTurn && current())append('session.thinking.append',sourceCue);
       submitted = true;
       delivery.submitted = true;
+      prepareHistory=result.prepareHistory;
+      delivery.timing=result.timing;
+      if(result.timing?.prepared)delivery.prepared=true;
       status = 'submitted';
       submittedAt = now();
       const recover=isDiscussion && !progressSpoken ? ()=>{
@@ -440,7 +451,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if (pending === controller) pending = null;
       controller.abort();
       logger.info?.('Meeting lookup', { bot, turn: id, status });
-      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt, prepared:delivery.prepared } : null);
+      if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt, prepared:delivery.prepared, timing:delivery.timing } : null);
     }
   }
   function waitingForLine(audible) {

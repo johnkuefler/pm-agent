@@ -77,6 +77,21 @@ test('group voice shortcuts are closed labels, never an alternate source of inst
   for(const invalid of [{turn:'invite',extra:true},{turn:'ignore'},{turn:{...work,invited:true}},{turn:{...work,issueIndex:1}}])
     await assert.rejects(run(invalid));
 });
+test('compact history routing accepts dates and anchored solo follow-ups only',async()=>{
+  const run=(turn,context={},group=false)=>judge({apiKey:'test',voice:true,dialogue:{group,context,recentIssues:[]},post:async()=>reply({turn})});
+  for(const past of ['2026-12-18','latest',null]){
+    const result=await run({past});
+    assert.equal(result.route,'history');
+    assert.equal(result.callDate,past);
+    assert.equal(result.focus,'current');
+    assert.equal(result.move,'work');
+  }
+  assert.equal((await run({past:null},{topic:'earlier meeting'})).focus,'last');
+  await assert.rejects(run({past:null},{sharing:true}));
+  await assert.rejects(run({past:null},{},true));
+  for(const turn of [{past:'2026-02-29'},{past:42},{past:'same'},{past:null,action:'write'}])
+    await assert.rejects(run(turn));
+});
 test('solo voice supports fast social acknowledgments but not model-defined actions',async()=>{
   const run=turn=>judge({apiKey:'test',voice:true,dialogue:{group:false,recentIssues:[]},post:async()=>reply({turn})});
   assert.equal((await run('invite')).move,'chat');
