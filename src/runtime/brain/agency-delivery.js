@@ -48,6 +48,19 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
+// The model selects a literal readback and supplies a subject from the
+// question. Only one complete, attributed screen observation qualifies.
+function screenQuote(pages,label){
+  const normalize=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const name=normalize(label);
+  if(!name)return;
+  const matches=pages.flatMap((page,i)=>(page.observations||[])
+    .filter(line=>(' '+normalize(line)+' ').includes(' '+name+' ')).map(line=>({line,i})));
+  if(matches.length!==1)return;
+  const {line,i}=matches[0];
+  if(line.length>140 || !pages[i].text.includes(line))return;
+  return {text:'The screen showed “'+line+'”.',refs:[i]};
+}
 function draftKey(name,question,pages){
   return JSON.stringify([name,question,fingerprint(pages),pages.map(p=>[p.revision,p.meetingDay,p.updated,p.previouslyCited,p.attendanceVerified])]);
 }
@@ -89,7 +102,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       const selectedCalls=shared && priorUrls.length ? meetings.filter(m=>
         priorUrls.includes('https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id)) : meetings;
       pages=await history.pages(selectedCalls,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,timing,
-        ...(shared && {workspace:true,priorUrls})});
+        ...(shared && {workspace:true,priorUrls,readback:options.readback})});
       // The same conversation can span several calls on the same day. A
       // previous citation identifies the call, even if the topic changes.
       if(shared && priorUrls.length){
@@ -166,6 +179,11 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       }
     } else {
       const start=Date.now();
+      if(timing && shared && options.callDate && !options.continuing && options.readback && !financial(options.readback)){
+        summary=screenQuote(evidence,options.readback);
+        if(summary && financial(summary.text))summary=null;
+        if(summary)timing.readback=true;
+      }
       // Always reopen the cited record. Only the computation of a draft
       // may overlap the routing decision, never its authorization.
       const draft=timing && shared && options.continuing && options.historyDraft;

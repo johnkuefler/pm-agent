@@ -6,13 +6,13 @@ const {voiceLookup}=require('../../src/surfaces/meeting/live-lookup');
 const {answerDiscussion}=require('../../src/surfaces/meeting/discussion-answer');
 const {voiceTurn}=require('../../src/runtime/brain/social/voice');
 
-function room(t,dictate){
+function room(t,dictate,resolve){
   t.mock.timers.enable({apis:['setTimeout','Date'],now:1000});
   const state={revision:'A',direct:true,available:true,reads:[],checks:[],lines:[],grant:false};
   const bridge=voiceLookup({bot:'room',scopeNow:()=>({revision:state.revision}),
     direct:()=>state.direct,available:()=>state.available,canLookup:()=>state.grant,logger:{},
     onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
-    dictate,references:async()=>{},appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
+    dictate,resolve,references:async()=>{},appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
     financial:s=>s.includes('restricted'),discussion:()=>state.excerpts||'Only authorized participant remarks',
     send:e=>{if(e.type==='session.commentary.append')state.lines.push(e.content);},
     answer:async o=>{state.reads.push(o);return state.answer || {text:'Document answer.',sources:[]};},
@@ -38,6 +38,20 @@ function room(t,dictate){
   const native=(question,delta)=>{input(question);bridge.delivered({delta});};
   return {state,bridge,input,native,tick,decide};
 }
+
+test('a new update after a cited call does not trigger a blind read on appraisal timeout',async t=>{
+  const {state,bridge,input,decide}=room(t,undefined,async()=>null);
+  state.grant=true;
+  state.answer={text:'The kite.',sources:[{resource:'meeting',documentId:'one'}],briefTurn:{route:'history',urls:['one']}};
+  input('What did we decide?');
+  await decide('history');
+  input('We changed our minds.');
+  state.decision=null;
+  await bridge.delegate({delegation:{target:'client',id:'next'}});
+  assert.equal(state.reads.length,1);
+  assert.deepEqual(state.lines,['The kite.']);
+  assert.equal(bridge.waitingForLine(),false);
+});
 
 test('a finished native follow-up is not spoken twice by a delayed history decision',async t=>{
   const {state,bridge,input,decide}=room(t);

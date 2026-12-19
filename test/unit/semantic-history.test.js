@@ -48,6 +48,37 @@ test('several later calls repeating a question cannot crowd out the original evi
   f.calls.get('first').row.deleted=true;
   assert.ok(!(await read([original.url])).some(p=>p.key==='first'));
 });
+test('a dated visual readback uses a single verified observation and rejects ambiguous or revised material',async()=>{
+  const f=fixture();
+  const call=f.calls.get('first');
+  call.doc.transcript=[{text:'The screen said River Road 100 applicants.'}];
+  const slide=text=>({timestamp:'2026-12-01T13:00:00Z',text});
+  call.row.screen_notes=[slide('River Road  47 applicants'),slide('restricted'),slide('Other slide')];
+  call.doc.ended='2026-12-01T13:03:00Z';
+  const q='What was on the River Road slide?';
+  let valid=true;
+  const service=agencyDelivery({financial,briefs:{meetingList:async()=>[{id:'first',date:call.doc.ended}]},
+    history:{pages:f.history.pages,allowed:async()=>valid},synthesize:async()=>({text:'Reviewed',refs:[0]})});
+  const read=async(label='River Road',callDate='2026-12-01')=>{
+    const ev=meetingEvidence(call.doc.transcript,call.row,financial);
+    f.hits[0]={id:'first',version:ev.revision,start:ev.screenStart,end:ev.content.length};
+    return service.respond(q,{id:'meetings',name:'My meetings'},()=>({scope:{workspace:true,revision:'A'},users:[]}),
+      undefined,undefined,{route:'history',spoken:true,readback:label,callDate});
+  };
+  const result=await read();
+  assert.equal(result.timing.readback,true);
+  assert.match(result.text,/47 applicants/);
+  assert.equal(result.sources[0].documentId,'first');
+  assert.equal((await read('River Roads')).text,'Reviewed');
+  assert.equal((await read('River Road',null)).text,'Reviewed');
+  assert.equal((await read('restricted')).text,'Reviewed');
+  call.row.screen_notes.push(slide('River Road 27 applicants'));
+  assert.equal((await read()).text,'Reviewed');
+  call.row.screen_notes.pop();
+  valid=false;
+  assert.deepEqual((await read()).sources,[]);
+});
+
 test('workspace searches can find earlier speech and screen notes without guessing attendee identity',async()=>{
   const f=fixture();
   f.links.clear();
