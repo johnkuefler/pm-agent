@@ -139,6 +139,30 @@ test('a delegation resolves the final caption once after two obsolete partial ca
   assert.deepEqual(calls,['What','What did we','What did we see on the last call?']);
 });
 
+test('rolling captions leave room for repeated questions and a short follow-up',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(async({turn})=>{
+    calls.push(turn);
+    return {move:'work',focus:'current',initiative:false,event:'routine',issueIndex:-1,route:'history'};
+  },{acoustic:true,captionMs:120,group:()=>false,now:Date.now});
+  t.after(f.reset);
+  for(let i=0;i<4;i++){
+    f.resume(true);f.fragment('What did');
+    f.pause(false);t.mock.timers.tick(120);await Promise.resolve();
+    f.fragment(' we decide?',0);f.pause(true);t.mock.timers.tick(3);await Promise.resolve();
+    assert.equal(f.decision().route,'history');
+  }
+  assert.equal(calls.length,8);
+  f.resume(true);f.fragment('What did');f.pause(false);t.mock.timers.tick(250);
+  assert.equal(calls.length,8);
+  f.fragment(' we decide?',0);f.pause(true);
+  assert.equal((await f.resolve()).route,'history');
+  f.resume(true);f.fragment('Why?');f.pause(true);
+  assert.equal((await f.resolve()).route,'history');
+  assert.deepEqual(calls.slice(8),['What did we decide?','Why?']);
+});
+
 test('disabled access skips classification and the per-minute limit bounds spend', async t => {
   let calls = 0;
   const f = fixture(async () => { calls++; return { event: 'routine', issueIndex: -1 }; });
