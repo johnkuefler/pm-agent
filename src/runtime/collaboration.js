@@ -110,6 +110,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const history = require('./brain/agency-history').agencyHistory({db,store,financial,semantic,directory:historyDirectory});
   const sessions=require('./pm/sessions');
   const pm=require('./pm/manager').projectManagement({store,db,access,slack,twGet,financial,expression,agency,history,botId,
+    pmReceipt:(origin,ts)=>statusReceipt?.(origin,ts,'pm_reply'),
     meetings,authorized,calendar:sessions.calendarTools(getGoogleAccessToken,loadCalendarState,axios,store)});
   require('../routes/pm')(app,pm);
   const activity=github&&require('./brain/github-answers').githubAnswers({github,access,policy:githubPolicy,semantic,briefs:agency,financial});
@@ -171,6 +172,9 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     async function voiceAnswer(options) {
       const scopedAnswer=()=>answer({...options,scopeNow:()=>
         require('../surfaces/meeting/spoken-clients').spokenScope(scopeNow(),options)});
+      // Without an assessed intent a delegated lookup can pick an
+      // unrelated shared source, even for a private history question.
+      if(!options.decision && agencyRoom())return {text:'I missed which records you meant. Could you say that again?',sources:[]};
       const priorTurn=options.history?.at(-1)?.briefTurn;
       const named=agencyRoom() && agency.client(options.question);
       const automatic=activity?.overview(options.decision) && named && !options.roundup && !options.appraisal?.organization;

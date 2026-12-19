@@ -19,6 +19,45 @@ function signed(text,fields={}) {
   return verifySlackRequest({body,rawBody,timestamp,signature,signingSecret:'test'}).attestation;
 }
 const history=items=>items.map((content,i)=>({role:i%2?'assistant':'user',content}));
+test('a signed task list DM resolves only the linked shared tasks, recurrence and missing due dates',async()=>{
+  const {linkedTasks,unavailable}=require('../../src/surfaces/slack/linked-tasks');
+  const href=base+'/app/tasklists/7/table',text='Can you make these repeat monthly? <'+href+'|table>';
+  assert.equal(markLinks(text),'Can you make these repeat monthly? [Teamwork task list link]');
+  const list={id:7,isPrivate:false,projectId:3,status:'new'};
+  const task={id:8,name:'Plan',tasklist:{id:7,meta:{projectId:3}},status:'new',isPrivate:0,sequenceId:1,dueDate:'2027-01-31'};
+  const page={tasks:[task,{...task,id:9,parentTaskId:8},{...task,id:10,sequenceId:null,dueDate:null}],
+    meta:{page:{count:3,hasMore:false}},included:{taskSequences:{1:{id:1,frequency:'monthly',monthlyRepeatType:'lastDayOfMonth',endDate:null}}}};
+  const perms={active:true,canAccess:true,isArchived:false,inOwnerCompany:true,viewTasksAndMilestones:true};
+  const calls=[];
+  const get=async path=>{
+    calls.push(path);
+    if(path==='/projects/api/v3/tasklists/7.json')return {tasklist:list};
+    if(path==='/projects/api/v3/projects/3/people/11.json?include=permissions')
+      return {person:{id:11},included:{projectPermissions:{11:perms}}};
+    assert.match(path,/^\/projects\/api\/v3\/tasklists\/7\/tasks\.json\?/);
+    return page;
+  };
+  const opts={source:signed(text),text,urls:[href],get,access:{verifiedStaff:async()=>[{person:{id:11}}]},financial};
+  assert.equal(await linkedTasks({...opts,urls:[href.replace('agency','other')]}),undefined);
+  assert.equal((await linkedTasks({...opts,text:text+'!'})).fallback,unavailable);
+  assert.equal((await linkedTasks({...opts,source:signed(text,{channel_type:'channel'})})).fallback,unavailable);
+  assert.equal(calls.length,0);
+  const result=await linkedTasks(opts);
+  assert.equal(result.rows[0].repeat,'Monthly (last day of the month)');
+  assert.equal(result.rows[1].inheritsFrom,8);
+  assert.equal(result.rows[2].due,null);
+  assert.ok(await result.valid());
+  perms.viewTasksAndMilestones=false;
+  assert.equal(await result.valid(),false);
+  assert.equal((await linkedTasks(opts)).fallback,unavailable);
+  perms.viewTasksAndMilestones=true;
+  for(const change of [{isPrivate:1},{lockdownId:9},{name:'restricted'},{tasklistId:4},{projectId:2}]){
+    page.tasks[0]={...task,...change};
+    assert.equal((await linkedTasks(opts)).fallback,unavailable);
+  }
+  page.tasks[0]=task;page.meta.page.hasMore=true;
+  assert.equal((await linkedTasks(opts)).fallback,unavailable);
+});
 const data={
   included:{tasklists:{1:{name:'Sprint',isPrivate:false,projectId:123},2:{name:'Secret',isPrivate:true,projectId:123}}},
   tasks:[{id:1,tasklistId:1,isPrivate:false,status:'new',dueDate:'2026-12-14',assignees:[{id:9,type:'users'}]},

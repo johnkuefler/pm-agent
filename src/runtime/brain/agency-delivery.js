@@ -62,6 +62,8 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
     if(!first.staff && !first.scope?.resources.length)return {text:route==='history'?none:denied,sources:[]};
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
+    if(first.staff && route!=='history' && brief.status==='unconfigured')
+      return {text:'There’s no active project, client wiki or Fleet agent linked to that brief yet. Do you have a project link?',sources:[]};
     const target=route==='history'?'':pointer?.title || targetTaskName(q,client);
     const hist=route==='history' && !target && !prep;
     const due=detail==='deadline';

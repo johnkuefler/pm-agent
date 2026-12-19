@@ -6,15 +6,19 @@ const {agencyCalendar}=require('../../lib/scheduling');
 
 // Parse Slack's actual href, not the displayed label. Never request the supplied URL.
 const links=/<(https?:\/\/[^|>\s]+)(?:\|[^>]*)?>|https?:\/\/[^\s<>|]+/gi;
-function projectId(raw,base=process.env.TEAMWORK_BASE_URL) {
+function teamworkId(raw,base,resource) {
   try {
     const u=new URL(raw);
     if (u.protocol!=='https:' || u.origin!==new URL(base).origin || u.username || u.password) return;
-    return /^\/app\/projects\/([1-9]\d{0,14})(?:\/|$)/.exec(u.pathname)?.[1];
+    const match=/^\/app\/(projects|tasklists)\/([1-9]\d{0,14})(?:\/|$)/.exec(u.pathname);
+    return match?.[1]===resource ? match[2] : undefined;
   } catch {return;}
 }
+const projectId=(raw,base=process.env.TEAMWORK_BASE_URL)=>teamworkId(raw,base,'projects');
+const tasklistId=(raw,base=process.env.TEAMWORK_BASE_URL)=>teamworkId(raw,base,'tasklists');
 function markLinks(text) {
-  return text.replace(links,(all,href)=>projectId(href||all)?'[Teamwork project link]':all);
+  return text.replace(links,(all,href)=>projectId(href||all)?'[Teamwork project link]':
+    tasklistId(href||all)?'[Teamwork task list link]':all);
 }
 
 function summary(data,id,today,financial,person) {
@@ -127,4 +131,4 @@ async function projectReview({source,text,history,decision,access,pm,get,financi
     return {valid,evidence,message:{role:'user',content:JSON.stringify({previousQuestions:inputs.map(clean),request:clean(text),teamwork:evidence})}};
   } catch {return {fallback:'I couldn’t finish checking Teamwork just now. I haven’t changed anything.'};}
 }
-module.exports={projectId,markLinks,projectReview,summary,unavailable};
+module.exports={projectId,tasklistId,markLinks,projectReview,summary,unavailable};

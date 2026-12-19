@@ -96,6 +96,10 @@ test('partial summaries retry with backoff, replace the fallback and resume hour
   const good=await store.read(key);
   assert.equal(good.status,'healthy');assert.equal(good.next-stamp,3600000);
   assert.equal(briefState(good,stamp+7200000),'failed');
+  const empty={sections:[],updated:stamp,unconfigured:true};
+  assert.equal(briefState(empty,stamp),'unconfigured');
+  assert.equal(briefState(empty,stamp+7200000),'failed');
+  assert.equal(briefState({...empty,unconfigured:false},stamp),'failed');
   assert.equal((await brief.health()).healthy,1);
 });
 const q='Nora, get me ready for tomorrow’s Creative Candles meeting. Check <https://example.org/> too.';

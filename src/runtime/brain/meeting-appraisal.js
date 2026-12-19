@@ -38,7 +38,10 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if(decision || !words.trim())return Promise.resolve(decision);
     const revision=generation;
     clearTimeout(settle);
-    if(lastRequest!==revision)latest=assess(words.trim(),revision);
+    // Both speculative reads can belong to partial captions. A provider
+    // delegation may resolve the final revision once, within the same
+    // per-minute and per-call budgets. Concurrent delegates share it.
+    if(lastRequest!==revision)latest=assess(words.trim(),revision,true);
     return Promise.resolve(latest).then(()=>revision===generation ? decision : null);
   }
   function cancel() {
@@ -71,8 +74,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     turnCalls = 0;
     express('steady');
   }
-  async function assess(turn, revision) {
-    if (!available() || !turn.length || lastRequest===revision || turnCalls >= 2) return;
+  async function assess(turn, revision, delegated=false) {
+    if (!available() || !turn.length || lastRequest===revision || turnCalls >= (delegated?3:2)) return;
     while (starts.length && now() - starts[0] >= 60000) starts.shift();
     // A refused assessment has finished too. Otherwise reviewing() holds
     // the voice floor open waiting for a request that will never start.

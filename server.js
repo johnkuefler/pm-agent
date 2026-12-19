@@ -1291,7 +1291,7 @@ const collaboration = createCollaboration({ app, db, getGoogleAccessToken, loadC
   renewalAccess: { approved:isFinancialApproved, mark:markThreadJoined },
   callKnowledgeTool: (...args) => mcpManager.callKnowledgeTool(...args),
   transcript: getTranscriptDoc, serialize: withSlackSessionLock, track: trackSlackWebhookEvent, botId: () => noraBotUserId,
-  post: postScopedSlack, statusReceipt: (origin, ts) => auditScopedReceipt(origin, {ok:true,ts}, 'meeting_status'), engage: shouldEngageInThread,
+  post: postScopedSlack, statusReceipt: (origin, ts, kind='meeting_status') => auditScopedReceipt(origin, {ok:true,ts}, kind), engage: shouldEngageInThread,
   reviewFeedback:async (event,source,allowed)=>feedback.direct({source,allowed,channel:event.channel,user:event.user,
     thread:event.thread_ts,ts:event.ts,bot:noraBotUserId,identity:await getSlackUserIdentity(event.user,{signal:AbortSignal.timeout(1200)}),
     expression:emotionControl.current().instruction,send:postScopedSlack,mark:slackConversationAudit.mark}),
@@ -3955,7 +3955,8 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     // someone shares instead of guessing from the link text.
     const urlSet = new Set(extractUrls(text));
     if (threadMsgs && !decision.conversational && !decision.currentOnly && !decision.lastOnly) for (const m of threadMsgs) extractUrls(m.text || '').forEach(u => urlSet.add(u));
-    const urls = review ? [] : [...urlSet].filter(u=>!require('./src/surfaces/slack/project-review').projectId(u)).slice(0, 3);
+    const {projectId,tasklistId}=require('./src/surfaces/slack/project-review');
+    const urls = review ? [] : [...urlSet].filter(u=>!projectId(u)&&!tasklistId(u)).slice(0, 3);
     let urlBlock = '';
     const linkedContentStartedAt = Date.now();
     if (urls.length) {
@@ -3980,6 +3981,9 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const financialApproved = channelType === 'im' && isFinancialApproved(user);
     if (decision.kind==='pause' && directMention) await collaboration.participation.pause(team,channel,threadTs);
     const attachLiveTools = conversationPolicy.attachLiveTools;
+    const linkedList=attachLiveTools && !review && channelType==='im' && teamworkEnabled() && decision.route==='task_work'
+      ? await require('./src/surfaces/slack/linked-tasks').linkedTasks({urls:extractUrls(text),source:sourceAttestation,
+        text,access:collaboration.access,get:twApiGet,financial:containsFinancialContent}) : null;
     // Absolute end-to-end deadline. Context enrichment above already spent part of this budget;
     // preflights, tool calls, fallback retries, and delivery must share what remains.
     slackTerminalAt = boundedTerminalAt(
@@ -4163,7 +4167,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
       system: cachedSystem(slackStable, tail),
       // Copy — the tool loop appends turns to reqBody.messages; we must not mutate the shared
       // in-memory history (it would replay raw tool_use/tool_result blocks on the next reply).
-      messages: newsMessages.slice(),
+      messages: linkedList?.message ? [...newsMessages.slice(0,-1),{role:'user',content:text+'\n\n'+linkedList.message}] : newsMessages.slice(),
       ...(toolDefs.length ? { tools: calendarEdit ? toolDefs.filter(tool=>tool.name.startsWith('calendar_')) : toolDefs } : {})
     };
     const slackPromptChars = slackStable.length + tail.length;
@@ -4195,7 +4199,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
         boundedTerminalAt(Date.now() + modelBudgetMs + slackDeliveryReserveMs));
     }
     try {
-      if (review?.fallback) response={data:{content:[{type:'text',text:review.fallback}]}};
+      if (review?.fallback||linkedList?.fallback) response={data:{content:[{type:'text',text:review?.fallback||linkedList.fallback}]}};
       else if (decision.quiet) response = {data:{content:[{type:'text',text:'[silence]'}]}};
       else ({ response, firedTools, actionExecutionIds } = await runClaudeToolLoop(reqBody, anthropicHeaders, toolExecutors, 6, {
         executionIds: actionExecutionIds, onTaskResult: (id, name, result) => taskResults.set(id, { name, result }),
@@ -4336,6 +4340,7 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const finalActionClaimGuard = executionClaimGuard.apply({ task: text, candidate: reply,
       executions: actionExecutionRecords });
     reply = finalActionClaimGuard.response;
+    if(linkedList?.valid && !await linkedList.valid())reply='I can no longer verify access to that task list. Please check Teamwork before retrying.';
     try {
       operationStore.recordActionClaimAttestation({ ...finalActionClaimGuard,
         surface: 'slack', interaction_ref: turnRef, final_response: reply });
