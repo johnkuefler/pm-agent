@@ -76,6 +76,35 @@ test('stale, revoked, malformed and failed appraisals do not steer speech', asyn
   assert.deepEqual(f.cues, []);
 });
 
+test('stable solo captions start at the first pause and late words supersede them',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const calls=[];
+  const f=fixture(({turn})=>new Promise(resolve=>calls.push({turn,resolve})),
+    {acoustic:true,captionMs:120,group:()=>false,now:Date.now});
+  t.after(f.reset);
+  const result={event:'routine',move:'work',initiative:false,focus:'current',issueIndex:-1};
+  f.resume(true);
+  f.fragment('What did we decide');
+  t.mock.timers.tick(185);
+  f.pause(false);
+  t.mock.timers.tick(1);
+  assert.equal(calls.length,1);
+  f.fragment(' on this call?',0);
+  calls[0].resolve({...result,route:'history'});
+  await Promise.resolve();
+  assert.equal(f.decision(),null);
+  assert.equal(f.timing(),null);
+  f.pause(true);t.mock.timers.tick(2);
+  assert.equal(calls[1].turn,'What did we decide on this call?');
+  t.mock.timers.tick(415);
+  calls[1].resolve({...result,route:'this_meeting'});
+  await Promise.resolve();
+  assert.equal(f.decision().route,'this_meeting');
+  assert.deepEqual(f.timing(),{interpretMs:415,attempts:2,captionWaitMs:2});
+  f.resume(true);
+  assert.equal(f.timing(),null);
+});
+
 test('group review saves the final attempt for the addressee of a rolling question',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];

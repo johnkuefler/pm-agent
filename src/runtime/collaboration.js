@@ -258,6 +258,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     const allowTranscript = id => !key || m.origin.meetingOnly || isDesktop || roster()?.get(String(id))?.human === true;
     const directCaller = () => require('../surfaces/meeting/participant-audio').singleCaller(m, roster());
     const shared = scopeNow();
+    if(semantic && !m.muted && canLookup())semantic.warm();
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';

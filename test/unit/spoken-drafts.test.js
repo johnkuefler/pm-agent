@@ -14,7 +14,7 @@ function room(t,dictate,resolve){
     onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
     dictate,resolve,references:async()=>{},appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
     financial:s=>s.includes('restricted'),discussion:()=>state.excerpts||'Only authorized participant remarks',
-    send:e=>{if(e.type==='session.commentary.append')state.lines.push(e.content);},
+    send:e=>{(state.events??=[]).push(e);if(e.type==='session.commentary.append')state.lines.push(e.content);},
     answer:async o=>{state.reads.push(o);return state.answer || {text:'Document answer.',sources:[]};},
     recap:async(q,excerpts,history,signal,context)=>{
       state.checks.push({q,excerpts,history,signal,context});
@@ -38,6 +38,27 @@ function room(t,dictate,resolve){
   const native=(question,delta)=>{input(question);bridge.delivered({delta});};
   return {state,bridge,input,native,tick,decide};
 }
+
+for(const change of ['none','revoked','scope','mute','withheld'])test('checked screen speech and deferred source continuity: '+change,async t=>{
+  const dictated=[];
+  const {state,input,bridge,decide}=room(t,text=>dictated.push(text));
+  state.grant=true;
+  state.answer={text:'The screen showed 47.',sources:[{resource:'agency:meeting:one',documentId:'one'}],
+    timing:{readback:true},briefTurn:{route:'history',urls:['one']}};
+  input('What was on the slide?');
+  const request=decide('history');
+  if(change==='withheld')bridge.waitingForLine(true);
+  await request;
+  assert.deepEqual([...dictated,...state.lines],['The screen showed 47.']);
+  assert.equal(dictated.length,change==='withheld'?1:0);
+  const cues=()=>state.events.filter(e=>e.content.startsWith('Verified sources'));
+  assert.equal(cues().length,0);
+  if(change==='revoked')state.grant=false;
+  if(change==='scope')state.revision='B';
+  if(change==='mute')bridge.cancel();
+  bridge.resume();bridge.resume();
+  assert.equal(cues().length,['none','withheld'].includes(change)?1:0);
+});
 
 test('a new update after a cited call does not trigger a blind read on appraisal timeout',async t=>{
   const {state,bridge,input,decide}=room(t,undefined,async()=>null);
