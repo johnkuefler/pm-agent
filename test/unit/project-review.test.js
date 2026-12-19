@@ -46,6 +46,10 @@ test('a signed task list DM resolves only the linked shared tasks, recurrence an
   assert.equal(result.rows[0].repeat,'Monthly (last day of the month)');
   assert.equal(result.rows[1].inheritsFrom,8);
   assert.equal(result.rows[2].due,null);
+  const status=require('../../src/surfaces/slack/linked-tasks').snapshot(result.rows);
+  assert.match(status,/Monthly \(last day of the month\)/);
+  assert.match(status,/no due date/);
+  assert.match(status,/inherit/);
   assert.ok(await result.valid());
   perms.viewTasksAndMilestones=false;
   assert.equal(await result.valid(),false);

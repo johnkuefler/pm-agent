@@ -39,7 +39,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       process.env.NORA_CONFLUENCE_AUTH, { limit: 100, status: 'current' }, signal);
   }
   async function read(r, documentId, signal, full=false) {
-    let title = r.title, url = r.link, updated = null, content, partial = false;
+    let title = r.title, url = r.link, updated = null, content, links, partial = false;
     if (r.type === 'wiki') {
       const path = wikiPath(documentId);
       const page = await wiki(r, 'page', { path }, signal);
@@ -54,6 +54,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
       if (!/^\d+$/.test(documentId) || !r.cloudId) throw new Error('Invalid Confluence page');
       const page = await mcp.page({ ...r, pageId: documentId }, signal);
       if (String(page.id) !== documentId || page.status !== 'current') throw new Error('Page outside binding');
+      links=page.links;
       content = plain(page.body?.storage?.value);
       title = page.title;
       updated = page.version?.createdAt;
@@ -116,7 +117,7 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
     const limit=full?220000:8000;
     return { source: r.type, documentId, title: compact(title, 240), url: httpsLink(url).href,
       updated: updated || null, retrieved: new Date(now()).toISOString(), partial: partial || content.length > limit,
-      content: compact(content,limit) };
+      ...(links && {links}),content: compact(content,limit) };
   }
   async function lookup(scopeNow, args, signal) {
     const scope = scopeNow();
@@ -151,6 +152,8 @@ function knowledgeService({ twGet, transcript, financial, get = axios.get, callK
         .filter(hit => hit.score > 0).sort((a,b) => b.score - a.score).slice(0,6).map(({ row }) => ({
           resource: args.resource, documentId: String(row.id), title: compact(row.title,240),
           updated: row.version?.createdAt, partial: Boolean(data._links?.next) }));
+    } else if(args.includeLinks && r.type==='confluence' && r.entireSite && r.transport==='mcp') {
+      result={resource:args.resource,...await read({...r,includeLinks:true},args.documentId,signal)};
     } else if(args.passage && r.type!=='meeting') {
       const page=await lookup.indexPage(r,args.documentId || 'record',signal);
       const match=require('./brain/semantic-passages').passageRead(page,args.passage);
