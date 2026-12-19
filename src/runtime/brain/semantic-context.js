@@ -77,6 +77,6 @@ function semanticContext({db,store,knowledge,financial,github,embed=local.embed,
     }catch{signal?.throwIfAborted();return sections;}
   }
   const observe=stats=>logger.info?.('Semantic retrieval '+JSON.stringify(stats));
-  return {rank,meetings,brief,observe,activity:matches,tick:semanticSync({github,db,store,knowledge,vectors,embed,financial,logger})};
+  return {rank,meetings,brief,observe,warm:local.warm,activity:matches,tick:semanticSync({github,db,store,knowledge,vectors,embed,financial,logger})};
 }
 module.exports={semanticContext};

@@ -97,6 +97,14 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
   }
   function resume() {
     discardPreview();
+    // A source label informs the next question. Inserting it while the
+    // provider is voicing the answer can delay or restart the opening.
+    if(turnDelivery?.nextCue){
+      const cue=turnDelivery.nextCue;
+      delete turnDelivery.nextCue;
+      if(available() && scopeNow()?.revision===historyRevision && canLookup())
+        send({type:'session.thinking.append',delegation_id:null,event_id:randomUUID(),content:cue});
+    }
     // Acoustic interruption precedes the next words, sometimes by a full
     // second. Cancel unsent work now, retaining the last submitted exchange.
     awaitingWords=true;
@@ -406,13 +414,16 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
-      say(spoken,isDiscussion || result.timing?.readback);
+      // The provider has already been told to say only the supplied result.
+      // Reserve forced restarts for interrupted readings and exact dictation.
+      say(spoken,isDiscussion || (result.timing?.readback && delivery.withheld));
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
       if(sourceCue && result.briefTurn && current()){
         const continuity=result.briefTurn.route==='history' ?
           ' Keep this meeting in focus for short follow-up questions. Use only the verified reason or delegate for more evidence. A new statement about this call is an update, not a lookup.' : '';
-        append('session.thinking.append',sourceCue+continuity);
+        if(continuity)delivery.nextCue=sourceCue+continuity;
+        else append('session.thinking.append',sourceCue);
       }
       submitted = true;
       delivery.submitted = true;

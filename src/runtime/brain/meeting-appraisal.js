@@ -33,7 +33,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   let settle, expiry, generation = 0, count = 0, turnCalls = 0;
   const pending=new Map();
   const inFlight=()=>pending.has(generation);
-  let latest;
+  let latest, timing;
   function resolve() {
     if(decision || !words.trim())return Promise.resolve(decision);
     const revision=generation;
@@ -59,6 +59,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if (available()) publish(next, openRisk);
   }
   function reset() {
+    timing=undefined;
     generation++;
     clearTimeout(settle);
     clearTimeout(expiry);
@@ -86,6 +87,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     turnCalls++;
     if(!acoustic)cancel();
     const request = new AbortController();
+    const began=now();
     pending.set(revision,request);
     const deadline = setTimeout(() => request.abort(), 3500);
     try {
@@ -100,6 +102,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
       if(!decision && valid(result))possibleClose=['close','pause'].includes(result.move);
       if (revision!==generation)return;
       if(valid(result)) {
+        timing={interpretMs:now()-began,captionWaitMs:Math.max(0,began-lastCaptionAt),attempts:turnCalls};
         decision=result;
         onDecision?.(result,turn);
       }
@@ -173,11 +176,14 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // Group review starts earlier. Reserve its second attempt for a
     // stable addressee instead of spending both on rolling ASR fragments.
     const stability=turnCalls ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
-    const delay = acoustic && !clause ? Math.max(solo && !settled?220:0,stability-(now()-lastCaptionAt)) : settleMs;
+    // The audio floor already detected a pause. A stable solo caption can
+    // start its first assessment now. Save the second for the final pause.
+    const delay = acoustic && !clause ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
   function resume(newTurn) {
+    timing=undefined;
     paused=false;
     settled=!acoustic;
     if(newTurn)possibleClose=false;
@@ -189,7 +195,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   }
   // Reserve the second attempt for sustained silence, never a mid-word gap.
   function pause(final=true) {paused=true;settled=final;schedule();}
-  return {hear,reset,resume,pause,resolve,decision:()=>decision,
+  return {hear,reset,resume,pause,resolve,decision:()=>decision,timing:()=>decision && timing,
     inFlight,
     reviewing:()=>!decision && !!words.trim() && (inFlight() || lastRequest!==generation && turnCalls<2),
     checkingClose:()=>possibleClose && !decision};

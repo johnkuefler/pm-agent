@@ -108,4 +108,9 @@ async function embed(texts, signal) {
   }
   return result;
 }
-module.exports = {embed,model,dimensions};
+// Pay the one-time model startup cost while a meeting is connecting. No
+// meeting data is needed. A failed start still gets the usual on-demand retry.
+function warm(){
+  if(!worker)embed(['warmup']).catch(()=>{});
+}
+module.exports = {embed,model,dimensions,warm};
