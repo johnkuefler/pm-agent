@@ -101,6 +101,31 @@ test('a fast re-read of a citation avoids a second progress cue, a slow one stil
   assert.deepEqual(lines,['Let me check that for you.','The editor.','The editor.','Let me check that for you.','The editor.']);
 });
 
+test('a verification after an uncited clarification lets the answer beat progress, but a slow read still speaks once',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:5000});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
+  const lines=[];
+  let decision,ms;
+  const live=voiceLookup({bot:'verify',available:()=>true,scopeNow:()=>({revision:'r'}),logger:{},
+    store:{update:async()=>({changed:true})},appraisal:()=>decision,references:async()=>{},
+    send:e=>{if(e.type==='session.commentary.append')lines.push(e.content);},
+    answer:async()=>{
+      await new Promise(resolve=>setTimeout(resolve,ms));
+      return {text:ms?'The editor.':'Which project?',sources:ms?[{resource:'doc',documentId:'one'}]:[]};
+    }});
+  t.after(live.cancel);
+  for(const [i,duration] of [0,1900,3200].entries()){
+    decision={route:'knowledge',move:'work',focus:i?'last':'current',detail:i?'verify':'ordinary'};
+    ms=duration;
+    live.resume();
+    live.hear({type:'session.input_transcript.delta',delta:'Could you check?',start_ms:i*8000,end_ms:i*8000+900});
+    await tick(1100);
+    const read=live.delegate({delegation:{id:String(i),target:'client'}});
+    await tick(0);await tick(duration);await read;
+  }
+  assert.deepEqual(lines,['Which project?','The editor.','Let me check that for you.','The editor.']);
+});
+
 test('native speech replaces optional progress only for that turn, keeping the answer and links',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};

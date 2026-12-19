@@ -401,9 +401,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       // The caller has already waited through classification. Credit that
       // wait, but leave fast reads time to finish without a second utterance.
       // A transcript check usually finishes before a progress phrase can play.
-      // When narrowing a cited answer, give the fresh read its normal
-      // progress interval. An immediate second cue can queue ahead of it.
-      const revisiting=prior?.sources?.length && (route==='followup' || decision?.focus==='last');
+      // A recheck can follow a clarification with no citation. Give the
+      // new read its usual window so a progress cue doesn't delay the answer.
+      const revisiting=decision?.detail==='verify' || prior && (route==='followup' || decision?.focus==='last');
       const elapsed=isDiscussion || historical || revisiting ? 0 : Math.max(0,now()-received);
       let progressSpoken=false;
       progressTimer = setTimeout(() => {
