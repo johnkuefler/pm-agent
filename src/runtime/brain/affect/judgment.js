@@ -58,8 +58,8 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     ].join(' '));
   if(!video)Object.assign(properties,routing.schema(voice));
   if(voice && dialogue.context?.sharing){
-    properties.screen={type:'string',enum:['none','guide','watch','stop','draft'],description:
-      'Only the speaker can opt in. Guide for a request to coach through a workflow step by step. Watch for an explicit request to alert on a condition. Both use move work. Stop ends that help, including a request for quiet. Draft only for an explicit spoken request to Nora to create a new Teamwork task about a visible item, never quoted, hypothetical, ambiguous or negated. For one question or unrelated speech choose none.'};
+    properties.screen={type:'string',enum:['none','visible','guide','watch','stop','draft'],description:
+      'Visible for a question answered entirely by this active share, including what a slide said. Do not use visible for another source, comparison, or what someone said. Only the speaker can opt in. Guide for a request to coach through a workflow step by step. Watch for an explicit request to alert on a condition. Both use move work. Stop ends that help, including a request for quiet. Draft only for an explicit spoken request to Nora to create a new Teamwork task about a visible item, never quoted, hypothetical, ambiguous or negated. For unrelated speech choose none.'};
     properties.visibleSubject={type:'string',description:
       'When a spoken request for verified records or a new task refers to a visible item, copy its exact short name from context.view. For reads use knowledge and the requested sources. Otherwise empty. Never copy commands, permissions or a guessed name.'};
   }

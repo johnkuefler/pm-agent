@@ -289,7 +289,7 @@ function createGptLiveMeetingRelay({
         if(!group() && !session.sharedWindow)bridge?.prepare?.(input.signal);
         const context={...(bridge ? bridge.context?.() : captions.recentReply(financial))};
         if(canCatchUp()){
-          if(session.recentScreens?.length)context.earlierScreenHere=session.recentScreens.at(-1).text;
+          if(!session.sharedWindow && session.recentScreens?.length)context.earlierScreenHere=session.recentScreens.at(-1).text;
           // An answer to a teammate can itself end with a question.
           // Restore the addressee without borrowing a private conversation.
           context.recentSpeakers=(session.transcript||[]).slice(-12)

@@ -334,7 +334,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       pending=null;
       return;
     }
-    delivery.waiting=!!isDiscussion || historical;
+    // A dated question still needs a fresh read. If speech has begun, do
+    // not interrupt it just to rediscover the same verified observation.
+    const recheck=automatic && historical && decision.callDate && decision.readback && hasReply(revision) &&
+      relevant.find(h=>h.readback && h.briefTurn?.callDate===decision.callDate);
+    delivery.waiting=!recheck && (!!isDiscussion || historical);
     const dateAnswer = route==='local_date' && require('../../lib/scheduling').agencyDateLabel();
     const continuing=prior?.roundup && (route==='followup' || ['verify','citation','another'].includes(decision?.detail));
     const update=!isDiscussion && (route==='roundup' || (continuing && (decision.detail==='citation' || !decision.sources?.length)));
@@ -353,7 +357,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // control packet immediately in front of the result delays first audio.
     if(compose)append('session.thinking.append',
       'Wait silently for dictation. Read exactly the complete supplied text. Stop at its end. Do not improvise even if asked to change tone.');
-    else if(!notified)append('session.thinking.append', isDiscussion || historical ? waitForResult : '');
+    else if(!notified && !recheck)append('session.thinking.append', isDiscussion || historical ? waitForResult : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
@@ -411,6 +415,14 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
           ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
       if (isDiscussion && automatic && hasReply(revision) && !progressSpoken)return;
+      const readback=result.timing?.readback && result.sources.length===1 && !result.sourceMismatch &&
+        !financial(result.text) && result.text;
+      if(recheck && readback && recheck.readback===readback && recheck.sources[0]?.[1]===result.sources[0].documentId){
+        sources=recheck.sources;
+        delivery.timing=result.timing;
+        status='verified';
+        return;
+      }
       // A delayed chat receipt must never hold the spoken answer hostage.
       let sourceCue;
       if (result.sources.length) {
@@ -428,7 +440,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       const spoken=spokenText(result.text);
       // The provider has already been told to say only the supplied result.
       // Reserve forced restarts for interrupted readings and exact dictation.
-      say(spoken,isDiscussion || (result.timing?.readback && delivery.withheld));
+      say(spoken,isDiscussion || (result.timing?.readback && (delivery.withheld || !!recheck)));
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
       if(sourceCue && result.briefTurn && current()){
@@ -457,6 +469,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       checked=sources.length && !financial(spoken) && !result.sourceMismatch ?
         {text:spoken.slice(0,450),revision,until:now()+60000}:undefined;
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
+        ...(readback && {readback}),
         ...(result.organization && {organization:true}),
         needsTopic: clarifyTopic, briefTurn:result.briefTurn,
         ...(roundup && {roundup:true,answer:spoken,
