@@ -69,7 +69,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   else if (social?.kind==='recall') history=history.slice(-1).filter(t=>t?.question && !t.sources?.length);
   if (social?.lastOnly || (dependent && intent.focus==='last' && !roundup)) history=history.slice(-1);
   const matches=new Map();
-  const linksRequested=privateDm && !spoken && !groupSpeaker && intent.detail==='resource_link';
+  const linksRequested=privateDm && !spoken && !groupSpeaker && !note && intent.detail==='resource_link';
   function readCurrent(access,args,abortSignal){
     if(linksRequested && args.documentId && scope.catalog[args.resource]?.type==='confluence')
       return readSource(access,{...args,includeLinks:true},abortSignal);
@@ -318,7 +318,9 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   const messages = [{ role: 'user', content: JSON.stringify({ ...(groupSpeaker && {groupSpeaker}), ...(note && {requesterContext:note}), priorConversation:roundup?priorConversation.slice(-1):priorConversation,
     catalog:availableCatalog,question,recentPages:focused?recentPages.slice(0,1):recentPages,
     ...(focused && {supportingPages:recentPages.slice(1)}) }) }];
-  const responseFormat=note && !recentPages.length ? { ...format,schema:{...format.schema,
+  const responseFormat=linksRequested ? {...format,schema:{...format.schema,
+    properties:{match:{type:'string',enum:['requested','related','none']},...format.schema.properties},
+    required:['match',...format.schema.required]}} : note && !recentPages.length ? { ...format,schema:{...format.schema,
     properties:{...format.schema.properties,kind:{type:'string',enum:['advice','clarification','unavailable']}}}} : format;
   // If an update only points to a better document, use the same synthesis
   // round to name the missing topic. Only the server chooses a vault.
@@ -360,7 +362,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     'For company facts read the relevant source on this turn. Use Teamwork for current operational status unless the user asks for a particular source. Honor a named source or client. Use prior turns to resolve follow-ups. If wikiPages lists relevant documents, read the best matches directly. The directory is for navigation only. Otherwise search with a single subject keyword. Use the returned pages with citation numbers. Do not fetch them again. A search snippet alone is insufficient. If a search misses, try one alternate keyword. Source links are appended automatically. Never tell the user to look up a document ID or that you cannot provide links. Note conflicts and missing rationale. Never invent actions or sources.',
     'Lead with the answer. Give only the requested detail. For a simple question use one or two short sentences. Stop after the value for a number-only request. A short version is one sentence. Omit extra background unless requested. Omit unrelated facts and research commentary. Preserve the source’s level of certainty. If a question introduces a different procedure, search it by topic instead of assuming the last page applies. Use ordinary process terms and include an alternate keyword such as scheduling when the user asks about booking time. A campaign requirement does not establish a contract or legal finding. Separate explicit source language from your advice, and quote only exact source wording.',
     'Keep sensitive financial data private. Never claim a write. A short yes refers only to the same requester and precise pending question.',
-    linksRequested ? 'Deliver a clickable link in this DM. Select the matching item in documents by purpose and verified destination. Cite its own number so Slack attaches it. Respond with a friendly one-sentence introduction to the link. If only a related resource is available, explain the difference briefly. Omit process steps, capability commentary and unrelated forms. You have read the source page only. Never submit anything.' : '',
+    linksRequested ? 'Select the direct item in documents by purpose and verified destination. Set match to requested for the requested item, related for a useful alternative or none if neither exists. Cite the item’s own number. Slack renders selected items automatically. Use answer for a short source-based description or, if no item fits, the gap. Omit unrelated forms. You have read the source page only. Never submit anything.' : '',
     'Return one JSON object only: answer (plain text, no URLs or Slack markup), citations (array of source numbers), and kind (fact, clarification, advice, unavailable, or greeting). Company-specific answers must be kind fact. Copy citation fields from relevant sources returned this turn. Never use list positions, previous answers or tangential pages. Distinguish advice and uncertainty.',
   ].join(' ');
   let retriedFragment=false;
@@ -413,7 +415,8 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
           content:'The answer stopped before the example. Provide one complete sentence in indirect speech without an introduction or quotation marks.'});
         continue;
       }
-      const ids = Array.isArray(result.citations) ? [...new Set(result.citations)] : [];
+      const ids = Array.isArray(result.citations) ? [...new Set(result.citations)].filter(id=>
+        !destinations.has(id) || ['requested','related'].includes(result.match)) : [];
       if(focused && ids.length && !ids.includes(1)){
         if(step>=2)return {text:'I could not verify that detail for the same update.',sources:[]};
         messages.push({role:'assistant',content:data.content},{role:'user',
@@ -466,9 +469,11 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
         supported=sentences.filter(s=>!/\b(?:probably|likely|I(?:['’]d| would) (?:recommend|suggest|check)|my (?:guess|recommendation)|recommend checking|you (?:could|should) (?:check|ask|confirm))\b/i.test(s)).join('').trim();
       }
       const cleaned=(supported || 'The cited page does not establish that detail.').slice(0, 3200).replace(/https?:\/\/\S+/gi, '').replace(/[<>]/g, '').replace(/\s*\u2014\s*/g,', ');
-      const text=spoken ? spokenText(cleaned) : cleaned;
       // Put the requested file before the source page, even when they share a title.
       if(destinations.size)ids.sort((a,b)=>Number(destinations.has(b))-Number(destinations.has(a)));
+      // The model selects the match. Only the renderer knows what Slack will attach.
+      const text=destinations.has(ids[0]) ? (result.match==='requested' ? 'Here you go!' : 'The closest match I found is linked below.')
+        : spoken ? spokenText(cleaned) : cleaned;
       return { ...(organization && {organization:true}), text,
         ...require('./reply-checks').sourceCheck(text,ids.map(i=>evidence[i-1])),
         sources: ids.slice(0, 3).map(i => {
