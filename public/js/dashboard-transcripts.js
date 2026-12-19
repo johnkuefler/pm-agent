@@ -137,6 +137,12 @@
             ? 'Partial draft. Later corrections are still being reconciled. Refresh this meeting to check progress.'
             : 'Preparing notes. Refresh this meeting to check progress.') : 'Notes are prepared when the meeting ends.'))}</p>
         ${result ? `<p style="white-space:pre-wrap">${escHtml(result.summary)}</p>` : ''}
+        ${notes.screen?.length ? `<details open><summary>Shared screen (${notes.screen.length})</summary>
+          <p>Text and observations from the shared screen. Times are local. Check important details against the original.</p>
+          <ol style="list-style:none;padding:0">${notes.screen.map(item=>`<li style="display:flex;gap:14px;margin-bottom:12px">
+            <time style="white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--text-2)">${escHtml(new Date(item.timestamp).toLocaleTimeString())}</time>
+            <span style="white-space:pre-wrap;overflow-wrap:anywhere">${escHtml(item.text)}</span></li>`).join('')}</ol>
+          ${notes.screen_limit?'<p>The screen timeline reached its limit. Later views are omitted.</p>':''}</details>` : ''}
         ${[['decisions', 'Decisions'], ['todos', 'Proposed todos'], ['open_questions', 'Open questions'], ['risks', 'Risks and blockers']].map(([field, label]) =>
           result?.[field]?.length ? `<h4>${label}</h4><ul>${result[field].map(item => `<li style="margin-bottom:12px">${escHtml(item.text)}
             ${field === 'todos' ? `<div>Owner: ${escHtml(item.owner || 'Unconfirmed')} · Due: ${escHtml(item.due_text || 'Unconfirmed')}</div>` : ''}

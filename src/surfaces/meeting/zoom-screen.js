@@ -25,7 +25,7 @@ function subscription(host,token,url,env=process.env){
 
 // Recall authenticates the upgrade, not each frame. Bind the socket to one
 // launch without putting the usable avatar token into the endpoint URL.
-function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=process.env,logger=console}){
+function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=process.env,logger=console}){
   const wss=new WebSocketServer({noServer:true,maxPayload:1600000,perMessageDeflate:false});
   const used=new Set();
   function upgrade(req,socket,head){
@@ -91,7 +91,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
       let busy=false,previous,last=now(),sink,shown=false,decode,format,lastSample=-Infinity;
       const share={person,start:at,latest:-Infinity,put,valid,stop,visibility:'connecting'};
       active=session.sharedWindow=share;
-      let denied,again=0,decoded=false,recovering=false;
+      let decoded=false,describing=false,latest;
       if(session.screenSink?.ready())session.screenSink.starting?.();
       log('started');
       function valid(){
@@ -108,6 +108,7 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
         if(session.sharedWindow===share)delete session.sharedWindow;
         if(active===share)active=null;
         if(shown && session.screenSink===sink)sink.reset();
+        latest=null;
         controller.abort();
         log('stopped '+(reason||'revoked')+' '+(shown?'visible':format?'warming':'no frames'));
       }
@@ -133,67 +134,74 @@ function zoomScreens({server,sessions,sessionTokens,safe,now=Date.now,env=proces
           bytes.toString('ascii',12,16)!=='IHDR' || bytes.readUInt32BE(16)>1280 || bytes.readUInt32BE(20)>900)return stop();
         present(bytes);
       }
+      // The Zoom share is the presenter's choice of pixels. Coaching and
+      // source comparisons are optional and must never stall live video.
       async function present(bytes){
         if(!valid())return stop();
         decoded=true;
-        if(busy || !session.screenSink?.ready() || now()<again)return;
+        if(busy || !session.screenSink?.ready())return;
         if(format===HD && now()-lastSample<450)return;
         lastSample=now();
+        const at=share.latest;
         sink=session.screenSink;
+        const digest=createHash('sha256').update(bytes).digest('hex');
+        const changed=previous!==digest;
+        if(!changed && !share.review && share.goal===share.evaluated && sink.check?.()===share.compared)return;
         busy=true;
         try{
-          const digest=createHash('sha256').update(bytes).digest('hex');
-          if(denied===digest)return;
-          share.check=sink.check;share.rated=sink.rated;
-          if(previous===digest && !share.review && share.goal===share.evaluated && share.check?.()===share.compared)return;
-          share.inspecting=true;
-          let view;
-          try{view=await safe(bytes,signal,share);}
-          catch(error){
-            // A slow inspection is not a denial. Wait for a fresh signed
-            // frame, keeping every unreviewed pixel out of the video peer.
-            if(recovering || error.name!=='TimeoutError' || !valid())throw error;
-            recovering=true;previous=undefined;
-            if(share.view)share.earlier=[...(share.earlier||[]),share.view].slice(-4);
+          if(changed){
+            previous=digest;
+            latest=null;
+            // A proposed action or pending cue belongs to the old picture.
+            if(share.view)share.previous=share.view;
             delete share.view;
-            delete share.pending;
-            delete share.review;
             delete share.draft;
-            share.visibility='refreshing';
-            sink.refreshing?.();
-            log('inspection timeout, awaiting fresh frame');
-            return;
+            delete share.pending;
+            if(!await sink.publish(bytes,signal))return stop('publish');
+            if(!shown)log('visible');
+            shown=true;
+            if(!valid())return stop('revoked');
+            share.visibility='visible';
           }
-          if(!valid())return stop();
-          if(!view){
-            if(shown){sink.blocked?.();return stop('blocked');}
-            // A share picker or private tab often appears before the
-            // intended window. Never publish it or retry the same picture.
-            share.visibility='privacy check';
-            if(!denied){log('first view hidden');sink.blocked?.(true);}
-            denied=digest;again=now()+1800;
-            return;
+          if(!describe)return;
+          share.check=sink.check;share.rated=sink.rated;
+          share.inspecting=true;
+          latest={bytes,digest,at};
+          if(!describing)void describeLatest();
+        }catch{stop('publish');}
+        finally{busy=false;}
+      }
+      // Keep only the newest sample while the previous description runs.
+      // Never attach delayed text to a new screen, presenter or audience.
+      async function describeLatest(){
+        describing=true;
+        try{
+          while(latest && valid()){
+            const sample=latest;
+            latest=null;
+            const goal=share.goal,check=sink.check?.(),review=share.review;
+            let result;
+            try{result=await describe(sample.bytes,signal,share);}
+            catch{if(!signal.aborted)log('description unavailable');}
+            if(!valid())return;
+            // A displayed page can still belong in the timeline after the
+            // presenter moves on. Only the current page may trigger speech.
+            if(result?.note)sink.record?.(share,sample.at,result.note);
+            if(previous!==sample.digest)continue;
+            if(latest?.digest===sample.digest && goal===share.goal && check===sink.check?.() && review===share.review)latest=null;
+            share.evaluated=goal;share.compared=check;
+            share.inspecting=false;
+            if(!result){
+              delete share.pending;
+              delete share.view;
+              if(share.review===review)delete share.review;
+              continue;
+            }
+            sink.observe?.(result,share);
+            delete share.previous;
           }
-          const approved=view.crop||bytes;
-          if(!await sink.publish(approved,signal)||!valid())return stop('publish');
-          if(recovering || !!view.crop!==!!share.partial){
-            recovering=false;
-            share.partial=!!view.crop;
-            sink.partial?.(share.partial);
-            log(share.partial?'partial view':'full view');
-          }
-          if(!shown){
-            const size=format===HD?await require('@napi-rs/canvas').loadImage(approved):null;
-            if(!valid())return stop();
-            log(size?'visible '+size.width+'x'+size.height:'visible');
-          }
-          share.visibility=share.partial?'partial':'visible';
-          shown=true;previous=digest;share.inspecting=false;share.evaluated=view.goal;share.compared=view.check;
-          sink.observe?.(view,share);
-        }catch(error){
-          if(!signal.aborted)log(error.name==='TimeoutError'?'inspection timeout':error.retry?'upstream unavailable':'processing failed');
-          stop();
-        }finally{busy=false;}
+        }catch{if(!signal.aborted)log('coaching unavailable');}
+        finally{describing=false;share.inspecting=false;}
       }
     });
   }

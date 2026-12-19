@@ -37,7 +37,7 @@ async function fixture(t,check=()=>true){
     screenSink:{ready:()=>true,publish(bytes){published.push(bytes);return true;},reset(){reset++;}}};
   const sessions={b:session};
   const zoom=zoomScreens({server,sessions,sessionTokens,env,now:()=>now,logger:{info(){}},
-    safe:async(bytes,signal)=>{inspected.push(bytes);return check(signal);}});
+    describe:async(bytes,signal)=>{inspected.push(bytes);return check(signal);}});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>{zoom.close();server.close();});
   async function connect(id='id',key=secret){
@@ -84,107 +84,86 @@ test('muted, unadmitted and wrong-recording presenters cannot initiate capture',
   f.member.present=true;f.member.recording='other';f.send(on);f.send();await delay();
   assert.equal(f.inspected.length,0);
 });
-test('stop, permission change, reconnect and audience changes discard in-flight inspections',async t=>{
+test('stop, mute, lost authorization and audience changes retire frames and delayed coaching',async t=>{
   for(const retire of [f=>f.send(off),f=>f.session.muted=true,f=>f.session.discussionAudience={recording:'r'},
     f=>delete f.sessionTokens[token],f=>f.member.present=false,f=>f.ws.close(),f=>f.advance(8000),
     f=>f.send(frame,{},{bot:{id:'other'}}),f=>f.send(frame,{},{recording:{id:'other'}})]){
-    const gate=Promise.withResolvers();
+    const gate=Promise.withResolvers(),observed=[];
     const f=await fixture(t,()=>gate.promise);
-    f.send(on);f.send();f.send();await delay();assert.equal(f.inspected.length,1);
-    retire(f);await delay();gate.resolve(true);await delay();
-    assert.equal(f.published.length,0);assert.equal(f.session.sharedWindow,undefined);
+    f.session.screenSink.observe=v=>observed.push(v);
+    f.send(on);f.send();await delay();assert.deepEqual(f.published,[png]);
+    retire(f);await delay();f.send();await delay();gate.resolve({view:'old'});await delay();
+    assert.equal(f.published.length,1);assert.equal(f.session.sharedWindow,undefined);
+    assert.deepEqual(observed,[]);assert.equal(f.reset(),1);
   }
 });
-test('a slow inspection retires the current view, then only publishes a newly checked frame',async t=>{
-  let timeout=false;
-  const f=await fixture(t,()=>{
-    if(timeout)throw new DOMException('late','TimeoutError');
-    return true;
-  });
-  const frameAt=w=>createCanvas(w,200).toBuffer('image/png');
+const picture=w=>createCanvas(w,200).toBuffer('image/png');
+const show=(f,bytes)=>f.send(frame,{buffer:bytes.toString('base64')});
+test('a stalled description never stalls full frames, and stale results cannot trigger coaching',async t=>{
+  const gate=Promise.withResolvers(),observed=[];
+  const f=await fixture(t,()=>gate.promise);
+  f.session.screenSink.observe=({view})=>observed.push(view);
   f.send(on);f.send();await delay();
   const share=f.session.sharedWindow;
-  Object.assign(share,{view:'Step one',pending:{},draft:{},review:{}});
-  timeout=true;
-  f.send(frame,{buffer:frameAt(320).toString('base64')});await delay();
-  assert.equal(f.session.sharedWindow,share);
-  assert.deepEqual(share.earlier,['Step one']);
-  for(const field of ['view','pending','draft','review'])assert.equal(share[field],undefined);
-  assert.equal(share.inspecting,true);
-  timeout=false;
-  const fresh=frameAt(400);
-  f.send(frame,{buffer:fresh.toString('base64')});await delay();
-  assert.deepEqual(f.published,[png,fresh]);
+  assert.equal(share.visibility,'visible');
+  Object.assign(share,{view:'old',draft:{},pending:{}});
+  const b=picture(300),c=picture(400);
+  show(f,b);await delay();show(f,c);await delay();
+  assert.deepEqual(f.published,[png,b,c]);
+  assert.equal(f.inspected.length,1);
+  for(const key of ['view','draft','pending'])assert.equal(share[key],undefined);
+  gate.resolve({view:'record'});
+  await delay();
+  assert.deepEqual(f.inspected,[png,c]);assert.deepEqual(observed,['record']);
   assert.equal(share.inspecting,false);
-  assert.equal(f.reset(),0);
 });
-test('timeout recovery respects a revoked audience and stops after a second timeout',async t=>{
-  for(const revoke of [true,false]){
-    const f=await fixture(t,()=>{throw new DOMException('late','TimeoutError');});
-    f.send(on);f.send();await delay();
-    if(revoke)f.session.discussionAudience={recording:'r'};
-    f.send();await delay();
-    assert.equal(f.session.sharedWindow,undefined);
-    assert.equal(f.inspected.length,revoke?1:2);
-    assert.equal(f.published.length,0);
-  }
-});
-test('hidden opening cannot publish until a different approved image arrives on the same signed share',async t=>{
-  let allow=false;const f=await fixture(t,()=>allow);
-  const blocked=[];f.session.screenSink.blocked=v=>blocked.push(v);
-  f.send(on);f.send();await delay();allow=true;
-  f.advance(2200);f.send();await delay();
-  assert.equal(f.published.length,0);assert.deepEqual(blocked,[true]);
-  const safe=createCanvas(100,80).toBuffer('image/png');
-  f.send(frame,{buffer:safe.toString('base64')});await delay();
-  assert.deepEqual(f.published,[safe]);assert.equal(f.reset(),0);
+test('first and later desktop views stay full size even when no safe summary can be produced',async t=>{
+  let mode='empty';
+  const f=await fixture(t,()=>{
+    if(mode==='timeout')throw new DOMException('late','TimeoutError');
+    if(mode==='failure')throw new Error('offline');
+    if(mode==='empty')return;
+    return {view:'new',crop:picture(200)};
+  });
+  const original=createCanvas(640,360),ctx=original.getContext('2d');
+  ctx.fillStyle='red';ctx.fillRect(0,0,100,360);
+  ctx.fillStyle='blue';ctx.fillRect(100,0,540,360);
+  const bytes=original.toBuffer('image/png');
+  f.send(on);show(f,bytes);await delay();
+  mode='timeout';f.send();await delay();
+  mode='failure';show(f,bytes);await delay();
+  mode='full';f.send();await delay();
+  assert.deepEqual(f.published,[bytes,png,bytes,png]);
+  assert.equal(f.reset(),0);assert.equal(f.session.sharedWindow.visibility,'visible');
   f.send(off);await delay();assert.equal(f.reset(),1);
 });
-test('a blocked change clears the prior visual context and cannot resume itself',async t=>{
-  let allow=true;const f=await fixture(t,()=>allow);
-  let blocked=0;f.session.screenSink.blocked=()=>blocked++;
-  f.send(on);f.send();await delay();allow=false;
-  f.send(frame,{buffer:createCanvas(320,200).toBuffer('image/png').toString('base64')});await delay();
-  f.send();await delay();
-  assert.equal(f.published.length,1);assert.equal(f.reset(),1);assert.equal(f.inspected.length,2);
-  assert.equal(blocked,1);
+test('rechecking a coaching goal does not republish a duplicate frame',async t=>{
+  const f=await fixture(t,()=>({view:'Plan'}));
+  f.send(on);f.send();await delay();
+  f.session.sharedWindow.goal={mode:'guide'};
+  f.send();await delay();f.send();await delay();
+  assert.equal(f.inspected.length,2);assert.equal(f.published.length,1);
 });
-test('a desktop suggestion is never permission, only the separately cleared crop reaches Zoom voice',async t=>{
-  const original=createCanvas(640,360);
-  const ctx=original.getContext('2d');
-  ctx.fillStyle='#ff0000';ctx.fillRect(0,0,640,360);
-  ctx.fillStyle='#008800';ctx.fillRect(150,80,340,200);
-  const bytes=original.toBuffer('image/png');
-  let proposed=true;
-  const safe=screenCheck(()=>false,async (frame,signal,post,goal,desktop)=>{
-    if(proposed){proposed=false;assert.equal(desktop,true);return {region:[250,250,750,750]};}
-    assert.equal(desktop,false);
-    assert.notDeepEqual(frame,bytes);
-    return 'Planning';
-  });
-  const f=await fixture(t,signal=>safe(bytes,signal,{put(){}}));
-  f.send(on);f.send(frame,{buffer:bytes.toString('base64')});
-  for(let i=0;i<12 && !f.published.length;i++)await delay();
-  assert.equal(f.published.length,1);
-  const img=await require('@napi-rs/canvas').loadImage(f.published[0]);
-  assert.deepEqual([img.width,img.height],[320,180]);
-  ctx.drawImage(img,0,0);
-  assert.ok(ctx.getImageData(0,0,1,1).data[0]<10);
+test('native coaching requests text only with no visibility decision or cropping',async()=>{
+  const result=await describeFrame(png,null,async(_,opts)=>{
+    const data=JSON.parse(opts.body);
+    assert.deepEqual(data.response_format.json_schema.schema.required,['view','note']);
+    assert.equal(data.store,false);assert.equal(data.tools,undefined);
+    return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:'{"view":"Board"}'}}]})};
+  },undefined,true);
+  assert.equal(result,'Board');
 });
-test('mixed desktops stay hidden on invalid geometry, a second rejection, financial content or cancellation',async()=>{
-  for(const box of [[0,0,1000,1000],[-1,1,700,800],[250,250,250,750],[25,25,999,1001],[0,0,'600',600]]){
-    const safe=screenCheck(()=>false,async()=>({region:box}));
-    assert.equal(await safe(png,new AbortController().signal,{put(){}}),undefined);
-  }
-  for(const second of [null,'private@example.invalid','$100','aborted']){
-    const abort=new AbortController();
-    const safe=screenCheck(v=>v.includes('$'),async(b,s,p,g,desktop)=>{
-      if(desktop)return {region:[250,250,750,750]};
-      if(second==='aborted')abort.abort();
-      return second;
-    });
-    assert.equal(await safe(png,abort.signal,{put(){}}),undefined);
-  }
+test('visible frames use their own timestamp and do not save text after revocation',async t=>{
+  const gate=Promise.withResolvers(),items=[];
+  let description={view:'Board',note:'Board: Draft'};
+  const f=await fixture(t,()=>description);
+  f.session.screenSink.record=(share,at,text)=>items.push({at,text});
+  f.send(on);f.send();await delay();
+  assert.deepEqual(items,[{at:f.session.sharedWindow.latest,text:'Board: Draft'}]);
+  description=gate.promise;
+  show(f,picture(320));await delay();f.send(off);await delay();
+  gate.resolve({view:'Changed',note:'Late note'});await delay();
+  assert.equal(items.length,1);
 });
 test('screen checks retry an unavailable upstream once but never retry a denial or revocation',async()=>{
   for(const mode of ['offline','fail','revoked','denied']){
@@ -202,7 +181,7 @@ test('screen checks retry an unavailable upstream once but never retry a denial 
     assert.equal(n,mode==='denied'||mode==='revoked'?1:2);
   }
 });
-test('native safety check uses PNG data without persistence',async()=>{
+test('screen descriptions use PNG data without persistence',async()=>{
   await describeFrame(png,null,async(_,opts)=>{
     const data=JSON.parse(opts.body);assert.equal(data.store,false);
     assert.match(data.messages[1].content[0].image_url.url,/^data:image\/png;base64,/);

@@ -111,6 +111,54 @@ async function fixture(t, overrides = {}) {
   return { runtime, deps, docs, published, saved, count: () => count, advance: ms => { time += ms; } };
 }
 
+test('screen text survives restarts and transcript revisions only in the private meeting timeline',async t=>{
+  const f=await fixture(t,{financialContent:text=>text.includes('$'),model:{
+    async notes(meta,chunk,transcript){
+      assert.doesNotMatch(JSON.stringify({meta,chunk,transcript}),/Draft for review|Ready for review/);
+      return validateNotes({summary:'Greeting'},transcript);
+    }
+  }});
+  const doc={bot_id:'bot-1',transcript:[{speaker:'A',text:'Hello.'}]};
+  f.docs.set(doc.bot_id,doc);
+  const save=(seconds,text)=>f.runtime.screen(doc.bot_id,at+seconds*1000,text);
+  await save(1,'Draft for review');
+  await save(2,'Draft for review');
+  await save(3,'Review costs $400');
+  await save(4,'test@example.org');
+  await save(5,'https://example.test/private');
+  await save(6,'Ready for review');
+  await save(5,'late');
+  const notes=async service=>(await service.decorate(doc,{screenNotes:true})).notes;
+  const rows=(await notes(f.runtime)).screen;
+  assert.deepEqual(rows.map(v=>v.text),['Draft for review','Ready for review']);
+  assert.equal(rows[0].timestamp,new Date(at+1000).toISOString());
+  assert.equal((await f.runtime.decorate(doc)).notes.screen,undefined);
+  const restarted=createMeetingAssistance(f.deps);
+  await restarted.init();
+  doc.ended=new Date(at+60000).toISOString();
+  await restarted.finished(doc.bot_id);await restarted.tick();
+  assert.deepEqual((await notes(restarted)).screen,rows);
+  assert.deepEqual((await notes(restarted)).result.todos,[]);
+  doc.transcript[0].text='Revised transcript';
+  await restarted.finished(doc.bot_id);
+  assert.deepEqual((await notes(restarted)).screen,rows);
+  assert.equal(doc.transcript.length,1);
+  await restarted.remove(doc.bot_id);
+  await restarted.screen(doc.bot_id,at+90000,'Late screen update');
+  assert.equal(await notes(restarted),undefined);
+});
+
+test('screen notes render as escaped text, with no attributed statements or actions',()=>{
+  const ctx={escHtml:v=>String(v).replaceAll('<','&lt;')};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../../public/js/dashboard-transcripts.js'),'utf8'),ctx);
+  const html=ctx.renderMeetingAssistance({notes:{status:'pending',screen:[
+    {timestamp:new Date(at).toISOString(),text:'Status <img>'}
+  ]}});
+  assert.match(html,/Shared screen \(1\)/);
+  assert.match(html,/Status &lt;img>/);
+  assert.doesNotMatch(html,/<img>|Proposed todos/);
+});
+
 test('preparation runs near start once, survives restart, and an edited invite refreshes it', async t => {
   const f = await fixture(t);
   await f.runtime.calendar({ ...ev, start_time: new Date(at + 60 * 60000).toISOString() }, 'bot-1');

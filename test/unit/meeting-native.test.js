@@ -99,7 +99,6 @@ test('an actual relay socket switches audio once and retires native media on sto
   await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(native.sent.filter(m=>m.type==='session.input_audio.append').length,1);
   assert.ok(!original.sent.some(m=>m.type==='session.input_audio.append'));
-  session.screenSink.blocked();
   session.screenSink.reset();
   await once(client,'close');
   assert.equal(native.readyState,3);
@@ -109,8 +108,7 @@ test('an actual relay socket switches audio once and retires native media on sto
   await new Promise(resolve=>back.on('message',raw=>{if(JSON.parse(raw).type==='session.started')resolve();}));
   const voice=session.voiceProviderWs;
   assert.deepEqual(voice.sent[0].session.input,[]);
-  assert.ok(voice.sent.some(m=>m.content?.includes('previous screen')));
-  assert.equal(session.blockedScreen,undefined);
+  assert.ok(!voice.sent.some(m=>m.content?.includes('privacy check')));
   assert.ok(voice.sent.some(m=>m.type==='session.thinking.append'&&m.content.includes('What color')));
   for(const type of ['session.output_transcript.delta','session.output_audio.delta','session.delegation.created'])
     voice.emit('message',JSON.stringify({type,delta:'AAAA'}));

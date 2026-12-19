@@ -22,8 +22,9 @@ function guidance(share,now=Date.now()){
 }
 function observation(share,view,notice,available,speak,now=Date.now(),check){
   const goal=share.goal;
-  if(share.view!==view){
-    if(share.view)share.earlier=[...(share.earlier||[]).filter(v=>v!==share.view),share.view].slice(-4);
+  const previous=share.view || share.previous;
+  if(previous!==view){
+    if(previous)share.earlier=[...(share.earlier||[]).filter(v=>v!==previous),previous].slice(-4);
     delete share.pending;
   }
   share.view=view;
