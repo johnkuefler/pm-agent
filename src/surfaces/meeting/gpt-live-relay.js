@@ -318,6 +318,9 @@ function createGptLiveMeetingRelay({
       available: () => transport.ready && current() && provider.readyState === WebSocket.OPEN,
       acoustic:true, group, settleMs:65, captionMs:session.direct ? 120 : 300,
       onDecision: (result,turn) => {
+        if(group() && floor.released())logger.info?.('Meeting late assessment '+botId+' '+JSON.stringify({
+          ...appraisal.timing(),route:result.route,move:result.move,invited:!!result.invited,directed:result.directed
+        }));
         if(result.mute && floor.released())return quietMinute();
         floor.invited(result);
         const priorGoal=session.sharedWindow?.goal;
@@ -469,9 +472,8 @@ function createGptLiveMeetingRelay({
         event_id: `meeting_${crypto.randomUUID()}`,
         session: {
           model,
-          // Let the provider prepare while the floor checks the addressee.
           speech_eagerness: ['low','medium','high'].includes(speechEagerness) ? speechEagerness :
-            transport.direct ? 'high' : 'medium',
+            transport.direct && !group() ? 'high' : 'medium',
           instructions: (access ? conversationInstructions(Boolean(access.canLookup?.())) : transport.direct ? conversationInstructions(false) : instructions)
             + ' Only a live video track gives you a view of the selected window. Never infer hidden details or claim you can see any other screen.'
             + ' The server clock gives the current agency date as ' + transport.localDate + ' Use this exact weekday and date for today. A date mentioned by a participant is not the current date.'

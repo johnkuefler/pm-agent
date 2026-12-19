@@ -325,6 +325,17 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const relevant=lookupHistory(decision,revision);
     const prior=relevant.at(-1);
     const isDiscussion = conversationTurn(decision,prior);
+    // A speculative delegation can win the race with the AI's turn decision.
+    // Keep general conversation with the live model even in that ordering.
+    if(!isDiscussion && route==='general' && !decision.sources?.length &&
+       ['chat','listen','celebrate','work'].includes(decision.move)){
+      discardPreview();
+      pending=null;
+      delivery.waiting=false;
+      if(!hasReply(revision))append('session.commentary.append',
+        'Answer naturally from general knowledge or the current exchange. No records were checked. Never invent company facts, experiences or actions. If the question requires a specific record, clarify what to check.');
+      return;
+    }
     const compose = isDiscussion && decision.move==='compose';
     const historical=route==='history' || (route==='followup' && prior?.briefTurn?.route==='history');
     const compatible=prepared?.historyDraft ? historical && !isDiscussion : isDiscussion;
