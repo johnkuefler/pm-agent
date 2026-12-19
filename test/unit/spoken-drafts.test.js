@@ -121,6 +121,31 @@ test('a native reply after a screen handoff is not interrupted by a late undated
   assert.deepEqual(state.lines,[]);
 });
 
+for(const change of ['same','record','text','date'])test('late dated check during a spoken slide answer: '+change,async t=>{
+  const dictate=[];
+  const {state,input,bridge,decide}=room(t,text=>dictate.push(text));
+  const callDate='2026-12-10',readback='Harbor';
+  state.grant=true;
+  const answer={text:'Harbor 42',timing:{readback:true},briefTurn:{route:'history',callDate},
+    sources:[{resource:'agency:meeting:one',documentId:'one'}]};
+  state.answer=answer;
+  input('What was on the Harbor slide yesterday?');
+  await decide('history','work',{callDate,readback});
+  input('And the Harbor slide?');
+  bridge.delivered({delta:'It said Harbor'});
+  if(change==='record')state.answer={...answer,sources:[{resource:'agency:meeting:two',documentId:'two'}]};
+  if(change==='text')state.answer={...answer,text:'Harbor 57'};
+  state.events=[];
+  const request=decide('history','work',{readback,callDate:change==='date'?'2026-12-09':callDate});
+  assert.equal(bridge.waitingForLine(),change==='date');
+  await request;
+  assert.equal(state.reads.length,2);
+  if(change==='same'){
+    assert.deepEqual(state.events,[]);
+    assert.deepEqual(dictate,[]);
+  }else assert.equal([...state.lines,...dictate].length,2);
+});
+
 test('a finished native follow-up is not spoken twice by a delayed history decision',async t=>{
   const {state,bridge,input,decide}=room(t);
   state.grant=true;
