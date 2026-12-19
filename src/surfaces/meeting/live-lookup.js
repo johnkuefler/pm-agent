@@ -102,8 +102,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(turnDelivery?.nextCue){
       const cue=turnDelivery.nextCue;
       delete turnDelivery.nextCue;
-      if(available() && scopeNow()?.revision===historyRevision && canLookup())
-        send({type:'session.thinking.append',delegation_id:null,event_id:randomUUID(),content:cue});
+      if(available() && scopeNow()?.revision===historyRevision && canLookup()){
+        const repeat=isDirect() && recentCheck() ?
+          ' If the question is fully answered by a server-verified fact from that same meeting already given in this exchange, say it directly. Delegate for a fresh check, a source, any new detail or uncertainty.' : '';
+        send({type:'session.thinking.append',delegation_id:null,event_id:randomUUID(),content:cue+repeat});
+      }
     }
     // Acoustic interruption precedes the next words, sometimes by a full
     // second. Cancel unsent work now, retaining the last submitted exchange.
