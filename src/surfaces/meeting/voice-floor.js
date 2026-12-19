@@ -285,7 +285,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reviewing,
   }
   const idle=()=>!holding && current() && (!silent || appraisal?.()?.move==='pause') && !playing() && !lookupPending &&
     !waitingForLine?.() && !reviewing?.() && (!waitingForAudio || (!expected && now()-releasedAt>5000)) && quietMs>1500 && now()-lastDelivery>2000;
-  return { input, output, reset, hear, suppress, submitted, idle, invited, talking:()=>holding, openCue(){
+  return { input, output, reset, hear, suppress, submitted, idle, invited, talking:()=>holding,
+    bufferedReply:()=>holding && !silent && !stale && pending.some(([,audible])=>audible), openCue(){
     closeExpected();waitingForAudio=false;silent=false;dictation=null;invitation=null;
   }, finish:review.finish, stats };
 }

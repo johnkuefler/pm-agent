@@ -12,7 +12,7 @@ function room(t,dictate,resolve){
   const bridge=voiceLookup({bot:'room',scopeNow:()=>({revision:state.revision}),
     direct:()=>state.direct,available:()=>state.available,canLookup:()=>state.grant,logger:{},
     onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
-    dictate,resolve,references:async()=>{},appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
+    dictate,resolve,bufferedReply:()=>state.buffered,references:async()=>{},appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
     financial:s=>s.includes('restricted'),discussion:()=>state.excerpts||'Only authorized participant remarks',
     send:e=>{(state.events??=[]).push(e);if(e.type==='session.commentary.append')state.lines.push(e.content);},
     answer:async o=>{state.reads.push(o);return state.answer || {text:'Document answer.',sources:[]};},
@@ -60,7 +60,16 @@ for(const change of ['none','revoked','scope','mute','withheld','group','expired
   if(change==='expired')t.mock.timers.tick(61000);
   bridge.resume();bridge.resume();
   assert.equal(cues().length,['revoked','scope','mute'].includes(change)?0:1);
-  assert.equal(cues().some(e=>e.content.includes('server-verified fact')),['none','withheld'].includes(change));
+  if(['none','withheld','expired','mismatch'].includes(change)){
+    input('Could you say that again?');
+    state.buffered=change!=='withheld';
+    await decide('history','work',{restatement:'The screen showed 47.'});
+    assert.equal(state.reads.length,change==='none'?1:2);
+    if(change==='none'){
+      await bridge.delegate({delegation:{target:'client',id:'recheck'}});
+      assert.equal(state.reads.length,2);
+    }
+  }
 });
 
 test('a new update after a cited call does not trigger a blind read on appraisal timeout',async t=>{

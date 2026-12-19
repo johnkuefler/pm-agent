@@ -9,6 +9,17 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('only queued audible speech can stand in for a checked restatement',()=>{
+  const f=createVoiceFloor({current:()=>true,send(){}});
+  f.input(packet(800,250));
+  f.output({type:'session.output_transcript.delta',delta:'The result'});
+  assert.equal(f.bufferedReply(),false);
+  f.output({type:'session.output_audio.delta',delta:packet(660)});
+  assert.equal(f.bufferedReply(),true);
+  f.input(packet(800,400));
+  assert.equal(f.bufferedReply(),false);
+});
+
 test('late AI invitations have one outcome on the original turn and never replay an audible answer',()=>{
   const decision={invited:true};
   const floor=createVoiceFloor({current:()=>true,group:()=>true,send(){},recoverInvitation:assert.fail});

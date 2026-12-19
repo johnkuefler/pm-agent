@@ -385,6 +385,7 @@ function createGptLiveMeetingRelay({
     session.resetMeetingAppraisal = resetVoice;
     const bridge = access?.bridge({ available: current, direct: session.direct === true,
       screen:()=>session.sharedWindow,
+      bufferedReply:floor.bufferedReply,
       onSubmitted: floor.submitted,
       // Commentary can be paraphrased. Send the reviewed line as data,
       // followed by a fixed delivery instruction that can interrupt speech.
