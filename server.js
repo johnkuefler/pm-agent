@@ -4340,6 +4340,10 @@ async function handleSlackImpl(channel, user, text, threadTs, channelType, rootT
     const finalActionClaimGuard = executionClaimGuard.apply({ task: text, candidate: reply,
       executions: actionExecutionRecords });
     reply = finalActionClaimGuard.response;
+    if(linkedList?.rows && finalActionClaimGuard.disposition==='blocked' && !actionExecutionRecords.some(r=>r.access_mode==='write')){
+      const snapshot=require('./src/surfaces/slack/linked-tasks').snapshot(linkedList.rows);
+      if(!containsFinancialContent(snapshot))reply=snapshot;
+    }
     if(linkedList?.valid && !await linkedList.valid())reply='I can no longer verify access to that task list. Please check Teamwork before retrying.';
     try {
       operationStore.recordActionClaimAttestation({ ...finalActionClaimGuard,

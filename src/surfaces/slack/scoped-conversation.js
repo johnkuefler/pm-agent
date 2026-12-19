@@ -129,6 +129,7 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       let note;
       try {
         result = await answer({ question: text, style:personal?.style(attestation), appraisal:decision, allowOperationalHandoff, history: history ? [history.summary, ...history.turns] : [], scopeNow,
+          privateDm:origin.direct,
           organizationNote:async()=>note=await readNote?.(text,history?.turns.at(-1)),
           extraChecks: await reviews?.extraChecks(origin, text), signal: AbortSignal.timeout(40000) });
       } catch { result = { text: 'I couldn’t verify an answer from the sources available to this conversation.', sources: [] }; }

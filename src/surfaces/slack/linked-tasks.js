@@ -3,7 +3,7 @@ const {signedActor}=require('./drive-pdfs');
 const {tasklistId}=require('./project-review');
 const {locked,sharedTask}=require('../../integrations/teamwork-visibility');
 const {saved,label}=require('../../integrations/teamwork-repeat-schedule');
-const unavailable='I couldn’t verify the full task list and your access to it. I haven’t changed anything.';
+const unavailable='I couldn’t verify the full task list and your access to it. No edits were attempted.';
 
 // Supply the current list to the existing task tools. The model cannot
 // choose the requester, substitute a project, or fetch an arbitrary URL.
@@ -39,7 +39,7 @@ async function linkedTasks({urls,source,text,access,get,financial}) {
         {repeat:rule===false?'none':rule?label(rule):'unknown'})};
     });
     if(rows.length>50||rows.some(t=>t.inheritsFrom&&!rows.some(p=>p.id===t.inheritsFrom)))
-      return {fallback:'Could you narrow that down to the tasks you want me to check? I haven’t changed anything.'};
+      return {fallback:'Could you narrow that down to the tasks you want me to check? No edits were attempted.'};
     const valid=async()=>{
       const fresh=await verify().catch(()=>null);
       return fresh?.project===project && fresh.pid===pid;
@@ -48,4 +48,17 @@ async function linkedTasks({urls,source,text,access,get,financial}) {
       'Use the existing task tools for authorized changes. Subtasks inherit repeats. Clarify missing first due dates or ambiguous schedules before editing the set. Never claim an edit from this list.\n'+JSON.stringify(rows)};
   } catch {return {fallback:unavailable};}
 }
-module.exports={linkedTasks,unavailable};
+// If a generated completion claim is unsafe, the verified read can still
+// tell the requester what was visible, independent of the generated text.
+function snapshot(rows) {
+  const parents=rows.filter(t=>!t.inheritsFrom);
+  const lines=parents.slice(0,12).map(t=>{
+    const children=rows.filter(c=>c.inheritsFrom===t.id).length;
+    const name=t.name.replace(/[<>@|\n\r]/g,' ').slice(0,90);
+    return [name,t.due?'due '+t.due:'no due date','repeat schedule '+t.repeat,
+      children && (children===1?'1 subtask inherits that schedule':children+' subtasks inherit that schedule')].filter(Boolean).join(' · ');
+  });
+  return ['Here’s what I could verify when I opened the list. I can’t confirm any edits.',...lines,
+    parents.length>12?'Showing the first 12 parent tasks.':''].filter(Boolean).join('\n');
+}
+module.exports={linkedTasks,unavailable,snapshot};

@@ -13,13 +13,32 @@ function decode(result) {
   return value;
 }
 
-function documentText(page) {
+function documentText(page,links) {
   const raw = page.body?.storage?.value ?? page.body?.view?.value ?? page.body?.atlas_doc_format?.value ?? page.body;
-  if (typeof raw === 'string' && !raw.trimStart().startsWith('{')) return raw;
+  // Never fetch an embedded URL. Only retain canonical document and
+  // workspace form destinations the reader can cite by number.
+  function retain(href,name) {
+    if(!links || links.length>=8 || typeof href!=='string' || href.length>512)return;
+    try {
+      const u=new URL(href);
+      if(u.username||u.password||u.protocol!=='https:')return;
+      const doc=u.origin==='https://docs.google.com' && /^\/(?:document|spreadsheets|presentation)\/d\/[\w-]{12,}(?:\/(?:edit|view|preview))?\/?$/.test(u.pathname);
+      if(!doc && !(u.origin===new URL(process.env.TEAMWORK_BASE_URL).origin && /^\/app\/public\/forms\/[\w-]+\/?$/.test(u.pathname)))return;
+      const url=u.origin+u.pathname;
+      const title=String(name||page.title||'').replace(/<[^>]*>/g,' ').trim().slice(0,130);
+      if(title && !/[<>|@\r\n]|https?:/i.test(title) && !links.some(l=>l.url===url))links.push({title,url});
+    } catch { /* Invalid or unconfigured destination. */ }
+  }
+  if (typeof raw === 'string' && !raw.trimStart().startsWith('{')) {
+    if(links)for(const m of raw.matchAll(/<a\s[^>]*?\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi))retain(m[1],m[2]);
+    return raw;
+  }
   const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
   const chunks = [];
   function visit(node) {
     if (typeof node?.text === 'string') chunks.push(node.text);
+    if(node?.type==='inlineCard'||node?.type==='blockCard')retain(node.attrs?.url,page.title);
+    if(Array.isArray(node?.marks))for(const mark of node.marks)if(mark.type==='link')retain(mark.attrs?.href,node.text);
     if (Array.isArray(node?.content)) node.content.forEach(visit);
   }
   visit(doc);
@@ -112,8 +131,10 @@ function knowledgeMcp(call) {
         }
         page = { ...content, spaceId: String(content.space.id), version: { createdAt: content.version?.when } };
       }
+      const links=resource.includeLinks?[]:undefined;
+      const text=documentText(page,links);
       return { id: page.id, spaceId: page.spaceId, status: page.status, title: page.title, version: page.version,
-        body: { storage: { value: documentText(page) } } };
+        ...(links?.length && {links}),body: { storage: { value: text || links?.map(l=>l.title).join(' ') } } };
     },
   };
 }

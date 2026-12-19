@@ -22,7 +22,7 @@ const format = { type: 'json_schema', schema: { type: 'object', additionalProper
     kind: { type: 'string', enum: ['fact','clarification','advice','unavailable','greeting','teamwork'] } },
   required: ['answer','citations','kind'] } };
 
-async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expression, publicNews, internalContext, question, history = [], appraisal, decision, organizationNote, allowOperationalHandoff = false, spoken = false, roundup = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
+async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expression, publicNews, internalContext, question, history = [], appraisal, decision, organizationNote, allowOperationalHandoff = false, privateDm=false, spoken = false, roundup = false, scopeNow, lookup: readSource, financial, signal, post = axios.post }) {
   const scope = scopeNow();
   // Capture the value before any awaits, even when a scope provider
   // updates the same object in place.
@@ -69,7 +69,10 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   else if (social?.kind==='recall') history=history.slice(-1).filter(t=>t?.question && !t.sources?.length);
   if (social?.lastOnly || (dependent && intent.focus==='last' && !roundup)) history=history.slice(-1);
   const matches=new Map();
+  const linksRequested=privateDm && !spoken && !groupSpeaker && intent.detail==='resource_link';
   function readCurrent(access,args,abortSignal){
+    if(linksRequested && args.documentId && scope.catalog[args.resource]?.type==='confluence')
+      return readSource(access,{...args,includeLinks:true},abortSignal);
     const passage=matches.get(JSON.stringify([args.resource,args.documentId]));
     return readSource(access,passage?{...args,passage}:args,abortSignal);
   }
@@ -93,11 +96,18 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     return { text: wikis.length ? 'In this conversation I can read ' + wikis.join(', ') + '. Other client wikis need a separate access grant.' :
       'This conversation has no client wiki access grant.', sources: [] };
   }
-  function cite(page) {
+  function cite({links,...page}) {
     let index = references.findIndex(row => row.resource === page.resource && row.documentId === page.documentId);
     if (index === -1) index = references.push({ resource: page.resource, documentId: page.documentId, title: page.title, url: page.url }) - 1;
     evidence[index] = normalize(page.title + " " + page.content);
-    return { ...page, citation: index + 1 };
+    const documents=[];
+    if(linksRequested && page.source==='confluence')for(const {title,url} of links||[]){
+      let i=references.findIndex(s=>s.url===url && s.resource===page.resource && s.documentId===page.documentId);
+      if(i===-1)i=references.push({resource:page.resource,documentId:page.documentId,title,url})-1;
+      evidence[i]=evidence[index];
+      documents.push({title,citation:i+1});
+    }
+    return { ...page, citation: index + 1,...(documents.length && {documents}) };
   }
   const previous=history.at(-1);
   // The model can identify both the source and its dependence on the
@@ -331,6 +341,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     indexed.length ? 'The server already read the matched records in parallel this turn. Synthesize relevant evidence across sources. Use Fleet for agent activity, Teamwork for owners and dates, and documents for process or history. Attribute each part. For the latest run, answer from the newest timestamp alone, even if its summary is missing. Report status and available outcome only. Do not infer adjacency, substitute an older run or calculate elapsed time. Include other runs only for explicit history or comparison. A detail unavailable in this view may still exist. Identify any requested source you could not verify. Use further reads if these excerpts miss the question.' : '',
     newsHit ? 'A public report matched the reference. Answer naturally from its evidence, citing the record. Distinguish what was observed from unconfirmed explanations.' : '',
     spoken ? '' : style || '',
+    linksRequested ? 'The documents attached to a page are direct links found on that page. Cite the matching document number first so Slack can provide the link. Distinguish a related form from an exact match. Never imply you read the target or submitted anything.' : '',
     social?.hint || '',
     social?.kind==='recall' ? 'Return kind clarification, with the status the speaker supplied. Use only the latest statement and, for a missing reference, the preceding human statement. This is a conversational restatement, never a verified company fact.' : '',
     spoken ? '' : expression?.().instruction || '',

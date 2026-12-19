@@ -102,6 +102,11 @@ function staffGuide({store,access,policy,financial,post,serialize,now=Date.now,s
       let ids=selection?.ids??selection;
       const lead=Number.isInteger(selection?.lead)&&leads[selection.lead-1]&&(!active||prior.lead!==selection.lead)?selection.lead:0;
       const gap=ids==='gap';
+      // A guide-only grant must never unlock a wider document search.
+      if(gap && route==='knowledge'){
+        const scope=slackScope(policy(),origin);
+        if(scope?.resources?.some(id=>scope.catalog?.[id]?.type==='confluence'))return false;
+      }
       if(gap)ids=[];
       if(!Array.isArray(ids)||ids.length>2||ids.some(i=>!Number.isInteger(i)||i<1||i>headings.length))return false;
       if(!gap&&!ids.length){
