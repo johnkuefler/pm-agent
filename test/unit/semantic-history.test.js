@@ -33,6 +33,25 @@ function fixture(){
   return {meetings,calls,links,requests,reads,hits,semantic,history,pages,add};
 }
 
+test('workspace searches can find earlier speech and screen notes without guessing attendee identity',async()=>{
+  const f=fixture();
+  f.links.clear();
+  const call=f.calls.get('first');
+  call.attendance.verified=false;
+  call.row.screen_notes=[{timestamp:'2026-12-01T01:00:00Z',text:'Willow Bay: 37 registrations'}];
+  const ev=meetingEvidence(call.doc.transcript,call.row,financial);
+  f.hits[0]={id:'first',version:ev.revision,start:ev.screenStart,end:ev.content.length};
+  const pages=await f.history.pages(f.meetings,[],undefined,3,{question,workspace:true});
+  assert.equal(pages[0].key,'first');
+  assert.match(pages[0].text,/37 registrations/);
+  assert.equal(pages[0].attendanceVerified,undefined);
+  assert.equal(await f.history.allowed('first',[],undefined,pages[0].revision,true),true);
+  call.row.screen_notes[0].text='Newer observation';
+  assert.equal(await f.history.allowed('first',[],undefined,pages[0].revision,true),false);
+  call.row.deleted=true;
+  assert.equal(await f.history.allowed('first',[],undefined,undefined,true),false);
+  assert.deepEqual(await f.pages(),[]);
+});
 test('search uses fresh signed-in shared attendance before limiting calls and opens the matched human passage',async()=>{
   const f=fixture();
   for(const [id,extra] of Object.entries({absent:{accounts:['a']},expired:{refreshAfter:0},

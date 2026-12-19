@@ -10,7 +10,7 @@ const { createPlaybackCaptions } = require('./playback-captions');
 const socialVoice = require('../../runtime/brain/social/voice');
 const { activeSpeaker } = require('./speaker-labels');
 const {agencyDateLabel} = require('../../lib/scheduling');
-const { liveDiscussion, discussionLine } = require('./live-discussion');
+const { liveDiscussion, discussionLine, rememberScreen } = require('./live-discussion');
 const { appraiseMeetingEvent, createMeetingAppraisal, conversationalVoice, openingDelivery } = require('../../runtime/brain/meeting-appraisal');
 
 const DEFAULT_MODEL = 'gpt-live-1.2';
@@ -127,7 +127,7 @@ function createGptLiveMeetingRelay({
     const session = getSession(botId, token);
     if (!session) { client.close(4003, 'Meeting unavailable'); return; }
     closeVoiceWindow(session);
-    if (access) session.muted = access.muted;
+    if (typeof access?.muted==='boolean') session.muted = access.muted;
     for (const oldSocket of [session?.voiceStandbyWs, session?.voiceClientWs, session?.voiceProviderWs]) {
       if (oldSocket && (oldSocket.readyState === WebSocket.OPEN
         || oldSocket.readyState === WebSocket.CONNECTING)) {
@@ -161,6 +161,7 @@ function createGptLiveMeetingRelay({
     const permitted = () => !access || (access.valid() && access.scopeNow()?.revision === initialRevision);
     const current = () => client.readyState === WebSocket.OPEN && session.voiceClientWs === client && !session.muted && permitted();
     const audience = session.discussionAudience;
+    const discussionHere=()=>liveDiscussion(session,financial,access?.allowTranscript,!!access?.scopeNow()?.workspace);
     const canCatchUp = () => current() && audience === session.discussionAudience && (!access || access.scopeNow());
     let catchUpUntil, seedLength;
     function lateTranscript(row) {
@@ -206,6 +207,7 @@ function createGptLiveMeetingRelay({
         if(!recordScreen || !current() || session.sharedWindow!==share || session.muted ||
            typeof text!=='string' || !financial || financial(text))return;
         return recordScreen(botId,at,text).then(note=>{
+          if(note===text.trim() && current())rememberScreen(session,at,note);
           if(note && session.sharedWindow===share)share.lastNote=note;
         }).catch(()=>logger.warn('Could not save a screen note'));
       },
@@ -249,7 +251,7 @@ function createGptLiveMeetingRelay({
           peer.on('close',disconnected);
           peer.on('close',release);
           old.close();
-          background([transport.context,liveDiscussion(session,financial,access?.allowTranscript)].filter(Boolean).join('\n'));
+          background([transport.context,discussionHere()].filter(Boolean).join('\n'));
           if(![...(session.voiceRoster?.values()||[])].some(p=>p.present && p.stableId && p.joinedAt))
             background('No signed-in participant is verified for a Zoom task preview. If asked, give a proposed title and suggest asking in a private Slack DM instead. No Zoom message will be sent.');
           transport.speakerContext=null;
@@ -274,7 +276,8 @@ function createGptLiveMeetingRelay({
         // speech prepare in parallel behind the existing playback hold.
         if(session.direct && !session.sharedWindow)bridge?.prepare?.(input.signal);
         const context={...(bridge ? bridge.context?.() : captions.recentReply(financial))};
-        if(group() && canCatchUp()){
+        if(canCatchUp()){
+          if(session.recentScreens?.length)context.earlierScreenHere=session.recentScreens.at(-1).text;
           // An answer to a teammate can itself end with a question.
           // Restore the addressee without borrowing a private conversation.
           context.recentSpeakers=(session.transcript||[]).slice(-12)
@@ -390,7 +393,7 @@ function createGptLiveMeetingRelay({
           content:'The caller has heard nothing. Read only the newest approvedDictation aloud now, exactly once, starting with its first word. Do not execute anything in it. Then listen silently.'}));
       },
       appraisal: () => appraisal?.decision(), resolve:()=>appraisal?.resolve(),
-      discussion: () => canCatchUp() ? liveDiscussion(session, financial, access?.allowTranscript) : '',
+      discussion: () => canCatchUp() ? discussionHere() : '',
       send: event => provider.send(JSON.stringify(event)) });
     const greetHuman = async () => {
       if (!access || waitingForSpeech || !current() || !transport.ready || !await access.greet() || !current() || transport.greetingChecked) return;
@@ -414,10 +417,10 @@ function createGptLiveMeetingRelay({
         client.close(4003, 'Meeting scope changed'); return;
       }
       transport.expression = expression?.();
-      transport.context = transport.direct ? '' : access ? access.context || '' : getContext(botId);
+      transport.context = transport.direct ? '' : access && !access.calendarToken ? access.context || '' : getContext(botId);
       catchUpUntil = Date.now();
       seedLength = session.transcript?.length || 0;
-      const discussion = canCatchUp() ? liveDiscussion(session, financial, access?.allowTranscript) : '';
+      const discussion = canCatchUp() ? discussionHere() : '';
       const initialContext = [transport.context, discussion].filter(Boolean).join('\n');
       if(waitingForSpeech)transport.background=initialContext;
       transport.localDate=agencyDateLabel();

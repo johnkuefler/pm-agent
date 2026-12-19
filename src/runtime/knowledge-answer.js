@@ -91,6 +91,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   const evidence = [];
   const normalize = value => String(value || '').replace(/[*_]/g, '').replace(/\s+/g, ' ').toLowerCase();
   if(intent.detail==='access') {
+    if(scope.workspace)return {text:'I can check the client wikis connected to Nora. Which client would you like to look at?',sources:[]};
     const wikis = scope.resources.map(id => scope.catalog[id])
       .filter(r => r.type === 'wiki' && r.title && !financial(r.title)).map(r => r.title);
     check();

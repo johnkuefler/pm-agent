@@ -266,6 +266,16 @@ test('signed Slack DM, event retry, cited reply and scoped follow-up use the sam
   assert.equal(sent.length,2);assert.match(sent[0],/https:\/\/github.com\/Org\/abc-shop/);
   assert.deepEqual(f.asked[1],{previousQuestion:question,latestQuestion:'And is that live?'});
 });
+test('workspace GitHub answers use the installation and keep checking repository identity',async()=>{
+  const f=fixture();
+  await f.github.refresh(signal);
+  const audience=async()=>({users:[],team:'T1',workspace:'T1',spoken:true});
+  assert.ok((await f.ask(audience)).sources.length);
+  assert.equal(f.grants,0);
+  f.client.request=async()=>({id:777,owner:{id:10},full_name:repo.fullName});
+  assert.deepEqual((await f.ask(audience)).sources,[]);
+  assert.deepEqual((await f.ask(async()=>({...await audience(),team:'elsewhere'}))).sources,[]);
+});
 test('Zoom bridge uses checked evidence and discards an answer if a guest enters',async()=>{
   for(const join of [true,false]){
     const f=fixture(),sent=[],people=new Map([['1',{stableId:'a',present:true,joinedAt:1}]]);

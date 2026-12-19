@@ -3,7 +3,7 @@
 const axios = require('axios');
 const { meetingStatus } = require('../surfaces/slack/meeting-status');
 const { collaborationStore } = require('./collaboration-store');
-const { deliveryRevision, groupReadScope, policy, slackScope, meetingScope, enrolled } = require('./access-context');
+const { deliveryRevision, groupReadScope, policy, slackScope, meetingScope, enrolled, workspaceKnowledge } = require('./access-context');
 const { knowledgeService } = require('./knowledge-service');
 const { answerKnowledge } = require('./knowledge-answer');
 const { zoomMeetings } = require('../integrations/zoom-meetings');
@@ -28,7 +28,14 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const semantic = process.env.NORA_SEMANTIC_SEARCH!=='0' && db?.dbEnabled?.() ?
     require('./brain/semantic-context').semanticContext({db,store,knowledge,financial,github}) : null;
   const context = require('./brain/internal-context').internalContext({store,semantic,github,directory:knowledge.directory});
-  const answer = options => answerKnowledge({ ...options, affect, expression, publicNews, internalContext:context, financial, lookup: knowledge });
+  const answer = async options => {
+    const shared=options.scopeNow()?.workspace && briefs.enabled();
+    if(shared)await agency.warm();
+    const client=shared && (agency.client(options.question) ||
+      (options.decision || options.appraisal)?.route==='followup' && agency.client(options.history?.at(-1)?.question||''));
+    const scopeNow=()=>require('./access-context').clientKnowledge(options.scopeNow(),client);
+    return answerKnowledge({ ...options,scopeNow,affect,expression,publicNews,internalContext:context,financial,lookup:knowledge });
+  };
   const authorized = origin => process.env.NORA_ZOOM_ENABLED === '1' && scope(origin)?.actions.includes('meet');
   const ready = () => Boolean(process.env.NORA_ZOOM_HOST_VERIFIED === '1' && process.env.NORA_ZOOM_HOST && process.env.NORA_ZOOM_ACCOUNT_ID &&
     process.env.NORA_ZOOM_CLIENT_ID && process.env.NORA_ZOOM_CLIENT_SECRET);
@@ -84,10 +91,37 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const tasks = require('../surfaces/slack/scoped-task').scopedTasks({ db, store, financial, ...taskIntake });
   // A Slack-only rollout keeps previously verified meeting invitations on their existing path.
   const slackPolicy = () => policy() || policy('NORA_SLACK_KNOWLEDGE_POLICY');
-  const conversationScope = origin => slackScope(slackPolicy(), origin);
+  const conversationScope = origin => {
+    const cfg=slackPolicy();
+    const bound=slackScope(cfg,origin);
+    const read=origin.user && workspaceKnowledge(cfg,origin.team,origin.channel);
+    if(!read)return bound;
+    if(bound && JSON.stringify(bound.resources)===JSON.stringify(read.resources))return {...bound,workspace:origin.team};
+    return read;
+  };
   const group = {
-    scope: origin => groupReadScope(slackPolicy(), origin, process.env.NORA_KNOWLEDGE_ENABLED === '1'),
-    answer,
+    scope: origin => process.env.NORA_KNOWLEDGE_ENABLED==='1' && origin.user &&
+      workspaceKnowledge(slackPolicy(),origin.team,origin.channel) ||
+      groupReadScope(slackPolicy(), origin, process.env.NORA_KNOWLEDGE_ENABLED === '1'),
+    async answer(options){
+      const scope=options.scopeNow();
+      if(!scope?.workspace || !briefs.enabled())return answer(options);
+      const {question,history,signal}=options;
+      const appraisal=await affect.social.plan(question,{},history.slice(-3).filter(t=>t.question)
+        .map(t=>({role:'user',content:t.question})),signal);
+      const {briefIntent,historyClient}=require('./brain/agency-delivery');
+      const intent=briefIntent(appraisal);
+      if(intent.asking || activity?.requested(appraisal)){
+        await agency.warm();
+        const client=agency.client(question) || historyClient(intent);
+        if(activity?.requested(appraisal))return activity.respond(question,appraisal,null,async()=>{
+          const workspace=options.scopeNow()?.workspace;
+          return {team:workspace,workspace,users:[]};
+        },signal);
+        if(client)return briefs.respond(question,client,()=>({scope:options.scopeNow(),users:[],channel:true}),signal,null,intent);
+      }
+      return answer({...options,appraisal});
+    },
   };
   function threadRevision(origin) {
     const cfg = slackPolicy();
@@ -116,7 +150,8 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
   const activity=github&&require('./brain/github-answers').githubAnswers({github,access,policy:githubPolicy,semantic,briefs:agency,financial});
   const briefs = require('./brain/agency-delivery').agencyDelivery({github:activity,semantic,personal,briefs:agency,access,history,documents,store,financial,reviews:affect.reviews,
     serialize,post,botId,slackScopeNow:conversationScope,workspace:()=>slackPolicy()?.workspace});
-  const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, reviewFeedback, financial, taskIntake: tasks, reviews:affect.reviews });
+  const conversations = scopedConversations({ social:affect.social, personal, policy: slackPolicy, scope: conversationScope, store, answer, command, post, serialize, botId, engage, reviewFeedback, financial,
+    taskIntake: input=>tasks({...input,scopeNow:()=>slackScope(slackPolicy(),input.origin)}), reviews:affect.reviews });
   const feedback = require('./brain/affect/slack').privateAnswerFeedback({ layer: affect, access, workspace: () => slackPolicy()?.workspace,
     scope: conversationScope, botId, post, answer, briefs, directory: agency, serialize, financial });
   async function inbound(body, attestation) {
@@ -145,20 +180,31 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       return false;
     }
     if (!enrolled(policy(), origin)) {
+      const decision=require('../surfaces/slack/turn').turn(event);
+      if(briefs.enabled() && conversationScope(origin)?.workspace &&
+        (origin.direct ? await conversations.knowledgeTurn(origin,event) :
+          event.type==='app_mention' && decision?.route==='knowledge'))
+        return conversations.inbound(body,attestation,true);
       return process.env.NORA_ZOOM_ENABLED === '1' && await meetingDm(body, attestation, command, post, ready);
     }
     return conversations.inbound(body, attestation);
   }
   async function voice(bot, tokenRecord, roster = () => null) {
-    if (!tokenRecord?.meetingKey) return null;
+    if (!tokenRecord || tokenRecord.bot_id!==bot) return null;
     const key = tokenRecord.meetingKey;
-    const m = await store.read(key);
+    // Calendar and manually joined Recall sessions can predate the durable
+    // meeting service. Bind reads to their validated bot token, with no actor.
+    const m = key ? await store.read(key) : {origin:{calendar:true,team:slackPolicy()?.workspace},
+      room:{id:bot},bot,expires:Infinity};
+    if(!key && (!m.origin.team || !briefs.enabled()))return null;
     if (!m || m.ending || m.expires <= Date.now() || (m.bot && m.bot !== bot) || ['ended','cancelled','failed'].includes(m.state)) throw new Error('Meeting has ended.');
     const meetingRequest = { ...m.origin, roomId: m.room.id };
     const meetingAccess = () => m.origin.meetingOnly
       ? meetingDmScope(m.origin) && (meetingScope(policy('NORA_MEETING_DM_KNOWLEDGE_POLICY'), meetingRequest, roster()) || meetingDmScope(m.origin))
       : meetingScope(policy(), meetingRequest, roster());
     const scopeNow=()=>{
+      const read=workspaceKnowledge(slackPolicy(),m.origin.team,'zoom:'+bot);
+      if(read)return read;
       const shared=meetingAccess();
       if(!shared)return shared;
       const fingerprint=require('./brain/github-answers').rosterRevision(roster());
@@ -166,8 +212,9 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     };
     const agencyRoom = () => briefs.enabled() && !!m.origin.team && m.origin.team === slackPolicy()?.workspace;
     if(agencyRoom())await agency.warm();
+    const valid=()=>m.expires>Date.now() && (key ? Boolean(authorized(m.origin)) : tokenRecord.bot_id===bot);
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
-      && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
+      && valid() && (Boolean(scopeNow()?.resources.length) || agencyRoom());
     const {briefIntent,taskPointers,historyClient}=require('./brain/agency-delivery');
     async function voiceAnswer(options) {
       const scopedAnswer=()=>answer({...options,scopeNow:()=>
@@ -180,6 +227,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       const automatic=activity?.overview(options.decision) && named && !options.roundup && !options.appraisal?.organization;
       if(automatic || activity?.requested(options.decision,priorTurn)){
         const result=await activity.respond(options.question,options.decision,priorTurn,async()=>
+          agencyRoom() && scopeNow()?.workspace ? {team:m.origin.team,workspace:m.origin.team,users:[],spoken:true} :
           githubPolicy.zoom && agencyRoom() && require('./brain/github-audience').githubAudience({
             current:roster(),scope:scopeNow(),meeting:m,bot,store,access
           }),automatic?AbortSignal.any([options.signal,AbortSignal.timeout(8000)]):options.signal);
@@ -195,30 +243,32 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       const question=options.question;
       const client=named || historyClient(intent,priorTurn?.client) ||
         (intent.continuing && options.decision?.detail!=='correction' && agency.client(priorTurn.client));
-      if(!client)return {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]};
+      if(!client)return {text:'Which client or project do you mean?',sources:[]};
       const prior=priorTurn?.client===client.name ? priorTurn : undefined;
-      const audience=()=>require('./brain/history-directory').meetingReaders({
+      const audience=()=>scopeNow()?.workspace ? {scope:scopeNow(),users:[]} : require('./brain/history-directory').meetingReaders({
         roster,scopeNow,directory:historyDirectory,team:m.origin.team
       });
       const result=await briefs.respond(question,client,audience,options.signal,prior,{...intent,spoken:true,requested});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
         route:intent.route,callDate:intent.callDate,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
-    const isDesktop = key.startsWith('collab:desktop:');
-    const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
-    const allowTranscript = id => m.origin.meetingOnly || isDesktop || roster()?.get(String(id))?.human === true;
+    const isDesktop = key?.startsWith('collab:desktop:');
+    const allowAudio = session => !key || m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);
+    const allowTranscript = id => !key || m.origin.meetingOnly || isDesktop || roster()?.get(String(id))?.human === true;
     const directCaller = () => require('../surfaces/meeting/participant-audio').singleCaller(m, roster());
     const shared = scopeNow();
     const resources = (m.resources || []).filter(id => shared?.resources.includes(id));
     const titles = resources.map(id => shared.catalog[id].title).filter(title => title && !financial(title));
     const context = titles.length ? JSON.stringify({ priorSharedSourceTitles: titles }) : '';
-    return { mode: m.mode, muted: m.muted, facilitating:!!m.origin.pmProject, directCaller, key, scopeNow, context, allowAudio, allowTranscript, canLookup, valid: () => m.expires > Date.now() && Boolean(authorized(m.origin)),
+    return { mode: m.mode, muted: m.muted, calendarToken:!key, facilitating:!!m.origin.pmProject, directCaller, key, scopeNow, context, allowAudio, allowTranscript, canLookup, valid,
       async greet() {
+        if(!key)return false;
         const claim = await store.update(key, cur => !cur.greeted && !cur.muted && cur.mode === 'conversation' && cur.state === 'in_call'
           ? { ...cur, greeted: true } : null);
         return claim.changed;
       },
       mute: async () => {
+        if(!key)return onMute(bot,true);
         const until = Date.now() + 60000;
         await store.update(key, cur => cur.state === 'ended' ? null : { ...cur, muted: true, quietUntil: until });
         await onMute(bot, true);
