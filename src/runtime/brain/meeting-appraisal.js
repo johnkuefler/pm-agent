@@ -48,7 +48,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     for(const request of pending.values())request.abort();
     pending.clear();
   }
-  const starts = [];
+  const starts = [], revisions = [];
   let paused=!acoustic, lastRequest=-1, decision=null, previousRisk=false;
   let settled=!acoustic, possibleClose=false, lastCaptionAt;
 
@@ -77,12 +77,15 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   }
   async function assess(turn, revision, delegated=false) {
     if (!available() || !turn.length || lastRequest===revision || turnCalls >= (delegated?3:2)) return;
-    while (starts.length && now() - starts[0] >= 60000) starts.shift();
+    // Late ASR fragments must not exhaust the allowance for fresh questions.
+    // Bound retries separately, still inside the connection's total budget.
+    const budget=turnCalls ? revisions : starts;
+    while (budget.length && now() - budget[0] >= 60000) budget.shift();
     // A refused assessment has finished too. Otherwise reviewing() holds
     // the voice floor open waiting for a request that will never start.
     lastRequest=revision;
-    if (starts.length >= 8 || count >= 100) return;
-    starts.push(now());
+    if (budget.length >= 8 || count >= 100) return;
+    budget.push(now());
     count++;
     turnCalls++;
     if(!acoustic)cancel();
@@ -160,12 +163,10 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     if(!words.trim() || lastRequest===generation || turnCalls>=2)return;
     const clause=acoustic && /[.!?…]$/.test(words.trim());
     if(!paused)return;
-    // Brief gaps often occur before the caption has caught up to the audio.
-    // Save both attempts when there is only a tiny fragment to interpret.
-    // Start one provisional read during a solo pause. Later words
-    // invalidate the revision and still get the final assessment.
+    // If revisions are running hot, wait for sustained silence instead of
+    // starting another provisional request on a partial caption.
     const solo=acoustic && group?.()===false;
-    if(!settled && (turnCalls || (!clause && !solo)))return;
+    if(!settled && (turnCalls || (!clause && !solo) || revisions.at(-4)>now()-60000))return;
     const revision=generation;
     clearTimeout(settle);
     // Live speech can trail the sound by several caption packets. Reserve
@@ -175,7 +176,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // whole timer here made an already stable question wait twice.
     // Group review starts earlier. Reserve its second attempt for a
     // stable addressee instead of spending both on rolling ASR fragments.
-    const stability=turnCalls ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
+    const stability=turnCalls && !solo ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
     // The audio floor already detected a pause. A stable solo caption can
     // start its first assessment now. Save the second for the final pause.
     const delay = acoustic && !clause ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
