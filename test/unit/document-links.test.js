@@ -41,10 +41,11 @@ test('only the direct DM link request can select a document by citation, without
         assert.ok(!JSON.stringify(body).includes(form));
         assert.equal(page.documents?.length,privateDm?2:undefined);
         if(privateDm)assert.deepEqual(page.documents.map(l=>l.destination),['Google document','Teamwork form']);
-        return {data:{content:[{type:'text',text:JSON.stringify({answer:'Use the intake form.',kind:'fact',
+        return {data:{content:[{type:'text',text:JSON.stringify({answer:'Use the intake form.',kind:'fact',match:'requested',
           citations:[privateDm?page.documents[1].citation:page.citation]})}]}};
       }});
     assert.equal(result.sources[0].url,privateDm?form:'https://example.org/page/12');
+    assert.equal(result.text,privateDm?'Here you go!':'Use the intake form.');
   }
 });
 test('a direct document is distinguishable from its identically titled source in a follow-up',async()=>{
@@ -54,9 +55,23 @@ test('a direct document is distinguishable from its identically titled source in
     internalContext:{find:()=>[[resource,documentId]]},post:async(_,body)=>{
       const {recentPages:[page],priorConversation}=JSON.parse(body.messages[0].content);
       assert.deepEqual(priorConversation,[{question:'Where is our guide?'}]);
-      return {data:{content:[{type:'text',text:JSON.stringify({answer:'Here’s the guide.',kind:'fact',
+      return {data:{content:[{type:'text',text:JSON.stringify({answer:'I cannot attach a link.',kind:'fact',match:'related',
         citations:[page.citation,page.documents[0].citation]})}]}};
     }});
+  assert.match(result.text,/closest match/);
+  assert.doesNotMatch(result.text,/cannot/);
   assert.deepEqual(result.sources.map(s=>[s.title,s.url]),[
     ['Office guide (Google document)',doc],['Office guide','https://example.org/page/12']]);
+});
+test('no match keeps the sourced explanation and omits any incidental file',async()=>{
+  const result=await answerKnowledge({scopeNow:()=>scope,privateDm:true,financial,lookup:reader(article),
+    question:'Is there a separate parking permit form?',appraisal:{route:'knowledge',detail:'resource_link',sources:['confluence']},
+    internalContext:{find:()=>[[resource,documentId]]},post:async(_,body)=>{
+      assert.ok(body.output_config.format.schema.required.includes('match'));
+      const page=JSON.parse(body.messages[0].content).recentPages[0];
+      return {data:{content:[{type:'text',text:JSON.stringify({answer:'The guide does not list one.',kind:'fact',match:'none',
+        citations:[page.citation,page.documents[1].citation]})}]}};
+    }});
+  assert.equal(result.text,'The guide does not list one.');
+  assert.deepEqual(result.sources.map(s=>s.url),['https://example.org/page/12']);
 });
