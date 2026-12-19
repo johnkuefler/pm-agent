@@ -10,8 +10,12 @@ function briefIntent(decision,prior) {
   // partial assessment expired. Fall through to the scoped reader in that case.
   decision ??= {};
   const citing=decision.detail==='citation';
-  const follow=decision.route==='followup' ||
-    (decision.route==='history' && prior?.route==='history' && decision.focus==='last' && !decision.callDate);
+  // Focus describes the question. A self-contained new question can still
+  // be about the same call. Keep an actual citation until the caller switches.
+  const sameCall=decision.route==='history' && prior?.route==='history' &&
+    !decision.callDate && !['another','correction'].includes(decision.detail) &&
+    (decision.focus==='last' || prior.urls?.length);
+  const follow=decision.route==='followup' || sameCall;
   const continuing=Boolean(prior && (follow || decision.detail==='correction' && ['brief','general'].includes(decision.route)));
   const asking=!decision.sources?.includes('wiki') && (['brief','history'].includes(decision.route) || continuing);
   const reuse=continuing && (citing || decision.detail==='correction' || prior.route==='history');
@@ -75,15 +79,17 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!full && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:none,sources:[]};
       if(!shared && (!first.users?.length || first.channel || (!full&&!meetings.length)))return {text:none,sources:[]};
       if(!shared && !await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
-      const priorUrls=prior?.route==='history' && Array.isArray(prior.urls) ? prior.urls : [];
+      const priorUrls=options.continuing && prior?.route==='history' && Array.isArray(prior.urls) ? prior.urls : [];
       const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
-      pages=await history.pages(meetings,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,
+      const selectedCalls=shared && priorUrls.length ? meetings.filter(m=>
+        priorUrls.includes('https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id)) : meetings;
+      pages=await history.pages(selectedCalls,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,
         ...(shared && {workspace:true,priorUrls})});
       // The same conversation can span several calls on the same day. A
       // previous citation identifies the call, even if the topic changes.
       if(shared && priorUrls.length){
         pages=pages.map(p=>priorUrls.includes(p.url)?{...p,previouslyCited:true}:p);
-        if(options.continuing && pages.some(p=>p.previouslyCited))pages=pages.filter(p=>p.previouslyCited);
+        pages=pages.filter(p=>p.previouslyCited);
       }
       if(shared && prior?.question && (options.continuing || pages.some(p=>p.previouslyCited)))
         q={latestQuestion:q,previousQuestion:prior.question};
