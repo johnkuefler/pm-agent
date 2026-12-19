@@ -53,6 +53,15 @@ test('a new update after a cited call does not trigger a blind read on appraisal
   assert.equal(bridge.waitingForLine(),false);
 });
 
+test('a native reply after a screen handoff is not interrupted by a late undated lookup',async t=>{
+  const {state,native,decide}=room(t);
+  state.grant=true;
+  native('What was the reason?', 'Because the forecast');
+  await decide('history','work',{focus:'current'});
+  assert.equal(state.reads.length,0);
+  assert.deepEqual(state.lines,[]);
+});
+
 test('a finished native follow-up is not spoken twice by a delayed history decision',async t=>{
   const {state,bridge,input,decide}=room(t);
   state.grant=true;

@@ -309,7 +309,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(!candidate)discardPreview();
     // A native answer can finish before the final caption is assessed.
     // Do not play a second answer to the same follow-up.
-    if((isDiscussion || automatic && historical && prior?.briefTurn?.route==='history') && hasReply(revision)){
+    if((isDiscussion || automatic && historical && !decision.callDate) && hasReply(revision)){
       discardPreview();
       pending=null;
       return;

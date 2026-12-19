@@ -99,7 +99,7 @@ test('a spoken readback label must come from this question on a previous call',a
 test('compact history routing accepts dates and anchored solo follow-ups only',async()=>{
   const run=(turn,context={},group=false)=>judge({apiKey:'test',voice:true,dialogue:{group,context,recentIssues:[]},post:async()=>reply({turn})});
   const {today,yesterday}=require('../../src/runtime/brain/affect/routing').meetingDays();
-  for(const [turn,past] of Object.entries({today_call:today,yesterday_call:yesterday,last_call:'latest',past_call:null})){
+  for(const [turn,past] of Object.entries({today_call:today,yesterday_call:yesterday,last_call:'latest'})){
     const result=await run(turn);
     assert.equal(result.route,'history');
     assert.equal(result.callDate,past);
@@ -109,7 +109,7 @@ test('compact history routing accepts dates and anchored solo follow-ups only',a
   assert.equal((await run('same_call',{topic:'earlier meeting'})).focus,'last');
   await assert.rejects(run("today_call",{sharing:true}));
   await assert.rejects(run("last_call",{},true));
-  for(const turn of ['same_call','other_call',{past:'2026-02-29'},{past:42},{past:'same'},{past:null,action:'write'}])
+  for(const turn of ['same_call','past_call','other_call',{past:'2026-02-29'},{past:42},{past:'same'},{past:null,action:'write'}])
     await assert.rejects(run(turn));
 });
 test('solo voice supports fast social acknowledgments but not model-defined actions',async()=>{
