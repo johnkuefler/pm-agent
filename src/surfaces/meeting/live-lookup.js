@@ -193,7 +193,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     }
     const local=conversational || decision.route==='local_date';
     if(conversational && !checkWords && decision.route!=='this_meeting')return;
-    if((conversational || directed) && hasReply(transcriptRevision))return;
+    if(conversational && hasReply(transcriptRevision))return;
     if(local || (isDirect() || directed) && (['brief','history','knowledge','roundup'].includes(decision.route) ||
       (decision.route==='followup' && (decision.sources?.length||prior?.roundup||prior?.sources?.length||prior?.briefTurn))))
       schedule(local,decision,checkWords,directed);
@@ -218,9 +218,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(continuation && decision.restatement===continuation)restating=continuation;
     const grace=continuation && (restating ||
       (bufferedReply?.() && decision.compact && decision.focus==='last' && decision.detail==='personal_history'));
+    // Speech alone is not a receipt. A native acknowledgment can precede
+    // the decision to read a specific source. turnDelivery owns deduplication.
+    const needsSource=decision.route==='knowledge' && decision.sources?.length;
     const start=()=>{
       if(turnDelivery||decision!==appraisal?.()||!available()||(directOnly&&!isDirect())||
-        ((directed || checkWords || grace) && hasReply(revision))||
+        ((directed && !needsSource || checkWords || grace) && hasReply(revision))||
         (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };

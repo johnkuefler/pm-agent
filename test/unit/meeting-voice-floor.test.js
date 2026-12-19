@@ -86,6 +86,18 @@ test('a prepared group answer skips idle caption time but still waits for an act
   assert.equal(sent.length,1);
 });
 
+test('a complete buffered answer gets a shorter hold than an undecided turn, never over a possible close',()=>{
+  for(const closing of [false,true]){
+    const sent=[];
+    const floor=createVoiceFloor({current:()=>true,group:()=>true,nativeReply:()=>true,
+      reviewing:()=>true,inFlight:()=>true,checkingClose:()=>closing,send:e=>sent.push(e)});
+    floor.input(packet(800,240));floor.input(packet(0,500));
+    floor.output({type:'session.output_audio.delta',delta:packet(600)});
+    floor.input(packet(0,1050));
+    assert.equal(sent.length,closing?0:1);
+  }
+});
+
 test('progress audio cannot make a slow read count as a fast conversation',()=>{
   let now=0;
   const floor=createVoiceFloor({current:()=>true,send(){},progress:()=>true,now:()=>now});
@@ -147,6 +159,16 @@ test('a speaker can interrupt buffered playback after the last packet left the r
     floor.input(packet(800,120));floor.input(packet(800,200));
     assert.equal(sent.filter(t=>t==='nora.yield').length,elapsed===850?1:0);
   }
+});
+
+test('a direct social invitation can recover once in a solo room before a handoff',()=>{
+  const decision={invited:true,move:'chat'};
+  let retries=0;
+  const floor=createVoiceFloor({direct:true,group:()=>false,current:()=>true,send(){},
+    appraisal:()=>decision,recoverInvitation(){retries++;}});
+  floor.input(packet(800,220));floor.input(packet(0,1100));
+  for(let i=0;i<40;i++)floor.input(packet(0,120));
+  assert.equal(retries,1);
 });
 
 test('only a still-current unanswered invitation gets one silent retry on measured room silence',()=>{
