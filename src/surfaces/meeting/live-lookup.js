@@ -44,6 +44,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     return {...(recentCheck() && {checked:checked.text}),topic:prior?.roundup?'updates':prior?.discussion?'discussion':
       prior?.briefTurn?.route==='history'?'earlier meeting':prior?.briefTurn?'client':undefined,
       ...(requests?.length && {earlierRequests:requests}),
+      ...(prior?.unresolved && canLookup() && {unresolved:prior.unresolved}),
       previousQuestion:question && !financial(question)?question.slice(-300):undefined,
       lastReply:reply && !financial(reply)?reply.replace(/https?:\/\/\S+/gi,'[link]'):undefined};
   }
@@ -311,7 +312,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // A voice-provider delegation is a request for help, not evidence of
     // what is on screen. Keep visual turns out of the record lookup path.
     if(window && (['visible','watch','guide'].includes(decision?.screen) ||
-        (!decision?.sources?.length && (!decision || decision.route==='general' ||
+        (!decision?.clarify && !decision?.sources?.length && (!decision || decision.route==='general' ||
           decision.route==='followup' && !history.at(-1)?.sources?.length) && !decision?.visibleSubject &&
           !['recall','compose','agency','onboard'].includes(decision?.move)))){
       stopPending();
@@ -429,6 +430,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         return recap(question,discussion(),relevant,signal,{...context(),compose});
       };
       const result = isDiscussion ? await reviewedDiscussion()
+        : decision?.clarify && prior?.unresolved ? {text:'Which specific project or process should I check?',sources:[]}
         : dateAnswer ? {text:dateAnswer,sources:[]}
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }

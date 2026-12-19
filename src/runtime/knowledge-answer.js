@@ -68,7 +68,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   const unresolved=spoken && !organization && !roundup && !social?.currentOnly && history.at(-1)?.unresolved;
   if (standalone && !unresolved || social?.currentOnly) history = [];
   else if (social?.kind==='recall') history=history.slice(-1).filter(t=>t?.question && !t.sources?.length);
-  if (social?.lastOnly || (dependent && intent.focus==='last' && !roundup)) history=history.slice(-1);
+  if (social?.lastOnly || (dependent && intent.focus==='last' && !roundup)) history=history.slice(unresolved ? -3 : -1);
   const matches=new Map();
   const linksRequested=privateDm && !spoken && !groupSpeaker && !note && intent.detail==='resource_link';
   function readCurrent(access,args,abortSignal){
@@ -425,10 +425,11 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       }
       if (allowOperationalHandoff && result.kind === 'teamwork') return { handoff: 'teamwork', text: '', sources: [] };
       if (typeof result.answer !== 'string' || !result.answer.trim() || financial(result.answer)) throw new Error('No shareable answer.');
-      if(checkSubject && result.subject!=='matched'){
+      if(checkSubject && (result.subject!=='matched' || result.kind==='clarification')){
         if(result.subject==='unsupported')return {text:'I couldn’t verify that for this specific subject.',sources:[]};
-        return {text:result.kind==='clarification' && !result.citations?.length ?
-          spokenText(result.answer) : 'Which specific item should I check?',sources:[]};
+        // Search results can leak into a question as invented alternatives.
+        // Never present candidates from an unresolved match.
+        return {text:'Which specific item should I check?',sources:[]};
       }
       // A valid structured answer sometimes ended at the introduction to
       // a suggested message. Never send an empty handoff to the requester.
