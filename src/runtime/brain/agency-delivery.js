@@ -13,9 +13,13 @@ function briefIntent(decision,prior) {
   const follow=decision.route==='followup';
   const continuing=Boolean(prior && (follow || decision.detail==='correction' && ['brief','general'].includes(decision.route)));
   const asking=!decision.sources?.includes('wiki') && (['brief','history'].includes(decision.route) || continuing);
-  const reuse=continuing && (citing || decision.detail==='correction');
+  const reuse=continuing && (citing || decision.detail==='correction' || prior.route==='history');
   return {asking,continuing,citing,detail:reuse?prior.detail:decision.detail,
     route:reuse?prior.route:decision.route};
+}
+function historyClient(intent,priorName) {
+  if(intent.route==='history' && (intent.detail==='personal_history' || (intent.continuing && priorName==='My meetings')))
+    return {id:'meetings',name:'My meetings'};
 }
 function taskPointers(sources) {
   return sources.flatMap(s => {
@@ -57,7 +61,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
     if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
-    const target=pointer?.title || targetTaskName(q,client);
+    const target=route==='history'?'':pointer?.title || targetTaskName(q,client);
     const hist=route==='history' && !target && !prep;
     const due=detail==='deadline';
     const meetings=(brief.meetings||[]).filter(m=>first.staff||readableSection({type:'meeting',key:m.id},first.scope,client));
@@ -66,7 +70,9 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:denied,sources:[]};
       if(!first.users?.length || first.channel || (!first.staff&&!meetings.length))return {text:none,sources:[]};
       if(!await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
-      pages=await history.pages(meetings,first.users,signal,3,{question:q});
+      const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
+      pages=await history.pages(meetings,first.users,signal,3,{question:context});
+      q=context;
       if(!pages.length)return {text:none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
@@ -185,8 +191,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       if(!code)await briefs.warm();
       // Resolve the client after preceding turns have finished posting, including a client switch.
       const named=briefs.client(q);
-      const personalHistory=direct && intent.detail==='personal_history';
-      const client=named || (personalHistory && {id:'meetings',name:'My meetings'}) ||
+      const client=named || (direct && historyClient(intent,prev?.clientName)) ||
         (intent.continuing && decision?.detail!=='correction' && briefs.client(prev.clientName));
       const prior=active && client && prev.clientName===client.name ? prev : undefined;
       const receipt=keyFor('agencydelivery',[origin.team,origin.channel,e.ts]);
@@ -249,4 +254,4 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
   }
   return {inbound,respond,enabled};
 }
-module.exports={agencyDelivery,readableSection,briefIntent,taskPointers};
+module.exports={agencyDelivery,readableSection,briefIntent,taskPointers,historyClient};

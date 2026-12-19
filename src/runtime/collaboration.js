@@ -167,7 +167,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     if(agencyRoom())await agency.warm();
     const canLookup = () => process.env.NORA_VOICE_LOOKUPS_ENABLED === '1' && process.env.NORA_KNOWLEDGE_ENABLED === '1'
       && authorized(m.origin) && (Boolean(scopeNow()?.resources.length) || agencyRoom());
-    const {briefIntent,taskPointers}=require('./brain/agency-delivery');
+    const {briefIntent,taskPointers,historyClient}=require('./brain/agency-delivery');
     async function voiceAnswer(options) {
       const scopedAnswer=()=>answer({...options,scopeNow:()=>
         require('../surfaces/meeting/spoken-clients').spokenScope(scopeNow(),options)});
@@ -189,7 +189,8 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       if(options.roundup && !named)return {text:'Which client or project would you like an update on?',sources:[]};
       if(!intent.asking && (!named && !requested.length || types.length && !requested.length))return scopedAnswer();
       const question=options.question;
-      const client=named || (intent.continuing && options.decision?.detail!=='correction' && agency.client(priorTurn.client));
+      const client=named || historyClient(intent,priorTurn?.client) ||
+        (intent.continuing && options.decision?.detail!=='correction' && agency.client(priorTurn.client));
       if(!client)return {text:'Which client is this for? I need a verified client and audience to share that.',sources:[]};
       const prior=priorTurn?.client===client.name ? priorTurn : undefined;
       const audience=()=>require('./brain/history-directory').meetingReaders({
