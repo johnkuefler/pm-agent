@@ -48,6 +48,9 @@ const denied='I can’t share that client brief with this audience.';
 const none='I don’t have a meeting record I can share with everyone here. Private notes are available only to verified attendees.';
 const enabled=()=>process.env.NORA_AGENCY_BRIEFS==='1' && process.env.NORA_KNOWLEDGE_ENABLED==='1';
 
+function draftKey(name,question,pages){
+  return JSON.stringify([name,question,fingerprint(pages),pages.map(p=>[p.revision,p.meetingDay,p.updated,p.previouslyCited,p.attendanceVerified])]);
+}
 function agencyDelivery({github,semantic,personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal,prior,options={}) {
     const {detail,route,citing}=options;
@@ -72,6 +75,8 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       return {text:'There’s no active project, client wiki or Fleet agent linked to that brief yet. Do you have a project link?',sources:[]};
     const target=route==='history'?'':pointer?.title || targetTaskName(q,client);
     const hist=route==='history' && !target && !prep;
+    const timing=hist && options.spoken ? {} : undefined;
+    const readStart=Date.now();
     const due=detail==='deadline';
     const meetings=(brief.meetings||[]).filter(m=>full||readableSection({type:'meeting',key:m.id},first.scope,client));
     let pages;
@@ -83,7 +88,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
       const selectedCalls=shared && priorUrls.length ? meetings.filter(m=>
         priorUrls.includes('https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id)) : meetings;
-      pages=await history.pages(selectedCalls,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,
+      pages=await history.pages(selectedCalls,first.users,signal,shared?9:3,{question:context,callDate:options.callDate,timing,
         ...(shared && {workspace:true,priorUrls})});
       // The same conversation can span several calls on the same day. A
       // previous citation identifies the call, even if the topic changes.
@@ -159,7 +164,20 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         summary=digest ? {...digest,text:'I couldn’t verify a full recap. '+digest.text} :
           {text:'I couldn’t verify a discussion point from the available records.',refs:[]};
       }
-    } else summary=await synthesize(client.name,evidence,financial,signal,q);
+    } else {
+      const start=Date.now();
+      // Always reopen the cited record. Only the computation of a draft
+      // may overlap the routing decision, never its authorization.
+      const draft=timing && shared && options.continuing && options.historyDraft;
+      if(draft && !draft.signal.aborted && draft.key===draftKey(client.name,q,evidence)){
+        summary=await draft.result;
+        if(draft.signal.aborted)summary=null;
+        if(summary)timing.prepared=true;
+      }
+      signal?.throwIfAborted();
+      summary ||= await synthesize(client.name,evidence,financial,signal,q);
+      if(timing)Object.assign(timing,{readMs:start-readStart,answerMs:Date.now()-start});
+    }
     // Add at most one optional detail to an answer already requested.
     // No ambient messages, reminders or private preferences in shared rooms.
     if((overview || prep) && !citing && !first.channel && options.privateDm && options.reserve) {
@@ -184,7 +202,19 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       text=options.spoken ? require('../knowledge-answer').spokenCitation(refs.slice(0,3)) :
         'I used '+refs.slice(0,3).map(s=>s.title).join(' and ')+'.';
     }
-    return {text,...(summary.warning && {warning:summary.warning}),
+    // Keep at most one reference in this voice session. No new source
+    // access or durable cache is needed to start the next draft.
+    const page=timing && shared && !citing && refs.length===1 && refs[0];
+    const previousQuestion=typeof q==='string'?q:q.latestQuestion;
+    const prepareHistory=page?.revision && page.type==='meeting' && ((latestQuestion,signal)=>{
+      const question={latestQuestion,previousQuestion};
+      const pages=[{...page,previouslyCited:true}];
+      return {signal,key:draftKey(client.name,question,pages),
+        result:Promise.resolve().then(()=>{signal.throwIfAborted();
+          return synthesize(client.name,pages,financial,signal,question);
+        }).catch(()=>null)};
+    });
+    return {text,...(timing && {timing}),...(prepareHistory && {prepareHistory}),...(summary.warning && {warning:summary.warning}),
       ...require('../reply-checks').sourceCheck(text,refs.map(r=>citing ? r.type+' '+r.title : r.title+' '+r.text)),sources:refs.slice(0,3)
       .map(s=>({title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key}))};
   }

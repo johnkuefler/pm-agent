@@ -30,6 +30,40 @@ test('workspace answers are independent of Zoom roster, Slack destination and pr
   }
 });
 
+for(const change of ['none','record','excerpt','question','cancel','withdraw','failure'])
+  test('spoken draft reopens the cited meeting before reuse: '+change,async()=>{
+    const page={type:'meeting',key:'one',revision:'a',title:'Review',text:'original',
+      url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/one'};
+    let reads=0,answers=0,checks=0;
+    const service=agencyDelivery({briefs:{meetingList:async()=>[{id:'one'}]},
+      history:{pages:async()=>{reads++;return [{...page}];},
+        allowed:async()=>++checks===1 || change!=='withdraw'},
+      synthesize:async()=>{
+        answers++;
+        if(answers===2 && change==='failure')throw Error('offline');
+        return {text:'Answer '+answers,refs:[0]};
+      }});
+    const audience=()=>({scope:workspaceKnowledge(cfg,'T','zoom:one'),users:[]});
+    const prior={route:'history',question:'What was on screen?',urls:[page.url]};
+    const client={id:'meetings',name:'My meetings'};
+    const first=await service.respond(prior.question,client,audience,undefined,null,{route:'history',spoken:true});
+    const controller=new AbortController();
+    const historyDraft=first.prepareHistory('Why?',controller.signal);
+    await historyDraft.result;
+    assert.equal(reads,1);
+    assert.equal(checks,1);
+    if(change==='record')page.revision='b';
+    if(change==='excerpt')page.text='other evidence';
+    if(change==='cancel')controller.abort();
+    const result=await service.respond(change==='question'?'When?':'Why?',client,audience,undefined,prior,
+      {route:'history',spoken:true,continuing:true,historyDraft});
+    assert.equal(reads,2);
+    assert.equal(checks,2);
+    if(change==='withdraw')return assert.deepEqual(result.sources,[]);
+    assert.equal(result.text,change==='none'?'Answer 2':'Answer 3');
+    assert.equal(Boolean(result.timing.prepared),change==='none');
+  });
+
 test('a follow-up remains grounded in the cited meeting even when another call ranks higher',async()=>{
   const calls=['second','first'].map(key=>({type:'meeting',key,title:'Review',url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+key,text:key}));
   const prior={route:'history',question:'What did we see?',urls:[calls[1].url]};

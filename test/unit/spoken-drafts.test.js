@@ -12,10 +12,10 @@ function room(t,dictate){
   const bridge=voiceLookup({bot:'room',scopeNow:()=>({revision:state.revision}),
     direct:()=>state.direct,available:()=>state.available,canLookup:()=>state.grant,logger:{},
     onSubmitted:(text,mismatch,started,compose,recover)=>{state.recover=recover;},
-    dictate,appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
+    dictate,references:async()=>{},appraisal:()=>state.decision,store:{update:async()=>({changed:true})},
     financial:s=>s.includes('restricted'),discussion:()=>state.excerpts||'Only authorized participant remarks',
     send:e=>{if(e.type==='session.commentary.append')state.lines.push(e.content);},
-    answer:async o=>{state.reads.push(o);return {text:'Document answer.',sources:[]};},
+    answer:async o=>{state.reads.push(o);return state.answer || {text:'Document answer.',sources:[]};},
     recap:async(q,excerpts,history,signal,context)=>{
       state.checks.push({q,excerpts,history,signal,context});
       if(context.preview)return state.candidate;
@@ -38,6 +38,28 @@ function room(t,dictate){
   const native=(question,delta)=>{input(question);bridge.delivered({delta});};
   return {state,bridge,input,native,tick,decide};
 }
+
+for(const change of ['none','current','interrupt','scope','access'])test('history previews stay bound to the last direct exchange: '+change,async t=>{
+  const {state,bridge,input,decide}=room(t);
+  let draft;
+  state.grant=true;
+  state.answer={text:'The slide showed 42.',sources:[{resource:'meeting',documentId:'one'}],
+    briefTurn:{route:'history',urls:['one']},prepareHistory:(q,signal)=>draft={q,signal}};
+  input('What was on the slide yesterday?');
+  await decide('history');
+  input('Why?');
+  if(change==='scope')state.revision='B';
+  if(change==='access')state.grant=false;
+  bridge.prepare(new AbortController().signal);
+  if(['scope','access'].includes(change))return assert.equal(draft,undefined);
+  assert.equal(draft.q,'Why?');
+  assert.equal(state.reads.length,1);
+  if(change==='interrupt')input('Actually, stop.');
+  else await decide(change==='current'?'this_meeting':'followup');
+  if(change==='none')assert.equal(state.reads[1].historyDraft,draft);
+  else assert.equal(state.reads.length,1);
+  assert.equal(draft.signal.aborted,true);
+});
 
 for(const provider of [false,true])test('an indirect correction after a native answer uses only the current conversation, provider first '+provider,async t=>{
   const {native,input,state,bridge,decide}=room(t);

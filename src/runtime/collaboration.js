@@ -248,7 +248,8 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       const audience=()=>scopeNow()?.workspace ? {scope:scopeNow(),users:[]} : require('./brain/history-directory').meetingReaders({
         roster,scopeNow,directory:historyDirectory,team:m.origin.team
       });
-      const result=await briefs.respond(question,client,audience,options.signal,prior,{...intent,spoken:true,requested});
+      const result=await briefs.respond(question,client,audience,options.signal,prior,{...intent,spoken:true,requested,
+        historyDraft:options.historyDraft});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
         route:intent.route,callDate:intent.callDate,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
