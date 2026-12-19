@@ -69,6 +69,20 @@ test('reject forged sockets and replays, ignore cameras, unrelated shares, stale
   assert.equal(f.reset(),1);assert.equal(f.session.sharedWindow,undefined);
   assert.equal(f.published.length,1);
 });
+test('normal stop retires frames before the active spoken answer finishes',async t=>{
+  const f=await fixture(t);
+  let finish;
+  f.session.screenSink.finishSpeech=done=>{finish=done;};
+  f.send(on);f.send();await delay();
+  const share=f.session.sharedWindow;
+  f.send(off);f.send();await delay();
+  assert.equal(share.valid(),false);
+  assert.equal(f.session.sharedWindow,undefined);
+  assert.equal(f.published.length,1);
+  assert.equal(f.reset(),0);
+  finish();
+  assert.equal(f.reset(),1);
+});
 test('slow first frame has a startup window but stop still revokes immediately',async t=>{
   const f=await fixture(t);
   f.send(on);await delay();f.advance(9500);f.send();await delay();

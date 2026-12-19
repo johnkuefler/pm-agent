@@ -200,8 +200,19 @@ function createGptLiveMeetingRelay({
       const key=check?'screenConflicts':'screenCues';
       floor.stats[key]=(floor.stats[key]||0)+1;
     }
+    let draining=false;
     const screenSink={
-      ready:()=>current() && transport.ready && provider.readyState===WebSocket.OPEN,
+      ready:()=>!draining && current() && transport.ready && provider.readyState===WebSocket.OPEN,
+      finishSpeech(finish){
+        draining=true;
+        const until=Date.now()+1800;
+        const check=()=>{
+          if(current() && !session.sharedWindow && floor.finishingSpeech() && Date.now()<until)
+            return setTimeout(check,40).unref();
+          finish();
+        };
+        check();
+      },
       starting(){background('Zoom has signaled a share. The picture is still arriving. If asked before video arrives, say it is connecting. Never guess what is shown.');},
       check:()=>bridge?.recentCheck?.(),
       record(share,at,text){
@@ -575,6 +586,7 @@ function createGptLiveMeetingRelay({
       }
       if (current() && transport.ready && provider.readyState === WebSocket.OPEN) {
         floor.input(message.audio);
+        if(draining)return;
         const share=session.sharedWindow;
         if(share?.goal?.until<=Date.now()){
           delete share.goal;
