@@ -92,6 +92,16 @@ test('a visual verification request can select a single approved record service 
   await assert.rejects(run('arbitrary'));
 });
 
+test('the appraiser can clarify an unresolved subject or accept a newly identified visual subject',async()=>{
+  const run=(turn,unresolved)=>judge({apiKey:'test',voice:true,
+    dialogue:{group:true,context:{sharing:true,view:'Page proof',unresolved},recentIssues:[]},
+    post:async()=>reply({basis:'external',turn})});
+  await assert.rejects(run('clarify'));
+  const result=await run('clarify','Which repo?');
+  assert.equal(result.clarify,true);
+  assert.deepEqual(result.sources,[]);
+  assert.equal((await run({read:'confluence',visibleSubject:'Page proof'},'Which repo?')).visibleSubject,'Page proof');
+});
 test('a new screen comparison preserves the subject without inheriting a prior query or permitting extra actions',async()=>{
   const run=(turn,basis='external')=>judge({apiKey:'test',voice:true,
     dialogue:{group:true,context:{sharing:true,view:'Test plan'},recentIssues:[]},post:async()=>reply({basis,turn})});

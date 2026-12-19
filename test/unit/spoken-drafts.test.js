@@ -512,6 +512,19 @@ test('unresolved evidence follows a source switch and playback recovery never re
   assert.equal(state.reads[1].history.at(-1).unresolved,state.answer.text);
   replay();
   assert.equal(state.lines.length,3);
+  assert.equal(state.reads.length,2);
+});
+test('a missing subject can be clarified without searching or naming candidates',async t=>{
+  const {state,bridge,input,decide}=room(t);
+  state.grant=true;
+  state.answer={text:'Which repository?',sources:[]};
+  input('Check the code');await decide('knowledge','work',{sources:['github']});
+  assert.equal(bridge.context().unresolved,state.answer.text);
+  input('And who approved this?');await decide('knowledge','work',{detail:'verify',clarify:true,sources:[]});
+  assert.equal(state.reads.length,1);
+  assert.match(state.lines.at(-1),/\?$/);
+  state.revision='other';
+  assert.equal(bridge.context().unresolved,undefined);
 });
 test('recovery cannot repeat a spoken answer or cross a new audience',async t=>{
   const {state,bridge,input,decide}=room(t);
