@@ -1,8 +1,8 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {agencyHistory,meetingText}=require('../../src/runtime/brain/agency-history');
-const {agencyDelivery}=require('../../src/runtime/brain/agency-delivery');
+const {agencyHistory,meetingText,meetingEvidence}=require('../../src/runtime/brain/agency-history');
+const {agencyDelivery,briefIntent,historyClient}=require('../../src/runtime/brain/agency-delivery');
 const {accountKey}=require('../../src/runtime/brain/agency-access');
 const {keyFor}=require('../../src/runtime/collaboration-store');
 const {digest}=require('../../src/surfaces/meeting/assistance-context');
@@ -98,6 +98,52 @@ test('identity changes while ranking stop the transcript read',async()=>{
   f.semantic.meetings=async()=>{f.links.delete(accountKey('b'));return f.hits;};
   assert.deepEqual(await f.pages(),[]);
   assert.deepEqual(f.reads,[]);
+});
+
+const slide=text=>({timestamp:'2026-12-18T14:04:05Z',text});
+test('authorized visual matches cite the display, never become speech or preparation and recheck on delivery',async()=>{
+  const f=fixture(),call=f.calls.get('first');
+  call.row.screen_notes=[slide('Oak Trail Draft'),slide('Oak Trail Ready for review'),slide('restricted'),
+    slide('private@example.invalid'),slide('https://example.org'),{text:'no time'}];
+  const e=meetingEvidence(call.doc.transcript,call.row,financial);
+  assert.doesNotMatch(e.content,/restricted|example|no time|Use gold/);
+  f.hits[0]={id:'first',version:e.revision,start:e.screenStart,end:e.content.length};
+  const [page]=await f.pages();
+  assert.match(page.text,/Shared screen observation: 14:04:05 UTC: Oak Trail Draft\n14:04:05 UTC: Oak Trail Ready for review/);
+  for(const opts of [{},{prep:true}]) {
+    const [other]=await f.history.pages([{id:'first'}],['a'],null,1,opts);
+    assert.doesNotMatch(other.text,/Oak Trail/);
+  }
+  assert.ok(await f.history.allowed('first',['a','b'],null,page.revision));
+  assert.equal(await f.history.allowed('first',['a','absent'],null,page.revision),false);
+  call.row.screen_notes[1]=slide('Correction');
+  assert.equal(await f.history.allowed('first',['a','b'],null,page.revision),false);
+  assert.ok(!(await f.pages()).some(p=>p.key==='first'));
+});
+test('fresh screens can answer before sync in a DM or a fully verified room, never for a new listener',async()=>{
+  for(const mode of ['dm','zoom','changed','channel','edited']){
+    const f=fixture(),call=f.calls.get('last');
+    call.row.screen_notes=[slide('Visitor count: Cedar Grove 420')];
+    f.hits.length=0;
+    const delivery=agencyDelivery({history:f.history,financial,briefs:{meetingList:async()=>f.meetings},
+      synthesize:async(_,pages)=>{
+        assert.match(pages[0].text,/Shared screen observations: .*Cedar Grove 420/);
+        if(mode==='edited')call.row.screen_notes=[];
+        return {text:'The chart showed 420.',refs:[0]};
+      }});
+    const intent=briefIntent({route:'followup',detail:'ordinary'},{route:'history',detail:'personal_history'});
+    const client=historyClient(intent,'My meetings');
+    let first=true;
+    const reply=await delivery.respond('And Cedar Grove?',client,async()=>{
+      const users=mode==='dm'?['a']:mode==='changed'&&!first?['a','b','c']:['a','b'];
+      first=false;
+      return {staff:true,users,channel:mode==='channel'};
+    },null,{question:'What did the chart in our last call show?'},{...intent,spoken:mode!=='dm'});
+    if(['dm','zoom'].includes(mode)){
+      assert.match(reply.text,/420/);
+      assert.match(f.requests[0].q,/Cedar Grove.*\n.*chart/);
+    }else assert.doesNotMatch(reply.text,/420/);
+  }
 });
 
 test('Zoom ranks only room-granted meetings and withholds the result when a listener is unknown',async()=>{

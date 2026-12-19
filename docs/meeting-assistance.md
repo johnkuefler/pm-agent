@@ -26,6 +26,8 @@ The **Shared screen** section of the dashboard meeting notes records timestamped
 
 Screen text stays separate from spoken evidence, proposed tasks, prior meeting preparation and the transcript tool. A displayed statement does not establish a decision or a commitment.
 
+Completed transcripts enter the existing semantic index. Human speech and timestamped shared screen observations are searchable by verified attendees in a private Slack DM or a verified Zoom audience where everyone attended. Nora's replies and bot speech are excluded as independent evidence. The index stores vectors and offsets. At lookup the original record is read again and its revision and audience are checked before answering. Screen observations are available for meeting history questions, never copied into shared client briefs. There is no reconstruction of screens from older calls without saved observations.
+
 The server checks invited calendar meetings every 30 seconds. When a meeting is within 15 minutes,
 one bounded background job gathers context and asks Claude to prepare a brief. This is separate
 from the hourly task routine. A busy Slack interaction can defer or interrupt preparation.

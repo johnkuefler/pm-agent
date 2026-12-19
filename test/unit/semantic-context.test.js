@@ -102,6 +102,30 @@ test('incremental sync inventories agency grants and transcript revisions withou
   meetings=[];assert.equal((await run()).removed,1);
   assert.ok(!(await vectors.list()).some(r=>r.type==='meeting'));
 });
+test('backfill a previously indexed call, refresh just screen edits and remove stale visual offsets',async()=>{
+  let t=1800000000000,visual=false,updated_at=new Date(t);
+  const vectors=memoryVectors(),store=memoryState(),inputs=[];
+  const state={bot_id:'call'};
+  const db={q:async()=>({rows:[{bot_id:'call',visual,updated_at}]}),getState:async()=>state,
+    getTranscript:async()=>({ended:1,bot_id:'call',transcript:[{text:'Welcome'},{text:'invented',is_assistant:true}]})};
+  const sync=semanticSync({store,db,vectors,financial,now:()=>t,agency:()=>true,logger,
+    embed:async a=>{inputs.push(...a);return embed(a);}});
+  const run=()=>sync(new Map());
+  assert.equal((await run()).indexed,1);
+  visual=true;t+=1000;
+  state.screen_notes=[{timestamp:new Date(t).toISOString(),text:'Draft'}];
+  assert.equal((await run()).indexed,1);
+  assert.match((await vectors.list())[0].version,/^visual:/);
+  assert.match(inputs.at(-1),/Shared screen.*Draft/s);
+  assert.equal((await run()).indexed,0);
+  t+=1000;updated_at=new Date(t);state.screen_notes[0].text='Ready for review';
+  assert.equal((await run()).indexed,1);
+  assert.match(inputs.at(-1),/Ready for review/);
+  assert.doesNotMatch(inputs.join(' '),/invented/);
+  t+=1000;visual=false;state.screen_notes=[];
+  assert.equal((await run()).indexed,1);
+  assert.equal((await vectors.list())[0].chunks.length,1);
+});
 test('private grants, stale scopes and financial queries cannot introduce competing matches',async()=>{
   let calls=0;
   const semantic=semanticContext({financial,embed,vectors:{async search(keys){

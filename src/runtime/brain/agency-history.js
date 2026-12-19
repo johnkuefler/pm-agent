@@ -18,6 +18,23 @@ function meetingText(transcript,financial) {
     .map(t=>(t.speaker ? String(t.speaker).slice(0,100)+': ' : '')+t.text.trim())
     .filter(line=>!financial(line)).join('\n');
 }
+// Offsets address one version of both sources. Keep speech first so a
+// screen-only edit cannot silently turn an old hit into a new observation.
+function meetingEvidence(transcript,row,financial) {
+  const speech=meetingText(transcript,financial);
+  const revision=digest(transcript);
+  if(!Array.isArray(row?.screen_notes)||!row.screen_notes.length)return {content:speech,revision,spokenRevision:revision};
+  const observations=[];
+  for(const item of row.screen_notes.slice(0,240)){
+    const text=item?.text;
+    if(typeof text!=='string'||!text.trim()||text.length>500||financial(text)||
+       /https?:\/\/|@|[a-f0-9]{16,}/i.test(text)||!Number.isFinite(Date.parse(item.timestamp)))continue;
+    observations.push(new Date(item.timestamp).toISOString().slice(11,19)+' UTC: '+text.replace(/\s+/g,' ').trim());
+  }
+  const screen=observations.join('\n');
+  return {revision:'visual:'+digest([revision,screen]),content:screen?speech+'\n## Shared screen\n'+screen:speech,
+    spokenRevision:revision,screenStart:speech.length+1,recent:observations.slice(-2).join('\n')};
+}
 function agencyHistory({db,store,financial,directory,semantic}) {
   async function attendees(id,signal) {
     const old=await store.read(attendanceKey(id));
@@ -52,7 +69,8 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       // A queued receipt can outlive a deleted transcript or a cached roster.
       const transcript=await db.getTranscript(id);
       return Boolean(transcript?.ended&&transcript.transcript?.length&&(!transcript.bot_id||transcript.bot_id===id)&&
-        (!revision||revision===digest(transcript.transcript)));
+        (!revision||revision===(revision.startsWith('visual:')?
+          meetingEvidence(transcript.transcript,row,financial).revision:digest(transcript.transcript))));
     }
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
@@ -99,17 +117,24 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       const transcript=await db.getTranscript(m.id);
       if((transcript?.bot_id&&transcript.bot_id!==m.id)||!transcript?.ended || !transcript.transcript?.length)continue;
       const title=row?.meta?.title || (await store.read(attendanceKey(m.id)))?.title || 'Meeting record';
-      const revision=prep||question?digest(transcript.transcript):null;
+      const evidence=question&&!prep?meetingEvidence(transcript.transcript,row,financial):null;
+      const spokenRevision=evidence?.spokenRevision || (prep?digest(transcript.transcript):null);
+      const revision=evidence?.revision||spokenRevision;
       let excerpt;
       if(m.hit) {
         const {version,start,end}=m.hit;
         if(version!==revision || !Number.isInteger(start) || !Number.isInteger(end) || start<0 || end<=start)continue;
-        const body=meetingText(transcript.transcript,financial);
+        const body=evidence.content;
         if(end>body.length)continue;
         excerpt=body.slice(start,end).trim();
         if(!excerpt || financial(excerpt))continue;
       }
-      const current=!revision||!row?.notes?.transcript_hash||revision===row.notes.transcript_hash;
+      // A recent screen can answer a question before the next index pass.
+      // Never add it to general briefs, preparation or task extraction.
+      const visual=m.hit?.start>=evidence?.screenStart;
+      if(visual)excerpt='Shared screen observation: '+excerpt.replace(/^## Shared screen\s*/,'');
+      const recent=!visual && evidence?.recent ? 'Shared screen observations: '+evidence.recent : '';
+      const current=!spokenRevision||!row?.notes?.transcript_hash||spokenRevision===row.notes.transcript_hash;
       const notes=current&&row?.notes?.status==='ready'?row.notes.result:null;
       // Reconciliation may time out after every segment was saved. Use the
       // original words as discussion evidence only, never as authorization.
@@ -137,7 +162,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...discussion.slice(-15).map(t=>t.text)] :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         excerpt ? [] : discussion.slice(-30).map(t=>t.text);
-      const text=[excerpt,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
+      const text=[excerpt,recent,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
       if(text && !financial(text) && !financial(title))found.push({type:'meeting',key:m.id,title,
         // Only the directory-backed path requires signed-in attendance.
         // Never forward a roster, identity or other attendee information.
@@ -173,4 +198,4 @@ function agencyHistory({db,store,financial,directory,semantic}) {
   }
   return {attendees,allowed,pages,tick,linked};
 }
-module.exports={agencyHistory,zoomAccount,meetingText};
+module.exports={agencyHistory,zoomAccount,meetingText,meetingEvidence};

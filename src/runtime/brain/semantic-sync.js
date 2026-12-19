@@ -2,8 +2,7 @@
 
 const {identity,hash,fingerprint,passages}=require('./semantic-passages');
 const {registryKey}=require('./agency-brief');
-const {meetingText}=require('./agency-history');
-const {digest}=require('../../surfaces/meeting/assistance-context');
+const {meetingEvidence}=require('./agency-history');
 const {keyFor}=require('../collaboration-store');
 const HOUR=3600000;
 const statusKey=keyFor('semanticjob','hourly');
@@ -47,12 +46,13 @@ async function inventory({bindings,shard,store,db,stamp,agency,github}) {
   }
   if(github)for(const r of await github.inventory())entry(identity(r),r,'record',r.revision);
   if(agency){
-    const meetings=await db.q("SELECT t.bot_id,t.updated_at FROM "+db.DB_SCHEMA+".transcripts t LEFT JOIN "+
+    const meetings=await db.q("SELECT t.bot_id,GREATEST(t.updated_at,a.updated_at) AS updated_at, "+
+      "(a.value->'screen_notes'->0) IS NOT NULL AS visual FROM "+db.DB_SCHEMA+".transcripts t LEFT JOIN "+
       db.DB_SCHEMA+".app_state a ON a.key='meeting-assistance:'||t.bot_id WHERE t.ended IS NOT NULL AND t.utterance_count>0 "+
       "AND COALESCE(a.value->>'deleted','false')='false' ORDER BY t.ended DESC");
     for(const m of meetings.rows) {
       const r={type:'meeting',botId:m.bot_id};
-      const item={key:identity(r),id:m.bot_id,type:r.type,r,changed:new Date(m.updated_at).getTime()};
+      const item={key:identity(r),id:m.bot_id,type:r.type,r,visual:!!m.visual,changed:new Date(m.updated_at).getTime()};
       rows.set(token(item),item);
     }
   }
@@ -66,12 +66,14 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,github,now=Dat
     let version,page;
     if(type==='meeting'){
       const t=await db.getTranscript(id);
-      if(!t?.ended || t.bot_id!==id || !t.transcript?.length || (await db.getState('meeting-assistance:'+id))?.deleted){
+      const row=await db.getState('meeting-assistance:'+id);
+      if(!t?.ended || t.bot_id!==id || !t.transcript?.length || row?.deleted || (row && row.bot_id!==id)){
         await vectors.remove([doc]);
         return;
       }
-      version=digest(t.transcript);
-      page={title:'',content:meetingText(t.transcript,financial)};
+      const evidence=meetingEvidence(t.transcript,row,financial);
+      version=evidence.revision;
+      page={title:'',content:evidence.content};
     }else{
       try {
         page=type==='github'?await github.indexPage(r):await knowledge.indexPage(r,id,signal);
@@ -99,7 +101,7 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,github,now=Dat
     let deferred=0;
     for(const [id,d] of rows) {
       const old=prior.get(id);
-      const changed=d.type==='meeting' ? d.changed>old?.checkedAt :
+      const changed=d.type==='meeting' ? d.changed>old?.checkedAt || d.visual!==old?.version?.startsWith('visual:') :
         d.revision && !old?.version?.startsWith(d.revision+':');
       if(old?.version && !changed && !old.version.endsWith(':skipped')) {
         if(old.checkedAt>stamp-HOUR)continue;
