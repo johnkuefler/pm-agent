@@ -1,5 +1,13 @@
 # Meeting preparation and draft notes
 
+### Automated call checks
+
+Include `"evaluation":"test"` in the API-key-authenticated `POST /join` body for automated calls.
+This marks only the newly created bot. Names, topics and spoken instructions never classify calls.
+The quality report counts test joins, lookups and sessions separately and excludes them from staff
+reviews and learning examples. Test markers expire after 48 hours to cover the rolling 24-hour window.
+The flag neither changes meeting access nor disables transcription.
+
 ### Zoom transcripts
 
 Voice-enabled joins request [separate speaker transcription from Recall](https://docs.recall.ai/docs/meeting-agents-include-meeting-agents-in-recordings).

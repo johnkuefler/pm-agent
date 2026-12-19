@@ -466,9 +466,12 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(result.timing?.prepared)delivery.prepared=true;
       status = 'submitted';
       submittedAt = now();
-      const recover=isDiscussion && !progressSpoken ? ()=>{
+      // The floor permits one replay before first audio only. Replay the
+      // checked line, never the lookup or its side effects.
+      const recover=!progressSpoken && !result.sourceMismatch && !financial(spoken) ? ()=>{
         if(!available() || turnDelivery!==delivery || awaitingWords || hasReply(revision) ||
-            scopeNow()?.revision!==revision || (delivery.directOnly && !isDirect()))return;
+            scopeNow()?.revision!==revision || !allowed() || (delivery.directOnly && !isDirect()) ||
+            (subject && (window!==screen?.() || !window.view?.includes(subject) || window.valid?.()===false)))return;
         if(dictate)return dictate(spoken,null);
         send({type:'session.instructions.append',delegation_id:null,event_id:randomUUID(),
           content:'The caller heard no answer. Read the next checked line in full once now.'});
@@ -479,6 +482,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       checked=sources.length && !financial(spoken) && !result.sourceMismatch ?
         {text:spoken.slice(0,450),revision,until:now()+60000}:undefined;
       history = [...history.slice(-3), { question: resolved.question, sources, discussion:isDiscussion,
+        ...(!sources.length && !isDiscussion && !financial(spoken) && {unresolved:spoken.slice(0,300)}),
         ...(readback && {readback}),
         ...(result.organization && {organization:true}),
         needsTopic: clarifyTopic, briefTurn:result.briefTurn,

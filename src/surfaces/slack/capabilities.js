@@ -2,7 +2,7 @@
 
 // Public descriptions only. Never pass executors, scopes, account identifiers
 // or MCP descriptions to the channel models.
-function slackCapabilities({teamwork,calendar,video,filing},factsOnly=false) {
+function slackCapabilities({teamwork,calendar,video,filing,timeBilling,browser,knowledge},factsOnly=false) {
   const names=new Set(teamwork.map(t=>t.definition.name));
   const actions=[
     ['teamwork_create_project','create projects from a project name, client and scope'],
@@ -17,7 +17,9 @@ function slackCapabilities({teamwork,calendar,video,filing},factsOnly=false) {
   ].filter(([name])=>names.has(name)).map(([,description])=>description);
   const facts=[
     actions.length && 'In Teamwork you can '+actions.join(', '),
-    names.has('teamwork_find_projects') && 'You can move time entries between Teamwork projects or change their billability after a private review and requester confirmation',
+    names.size && timeBilling?.attach && timeBilling?.inbound && 'You can move time entries between Teamwork projects or change their billability after a private review and requester confirmation',
+    knowledge && 'You can look up connected knowledge sources. Only a successful read confirms that a particular record is accessible',
+    browser && (browser.ready() ? 'A browser is available for approved workflows' : 'The browser is busy or disconnected right now. This does not disable non-browser tools'),
     calendar?.handle && 'In a staff DM with a connected calendar you can find openings and book, move or cancel meetings',
     video?.request && 'In a verified staff DM you can prepare narrated tutorial videos',
     filing?.followup && 'In a DM you can file an attached PDF in an authorized Drive folder'

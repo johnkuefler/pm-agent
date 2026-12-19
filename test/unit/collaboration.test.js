@@ -291,6 +291,25 @@ test('client wiki access questions describe only the grants for the current dest
   assert.doesNotMatch(result.text, /private|project/);
 });
 
+test('a new source cannot resolve an ambiguous referent by similarity, and transient inference retries do not replay reads',async()=>{
+  let calls=0,reads=0;
+  const result=await answerKnowledge({spoken:true,decision:{route:'knowledge',focus:'last',sources:['confluence']},
+    question:'Who signs off on this?',history:[{question:'Check that in GitHub',unresolved:'Which repo?',sources:[]}],
+    signal:AbortSignal.timeout(3000),financial:()=>false,
+    scopeNow:()=>({revision:'A',resources:['guide'],catalog:{guide:{type:'confluence',pageId:'12',title:'Unrelated'}}}),
+    lookup:async(_scope,args)=>{reads++;return {...args,title:'Approval',url:'https://example.test/guide',content:'Dev leads approve code.'};},
+    post:async(url,body)=>{
+      assert.match(body.messages[0].content,/Which repo/);
+      assert.ok(body.output_config.format.schema.required.includes('subject'));
+      if(!calls++)throw Object.assign(Error(),{response:{status:503}});
+      const text=JSON.stringify({subject:'ambiguous',kind:'fact',answer:'Dev leads.',citations:[1]});
+      return {data:{content:[{type:'text',text}]}};
+    }});
+  assert.equal(calls,2);
+  assert.equal(reads,1);
+  assert.match(result.text,/\?$/);
+  assert.deepEqual(result.sources,[]);
+});
 test('Slack Confluence questions read fixed grants alongside site search and correct stale unavailability', async () => {
   const catalog = { guide: { type: 'confluence', pageId: '12', title: 'Kickoff guide' },
     site: { type: 'confluence', entireSite: true }, tasks: { type: 'teamwork' } };

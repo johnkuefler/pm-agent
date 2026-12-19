@@ -675,7 +675,7 @@ function createGptLiveMeetingRelay({
       resetVoice();
       bridge?.cancel();
       if (client.readyState === WebSocket.CLOSED && provider.readyState === WebSocket.CLOSED) {
-        if (transports.delete(transport)) recordVoice?.(floor.stats).catch(() => {});
+        if (transports.delete(transport)) recordVoice?.(floor.stats,botId).catch(() => {});
         if (session?.voiceClientWs === client) delete session.voiceClientWs;
         if (session?.voiceProviderWs === provider) delete session.voiceProviderWs;
       }

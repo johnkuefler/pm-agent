@@ -496,6 +496,23 @@ test('a silent provider gets one recovery while playback and interruptions retir
   }
 });
 
+test('unresolved evidence follows a source switch and playback recovery never repeats a read',async t=>{
+  const {state,input,decide}=room(t);
+  state.grant=true;
+  state.answer={text:'Which page are we checking?',sources:[]};
+  input('Check the docs.');await decide('knowledge','work',{sources:['confluence']});
+  const replay=state.recover;
+  replay();
+  assert.equal(state.reads.length,1);
+  assert.equal(state.lines.length,2);
+  state.grant=false;replay();
+  assert.equal(state.lines.length,2);
+  state.grant=true;
+  input('And in the wiki?');await decide('knowledge','work',{sources:['wiki']});
+  assert.equal(state.reads[1].history.at(-1).unresolved,state.answer.text);
+  replay();
+  assert.equal(state.lines.length,3);
+});
 test('recovery cannot repeat a spoken answer or cross a new audience',async t=>{
   const {state,bridge,input,decide}=room(t);
   input('Edit this');await decide('general','compose');

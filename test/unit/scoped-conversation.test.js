@@ -61,6 +61,15 @@ test('only a fresh, signed and still authorized wiki DM can inform the next rout
   const current=[{role:'user',content:'Newer turn.'}];
   const check=(e=event,last=now-10000)=>c.routingHistory(e,source,current,last,60000);
   assert.deepEqual(await check(),[{role:'user',content:prior.question},{role:'assistant',content:'Pottery.'}]);
+  const recent={...prior,ts:String((now-4000)/1000)};
+  const earlier={...recent,question:'What does Acme make?',ts:String((now-6000)/1000)};
+  saved={...row,turns:[earlier,recent]};
+  const incoming={...event,ts:String(now/1000)};
+  const verify=()=>c.routingHistory(incoming,signed(incoming)[1],current,now-10000,60000);
+  assert.equal((await verify()).length,4);
+  earlier.sources=[['other','page']];
+  assert.equal((await verify()).length,2);
+  saved=row;
   assert.deepEqual(await check(event,now),current);
   assert.deepEqual(await check({...event,thread_ts:'2.1'}),[]);
   assert.deepEqual(await check({...event,user:'U2'}),current);

@@ -98,11 +98,11 @@ function zoomReview({db,store,safe,review,now}) {
       ...(Number.isFinite(gapMs) && {gapMs})}))};
   }
 
-  async function run(at,signal) {
+  async function run(at,signal,tests=[]) {
     const report={calls:0,waitingCalls:0,processed:0,status:'idle',samples:[]};
     if (!db.recentVoiceCalls) return report;
     try {
-      const calls=await db.recentVoiceCalls(at);
+      const calls=await db.recentVoiceCalls(at,tests);
       report.capped=calls.length>50;
       const saved=new Map((await store.scan('zoomreview')).map(r=>[r.key,r.value]));
       // Reserve at most four judgments per pass, even across a backlog of calls.
@@ -156,8 +156,8 @@ function zoomReview({db,store,safe,review,now}) {
     } catch { report.status='unavailable'; }
     return report;
   }
-  async function examples(at) {
-    const calls=await db.recentVoiceCalls(at);
+  async function examples(at,tests=[]) {
+    const calls=await db.recentVoiceCalls(at,tests);
     const saved=new Map((await store.scan('zoomreview')).map(r=>[r.key,r.value]));
     const out=[];
     for(const call of calls.slice(0,50)){

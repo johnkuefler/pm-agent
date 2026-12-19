@@ -524,11 +524,12 @@ async function upsertTranscript(botId, ended, transcript) {
   );
 }
 // Read only recent two-sided call metadata until the reviewer has capacity.
-async function recentVoiceCalls(at) {
+async function recentVoiceCalls(at, tests=[]) {
   const {rows} = await q(
     `SELECT bot_id, ended, updated_at::text AS revision FROM ${DB_SCHEMA}.transcripts
      WHERE ended BETWEEN $1 AND $2 AND transcript @> '[{"is_assistant":true}]'::jsonb
-     ORDER BY ended DESC, bot_id LIMIT 51`, [new Date(at-86400000),new Date(at)]);
+     AND NOT (bot_id = ANY($3::text[]))
+     ORDER BY ended DESC, bot_id LIMIT 51`, [new Date(at-86400000),new Date(at),tests]);
   return rows;
 }
 

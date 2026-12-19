@@ -424,7 +424,22 @@ async function shareVideoDraft(channel, bytes, authorize, request = fetch, tutor
   return pending.file_id;
 }
 
+// Reopen only the exact delivery for review. Never substitute a nearby post.
+async function readReceipt(row,bot,signal) {
+  const ts=row.response_slack_timestamps?.[0];
+  if(!bot || !ts || !row.channel_id)return;
+  const params={channel:row.channel_id,oldest:ts,latest:ts,inclusive:true,limit:1};
+  for(const thread of [null,...(row.thread_ts?[row.thread_ts]:[])]) {
+    const {data}=await axios.get('https://slack.com/api/conversations.'+(thread?'replies':'history'),{
+      params:thread?{...params,ts:thread}:params,timeout:2500,signal,
+      headers:{Authorization:'Bearer '+process.env.SLACK_BOT_TOKEN}});
+    const m=data?.ok && data.messages?.find(item=>item.ts===ts);
+    if(m)return m.user===bot && !m.edited && !m.files?.length ? m.text : undefined;
+  }
+}
+
 module.exports = {
+  readReceipt,
   shareVideoDraft,
   getSlackUserIdentity,
   getSlackUserName,

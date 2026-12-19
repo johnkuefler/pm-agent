@@ -21,6 +21,54 @@ function memory() {
     }};
 }
 
+test('explicit QA joins stay out of staff reviews, learning and call counters',async()=>{
+  const store=memory(),seen=[];
+  const db={listSlackConversationAudit:async()=>[],recentVoiceCalls:async(at,excluded)=>{seen.push(excluded);return [];}};
+  const quality=interactionQuality({store,db,now:()=>now,financial:()=>false});
+  await quality.markTest('test-call');
+  for(const bot of ['test-call','normal']){
+    await quality.recordVoice({turns:3},bot);
+    await store.update('collab:lookup:'+bot,()=>({bot,status:'submitted',at:received,expires:now+hour}));
+  }
+  await quality.tick();
+  await quality.examples(now);
+  assert.deepEqual(seen,[['test-call'],['test-call']]);
+  const summary=await store.read(reportKey);
+  assert.equal(summary.zoom.turns,3);
+  assert.equal(summary.zoom.lookups,1);
+  assert.deepEqual(summary.zoom.tests,{calls:1,sessions:1,lookups:1,unclassified:0});
+  assert.doesNotMatch(JSON.stringify(summary),/test-call/);
+});
+test('Slack receipts must match timestamp and Nora identity without edits, files or neighboring messages',async t=>{
+  const {readReceipt}=require('../../src/surfaces/slack/web-api');
+  const row={channel_id:'D',thread_ts:'1.1',response_slack_timestamps:['2.2']};
+  const own={user:'bot',ts:'2.2',text:'Review me'};
+  let message=own;
+  t.mock.method(require('axios'),'get',async(url,{params})=>{
+    assert.equal(params.oldest,'2.2');assert.equal(params.latest,'2.2');
+    return {data:{ok:true,messages:[url.endsWith('replies')?message:{...own,ts:'3.3'}]}};
+  });
+  assert.equal(await readReceipt(row,'bot'),own.text);
+  for(const change of [{user:'other'},{ts:'3.3'},{edited:{}},{files:[{}]}]){
+    message={...own,...change};assert.equal(await readReceipt(row,'bot'),undefined);
+  }
+});
+test('private and PM reviews read a verified receipt once and persist grades alone',async t=>{
+  const old=process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY='unit';
+  t.after(()=>old===undefined?delete process.env.ANTHROPIC_API_KEY:process.env.ANTHROPIC_API_KEY=old);
+  const store=memory(),saved=[],asked=[];
+  const rows=['scoped_reply','pm_reply','pm_reply','meeting_status'].map((response_kind,i)=>
+    turn(100,{interaction_id:i,inbound_text:'How is it going?',response_kind,response_slack_timestamps:[String(i)]}));
+  const db={listSlackConversationAudit:async()=>rows,updateSlackConversationAudit:async(id,patch)=>saved.push(patch)};
+  const quality=interactionQuality({store,db,now:()=>now,financial:s=>s.includes('budget'),
+    readReceipt:async row=>row.interaction_id===2?'budget':'Still in review. <https://example.test/?s=private|source>',
+    review:async sample=>{asked.push(sample.answer);return {completed:'yes'};}});
+  await quality.tick();
+  assert.deepEqual(asked,['Still in review. [link]','Still in review. [link]']);
+  assert.equal((await store.read(reportKey)).slack.counts.receiptReviews,2);
+  assert.doesNotMatch(JSON.stringify([saved,rows,await store.read(reportKey)]),/Still in|budget|example.test/);
+});
 test('the Zoom quality report carries only bounded counters and never retains screen or voice evidence',async()=>{
   const store=memory(),voice=[{at:received,turns:4,ordinaryFast:2,ordinaryTurns:3,invitedTurns:2,missedInvites:1,
     visualRated:2,visualMismatch:1,screenCues:4,screenRequests:1,screenConflicts:1,screenExpired:0,
