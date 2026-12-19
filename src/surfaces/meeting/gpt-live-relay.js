@@ -226,8 +226,8 @@ function createGptLiveMeetingRelay({
         if(!provider.publish){
           if(!jpeg)return false;
           const peer=await connectVideo({apiKey,botId,config:{...startup.session,input:[]},signal});
-          // Avoid splitting the request between two recognizers while
-          // the first share negotiates. The old peer still hears the caller.
+          // Allow both the caller and queued answer audio to finish before
+          // the first video handoff clears playback on the old connection.
           const until=Date.now()+6000;
           while(floor.talking() && Date.now()<until && !signal.aborted && screenSink.ready())
             await new Promise(resolve=>setTimeout(resolve,50));
