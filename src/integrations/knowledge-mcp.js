@@ -47,7 +47,12 @@ function knowledgeMcp(call) {
     async fleet(resource, signal) {
       const slug = resource.agentSlug;
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug || '') || !resource.clientName) throw new Error('Invalid Fleet binding');
-      const detail = await run('fleet','agent_detail',{slug},signal);
+      // The directory attests the same ownership without waiting for the
+      // agent's full audit bundle. Only use it when the match is unique.
+      const listing = await run('fleet','list_agents',{limit:200},signal);
+      const matches = listing.agents?.filter(a=>a.slug===slug);
+      const detail = listing.truncated===true ? await run('fleet','agent_detail',{slug},signal)
+        : listing.truncated===false && matches?.length===1 ? matches[0] : {};
       if (detail.slug !== slug || detail.client !== resource.clientName) throw new Error('Fleet agent outside binding');
       const history = await run('fleet','list_agent_runs',{slug,limit:5},signal);
       if (history.slug !== slug || !Array.isArray(history.runs)) throw new Error('Fleet run identity changed');

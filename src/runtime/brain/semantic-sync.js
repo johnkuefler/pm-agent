@@ -101,7 +101,8 @@ function semanticSync({store,db,knowledge,vectors,embed,financial,github,now=Dat
     let deferred=0;
     for(const [id,d] of rows) {
       const old=prior.get(id);
-      const changed=d.type==='meeting' ? d.changed>old?.checkedAt || d.visual!==old?.version?.startsWith('visual:') :
+      const changed=d.type==='meeting' ? d.changed>old?.checkedAt || (d.visual ?
+        !old?.version?.startsWith('visual:ct:') : old?.version?.startsWith('visual:')) :
         d.revision && !old?.version?.startsWith(d.revision+':');
       if(old?.version && !changed && !old.version.endsWith(':skipped')) {
         if(old.checkedAt>stamp-HOUR)continue;

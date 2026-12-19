@@ -10,15 +10,16 @@ function briefIntent(decision,prior) {
   // partial assessment expired. Fall through to the scoped reader in that case.
   decision ??= {};
   const citing=decision.detail==='citation';
-  const follow=decision.route==='followup';
+  const follow=decision.route==='followup' ||
+    (decision.route==='history' && prior?.route==='history' && decision.focus==='last' && !decision.callDate);
   const continuing=Boolean(prior && (follow || decision.detail==='correction' && ['brief','general'].includes(decision.route)));
   const asking=!decision.sources?.includes('wiki') && (['brief','history'].includes(decision.route) || continuing);
   const reuse=continuing && (citing || decision.detail==='correction' || prior.route==='history');
-  return {asking,continuing,citing,detail:reuse?prior.detail:decision.detail,
+  return {asking,continuing,citing,callDate:decision.callDate || (reuse?prior.callDate:undefined),detail:reuse?prior.detail:decision.detail,
     route:reuse?prior.route:decision.route};
 }
 function historyClient(intent,priorName) {
-  if(intent.route==='history' && (intent.detail==='personal_history' || (intent.continuing && priorName==='My meetings')))
+  if(intent.route==='history' && (!intent.continuing || !priorName || priorName==='My meetings' || intent.detail==='personal_history'))
     return {id:'meetings',name:'My meetings'};
 }
 function taskPointers(sources) {
@@ -58,7 +59,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
     if(citing && !prior?.urls?.length)return {text:"I don’t have a verified source for my previous answer here.",sources:[]};
     if(citing)q=prior.question;
     const first=await audience();
-    if(!first.staff && !first.scope?.resources.length)return {text:denied,sources:[]};
+    if(!first.staff && !first.scope?.resources.length)return {text:route==='history'?none:denied,sources:[]};
     const brief=client.id==='meetings' ? {meetings:await briefs.meetingList(),sections:[]} : await briefs.read(client.id);
     if(!brief)return {text:'A current brief is not available for this audience yet.',sources:[]};
     const target=route==='history'?'':pointer?.title || targetTaskName(q,client);
@@ -67,13 +68,13 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
     const meetings=(brief.meetings||[]).filter(m=>first.staff||readableSection({type:'meeting',key:m.id},first.scope,client));
     let pages;
     if(hist) {
-      if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:denied,sources:[]};
+      if(!first.staff && !brief.sections.some(s=>readableSection(s,first.scope,client)))return {text:none,sources:[]};
       if(!first.users?.length || first.channel || (!first.staff&&!meetings.length))return {text:none,sources:[]};
       if(!await history.linked(first.users))return {text:none+' To link your accounts, type “Nora link my Slack” in Zoom while signed in and Nora will DM you a code.',sources:[]};
       const context=options.continuing && !citing && prior?.question ? q+'\nPrevious question: '+prior.question : q;
-      pages=await history.pages(meetings,first.users,signal,3,{question:context});
+      pages=await history.pages(meetings,first.users,signal,3,{question:context,callDate:options.callDate});
       q=context;
-      if(!pages.length)return {text:none,sources:[]};
+      if(!pages.length)return {text:first.staff && options.callDate?'I couldn’t verify a call from that time that everyone here attended. Do you remember the meeting title?':none,sources:[]};
     } else {
       pages=(brief.sections||[]).filter(s=>first.staff || readableSection(s,first.scope,client));
       if(options.requested?.length)pages=pages.filter(s=>options.requested.includes(s.type));
@@ -239,7 +240,7 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         if(delivered?.ok && !result.clarify){
           const warning=result.warning ? {warning:result.warning,warningUntil:Date.now()+1800000} :
             active && prev.clientName===client.name ? {warning:prev.warning,warningUntil:prev.warningUntil} : {};
-          await store.update(topic,()=>({...warning,clientName:client.name,route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,tasks,urls:result.sources.map(s=>s.url),expires:Date.now()+3600000}));
+          await store.update(topic,()=>({...warning,clientName:client.name,callDate:intent.callDate,route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,tasks,urls:result.sources.map(s=>s.url),expires:Date.now()+3600000}));
           if(direct)await personal?.remember(attestation,tasks.map(t=>t.id)).catch(()=>{});
         }
         if(result.sources.length && client.id!=='meetings')await reviews?.remember(origin,delivered,q,client.id);

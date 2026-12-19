@@ -96,7 +96,7 @@ test('Fleet validates client and agent, excludes costs and restricted runs, chec
   let detail={slug:'acme-web',client:'Acme'},history={slug:'acme-web',runs:[{summary:'Completed seasonal audit',tokenCostCents:12345},{summary:'PRIVATE'}]};
   const lookup=knowledgeService({financial:s=>s.includes('PRIVATE'),callKnowledgeTool:async(_source,name)=>{
     if(name==='list_agent_runs'&&change) current={...current,revision:'v2',resources:[]};
-    return {structuredContent:name==='agent_detail'?detail:history};
+    return {structuredContent:name==='list_agents'?{truncated:false,agents:[detail]}:history};
   }});
   const args={resource:'f',documentId:'record'};
   const page=await lookup(()=>current,args);assert.match(page.content,/seasonal audit/);assert.doesNotMatch(JSON.stringify(page),/12345|PRIVATE/);
@@ -104,13 +104,26 @@ test('Fleet validates client and agent, excludes costs and restricted runs, chec
   history.slug='other';await assert.rejects(lookup(()=>current,args),/identity changed/);history.slug='acme-web';
   change=true;await assert.rejects(lookup(()=>current,args),/Access changed/);await assert.rejects(lookup(()=>current,args),/outside/);
 });
+test('Fleet reads reject missing and ambiguous bindings and verify truncated listings before fetching runs',async()=>{
+  const scope={revision:'v1',resources:['f'],catalog:{f:fleet}};
+  const detail={client:'Acme',slug:'acme-web'};
+  for(const list of [{agents:[]},{agents:[detail,detail]},{agents:[detail],truncated:true}]){
+    const ops=[];
+    const lookup=knowledgeService({financial:()=>false,callKnowledgeTool:async(_,op)=>{
+      ops.push(op);
+      return {structuredContent:op==='list_agents'?{truncated:false,...list}:{...detail,client:'Other'}};
+    }});
+    await assert.rejects(lookup(()=>scope,{resource:'f',documentId:'record'}),/outside binding/);
+    assert.deepEqual(ops,list.truncated?['list_agents','agent_detail']:['list_agents']);
+  }
+});
 test('a restricted Fleet summary never promotes an older failure in semantic or direct answers',async()=>{
   const {fingerprint}=require('../../src/runtime/brain/semantic-passages');
   const scope={revision:'r',resources:['f'],catalog:{f:fleet}};
   const runs=[5,4,3,2,1].map(n=>({status:n===1?'failed':'completed',startedAt:'2026-12-0'+n+'T07:00:00Z',
     summary:n===1?'Build failed':'PRIVATE',tokenCostCents:12345,error:'SECRET'}));
   const financial=s=>s.includes('PRIVATE');
-  const call=async(_,op)=>({structuredContent:op==='agent_detail'?{client:'Acme',slug:'acme-web'}:{slug:'acme-web',runs}});
+  const call=async(_,op)=>({structuredContent:op==='list_agents'?{truncated:false,agents:[{client:'Acme',slug:'acme-web'}]}:{slug:'acme-web',runs}});
   const lookup=knowledgeService({financial,callKnowledgeTool:call});
   const args={resource:'f',documentId:'record'};
   const raw=await lookup(()=>scope,args);

@@ -4,6 +4,8 @@ const axios=require('axios');
 const {keyFor}=require('../collaboration-store');
 const {accountKey}=require('./agency-access');
 const {digest}=require('../../surfaces/meeting/assistance-context');
+const localDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Chicago',year:'numeric',month:'2-digit',day:'2-digit'});
+const localTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit',second:'2-digit'});
 const attendanceKey=bot=>keyFor('attendance',bot);
 function zoomAccount(p) {
   const z=p?.extra_data?.zoom;
@@ -29,10 +31,10 @@ function meetingEvidence(transcript,row,financial) {
     const text=item?.text;
     if(typeof text!=='string'||!text.trim()||text.length>500||financial(text)||
        /https?:\/\/|@|[a-f0-9]{16,}/i.test(text)||!Number.isFinite(Date.parse(item.timestamp)))continue;
-    observations.push(new Date(item.timestamp).toISOString().slice(11,19)+' UTC: '+text.replace(/\s+/g,' ').trim());
+    observations.push(localTime.format(new Date(item.timestamp))+' Central: '+text.replace(/\s+/g,' ').trim());
   }
   const screen=observations.join('\n');
-  return {revision:'visual:'+digest([revision,screen]),content:screen?speech+'\n## Shared screen\n'+screen:speech,
+  return {revision:'visual:ct:'+digest([revision,screen]),content:screen?speech+'\n## Shared screen\n'+screen:speech,
     spokenRevision:revision,screenStart:speech.length+1,recent:observations.slice(-2).join('\n')};
 }
 function agencyHistory({db,store,financial,directory,semantic}) {
@@ -75,15 +77,26 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3,{prep=false,question}={}) {
+  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate}={}) {
     const found=[];
     if(!users?.length)return [];
     const resolve=async()=>directory ? await directory.resolve(users) : new Map((await store.scan('zoomidentity')).map(r=>[r.key,r.value]));
     let linkedAccounts=await resolve();
     if(!linkedAccounts.size)return [];
     const verified=new Map((await store.scan('attendance')).filter(r=>r.value.verified).map(r=>[r.value.id,r.value]));
+    // Constrain the search before ranking. A similar conversation from a
+    // different month used to crowd out the requested day's actual transcript.
+    const day=/^\d{4}-\d{2}-\d{2}$/.test(callDate)?callDate:null;
+    if(day)meetings=meetings.filter(m=>Number.isFinite(Date.parse(m.date))&&localDay.format(new Date(m.date))===day);
     const eligible=meetings.filter(m=>users.every(user=>verified.get(m.id)?.accounts?.some(a=>linkedAccounts.get(accountKey(a))?.user===user)));
     const pending=meetings.filter(m=>!verified.has(m.id)).slice(0,3);
+    if(callDate==='latest'){
+      eligible.splice(1);
+      // A just-ended meeting may not have reached the attendance scan yet.
+      // Only try newer candidates, with the same signed-in checks below.
+      const newest=eligible[0];
+      if(newest)pending.splice(pending.filter(m=>Date.parse(m.date)>Date.parse(newest.date)).length);
+    }
     // Only score calls that every listener attended with a verified account.
     // Keep a slot for the most recent call, which may correct an older decision.
     const ranked=[];
@@ -107,7 +120,9 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         if(!linkedAccounts.size)return [];
       }
     }
-    for(const m of [...ranked,...eligible,...pending]) {
+    const candidates=callDate==='latest' ? [...pending,...ranked,...eligible] : [...ranked,...eligible,...pending];
+    for(const m of candidates) {
+      if(callDate==='latest' && found.length)break;
       if(found.some(p=>p.key===m.id))continue;
       if(found.length>=Math.min(limit,3))break;
       const ids=await attendees(m.id,signal).catch(()=>[]);
@@ -116,6 +131,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       if(row?.deleted || (row && row.bot_id!==m.id))continue;
       const transcript=await db.getTranscript(m.id);
       if((transcript?.bot_id&&transcript.bot_id!==m.id)||!transcript?.ended || !transcript.transcript?.length)continue;
+      if(day && localDay.format(new Date(transcript.ended))!==day)continue;
       const title=row?.meta?.title || (await store.read(attendanceKey(m.id)))?.title || 'Meeting record';
       const evidence=question&&!prep?meetingEvidence(transcript.transcript,row,financial):null;
       const spokenRevision=evidence?.spokenRevision || (prep?digest(transcript.transcript):null);
@@ -160,6 +176,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
       const lines=prep && notes ? [...topics('decisions','Decision'),...topics('open_questions','Question'),
         ...topics('risks','Risk'),...topics('todos','Follow-up'),notes.summary] :
         drafts&&followUps.length ? [...followUps.slice(-5).map(f=>f.quote),...discussion.slice(-15).map(t=>t.text)] :
+        evidence ? (excerpt ? [] : [meetingText(discussion.slice(-18),financial)]) :
         notes ? [notes.summary,...(notes.decisions||[]).map(d=>d.text),...(notes.open_questions||[]).map(d=>d.text)] :
         excerpt ? [] : discussion.slice(-30).map(t=>t.text);
       const text=[excerpt,recent,...lines].filter(s=>typeof s==='string'&&s.trim()&&!financial(s)).join('\n').slice(0,2100);
@@ -167,6 +184,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         // Only the directory-backed path requires signed-in attendance.
         // Never forward a roster, identity or other attendee information.
         ...(directory && {attendanceVerified:true}),
+        ...(evidence && {meetingDay:localDay.format(new Date(transcript.ended))}),
         ...(revision&&{revision}),...(prep&&{followUps,receipts}),
         text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
     }

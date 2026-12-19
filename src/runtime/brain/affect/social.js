@@ -47,7 +47,7 @@ function socialControl({expression,policy,financial=()=>false,assess=judge,timeo
       if(assessment.focus!=='current')signals.priorReference=true;
     }
     if (['chat','listen','celebrate','reflect'].includes(result.kind)) signals.socialOnly=true;
-    return {...result,...state,quiet,signals,...(assessment?.management&&{management:assessment.management}),...(review && {projectLabel:assessment.projectLabel}),hint:hints.join(' '),route:assessment?.route,focus:assessment?.focus,detail:assessment?.detail,sources:assessment?.sources,complex:assessment?.complex===true};
+    return {...result,...state,quiet,signals,...(assessment?.management&&{management:assessment.management}),...(review && {projectLabel:assessment.projectLabel}),hint:hints.join(' '),route:assessment?.route,callDate:assessment?.callDate,focus:assessment?.focus,detail:assessment?.detail,sources:assessment?.sources,complex:assessment?.complex===true};
   }
 
   function safe(text) {
