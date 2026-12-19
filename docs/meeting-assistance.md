@@ -22,6 +22,10 @@ or `https://zoom.us/j/`. Only the participant passcode is forwarded to the meeti
 
 ## Preparation and notes
 
+The **Shared screen** section of the dashboard meeting notes records timestamped excerpts and visual changes while Nora can see a share. It uses the background description of the visible frame. Rapid changes and small text can be missed. Private, identifying and financial details are excluded from the requested transcription. The timeline stores text only, with a limit of 240 entries per meeting and an indicator when the limit is reached. Deleting the meeting transcript deletes these entries.
+
+Screen text stays separate from spoken evidence, proposed tasks, prior meeting preparation and the transcript tool. A displayed statement does not establish a decision or a commitment.
+
 The server checks invited calendar meetings every 30 seconds. When a meeting is within 15 minutes,
 one bounded background job gathers context and asks Claude to prepare a brief. This is separate
 from the hourly task routine. A busy Slack interaction can defer or interrupt preparation.

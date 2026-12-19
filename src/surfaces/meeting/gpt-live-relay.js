@@ -83,7 +83,7 @@ function createGptLiveMeetingRelay({
   getContext = () => '',
   voiceAccess = async () => null,
   connectVideo = require('./native-session').connectVideo,
-  onTaskCode, recordVoice,
+  onTaskCode, recordVoice, recordScreen,
   model = DEFAULT_MODEL,
   speechEagerness = process.env.NORA_MEETING_SPEECH_EAGERNESS,
   voice = DEFAULT_VOICE,
@@ -177,7 +177,6 @@ function createGptLiveMeetingRelay({
     // A media handoff isn't a turn. Seeding a fresh session with the prior
     // question as user input can make it answer again before anyone speaks.
     let startup, waitingForSpeech=Boolean(session.returningFromVideo);
-    const hidden='The previous screen could not be cleared for viewing and is unavailable. Only if asked, explain briefly and suggest restarting Zoom sharing with just the relevant non-sensitive window. Do not infer what was hidden.';
     function background(context){
       if(!context || !canCatchUp())return;
       for(const content of contextChunks(context))provider.send(JSON.stringify({
@@ -202,14 +201,14 @@ function createGptLiveMeetingRelay({
     const screenSink={
       ready:()=>current() && transport.ready && provider.readyState===WebSocket.OPEN,
       starting(){background('Zoom has signaled a share. The picture is still arriving. If asked before video arrives, say it is connecting. Never guess what is shown.');},
-      refreshing(){background('The screen is refreshing. The last image is historical only. If asked, say you are waiting for the updated view. Never describe it as current.');},
-      partial(active){background(active?'Only a checked portion of the shared desktop is visible. Say so when asked what you can see. Never infer anything outside that area.':'The approved full share is now visible.');},
-      blocked(warming=false){
-        if(warming)return background('Zoom is sharing, but the first image is hidden by the privacy check. If asked, suggest switching to just the relevant non-sensitive content. New frames will be checked automatically.');
-        if(provider.publish)session.blockedScreen={audience};
-        else background(hidden);
-      },
       check:()=>bridge?.recentCheck?.(),
+      record(share,at,text){
+        if(!recordScreen || !current() || session.sharedWindow!==share || session.muted ||
+           typeof text!=='string' || !financial || financial(text))return;
+        recordScreen(botId,at,text).then(note=>{
+          if(note && session.sharedWindow===share)share.lastNote=note;
+        }).catch(()=>logger.warn('Could not save a screen note'));
+      },
       rated(result){
         if(!['consistent','contradiction'].includes(result))return;
         floor.stats.visualRated=(floor.stats.visualRated||0)+1;
@@ -519,8 +518,6 @@ function createGptLiveMeetingRelay({
         transport.ready = true;
         if (current()) session.voiceStartedAt = Date.now();
         background(transport.background);
-          if(session.blockedScreen && session.blockedScreen.audience===audience)background(hidden);
-          delete session.blockedScreen;
         delete transport.background;
         for (const row of session.transcript?.slice(seedLength) || []) lateTranscript(row);
         if (access && [...(session.voiceRoster?.values() || [])].some(p => p.present && p.human)) session.greetHuman();

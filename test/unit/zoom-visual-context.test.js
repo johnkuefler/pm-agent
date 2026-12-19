@@ -21,8 +21,8 @@ test('a grant is not a topic, including when the guest room has just one named c
 });
 
 test('a delegated visibility retry uses only the current share, even when the classifier is late',async()=>{
-  for(const view of [undefined,'Project board'])for(const result of [null,{route:'general',screen:'visible',invited:true}]){
-    const events=[],share={view,visibility:'privacy check'};
+  for(const [view,visibility] of [[undefined,'connecting'],[undefined,'visible'],['Project board','visible']])for(const result of [null,{route:'general',screen:'visible',invited:true}]){
+    const events=[],share={view,visibility};
     let calls=0;
     const live=voiceLookup({available:()=>true,scopeNow:()=>scope,screen:()=>share,
       send:event=>events.push(event),resolve:async()=>result,answer:async()=>{calls++;},
@@ -31,7 +31,7 @@ test('a delegated visibility retry uses only the current share, even when the cl
     await live.delegate({delegation:{target:'client',id:'retry'}});
     assert.equal(calls,0);
     assert.equal(live.waitingForLine(),false);
-    assert.match(JSON.stringify(events),view?/Project board/:/privacy check/);
+    assert.match(JSON.stringify(events),view?/Project board/:visibility==='visible'?/live video directly/:/connecting/);
     assert.doesNotMatch(JSON.stringify(events),/Oak/);
   }
 });

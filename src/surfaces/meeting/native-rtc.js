@@ -1,7 +1,7 @@
 'use strict';
 
 // Run WebRTC and codec bindings away from the meeting server. A bad transport
-// or encoder must never take down other calls. Only approved images enter here.
+// or encoder must never take down other calls. Only shared screen images enter here.
 const rtc=require('node-datachannel');
 const Opus=require('opusscript');
 const {randomInt}=require('node:crypto');

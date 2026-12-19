@@ -1171,6 +1171,7 @@ function newSession() {
 const publicAiNews = require('./src/runtime/brain/public-news').publicNews({ db, directory: LOCAL_DATA_DIR, financial: containsFinancialContent });
 const meetingVoiceRelay = createGptLiveMeetingRelay({
   recordVoice: stats => collaboration.quality.recordVoice(stats),
+  recordScreen: (bot,at,text) => meetingAssistance.screen(bot,at,text),
   onTaskCode: (bot,code) => collaboration.spokenTasks.microphone(bot,code),
   publicNews: publicAiNews,
   financial: containsFinancialContent,
@@ -6444,7 +6445,7 @@ app.get('/transcripts/:botId', requireAuth, async (req, res) => {
   try {
     const data = await getTranscriptDoc(req.params.botId);
     if (!data) return res.status(404).json({ error: 'transcript not found' });
-    res.json(await collaboration.quality.annotate(await meetingAssistance.decorate(data)));
+    res.json(await collaboration.quality.annotate(await meetingAssistance.decorate(data,{screenNotes:true})));
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
