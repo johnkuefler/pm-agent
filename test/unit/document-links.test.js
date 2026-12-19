@@ -40,6 +40,7 @@ test('only the direct DM link request can select a document by citation, without
         const page=JSON.parse(body.messages[0].content).recentPages[0];
         assert.ok(!JSON.stringify(body).includes(form));
         assert.equal(page.documents?.length,privateDm?2:undefined);
+        if(privateDm)assert.deepEqual(page.documents.map(l=>l.destination),['Google document','Teamwork form']);
         return {data:{content:[{type:'text',text:JSON.stringify({answer:'Use the intake form.',kind:'fact',
           citations:[privateDm?page.documents[1].citation:page.citation]})}]}};
       }});
