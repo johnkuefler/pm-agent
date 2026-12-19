@@ -87,6 +87,22 @@ test('only a change grounded in the latest words releases an earlier meeting cit
   assert.equal((await run('How about the last meeting?','last meeting')).callDate,'latest');
 });
 
+test('another topic does not release the cited call without a grounded meeting switch',async()=>{
+  const run=(latestUtterance,changeCall)=>judge({apiKey:'test',voice:true,dialogue:{
+    latestUtterance,group:false,context:{topic:'earlier meeting'},recentIssues:[]},
+    post:async()=>reply({turn:{event:'routine',move:'work',focus:'current',initiative:false,issueIndex:-1,
+      route:'history',sources:[],detail:'another',callDate:null,changeCall}})});
+  const prior={route:'history',urls:['one'],callDate:'2026-12-10'};
+  const {briefIntent}=require('../../src/runtime/brain/agency-delivery');
+  for(const change of [null,'another call',' ']){
+    const intent=briefIntent(await run('What did we decide to bring?',change),prior);
+    assert.equal(intent.continuing,true);
+    assert.equal(intent.callDate,prior.callDate);
+  }
+  const next=await run('How about the other meeting?','the other meeting');
+  assert.equal(briefIntent(next,prior).continuing,false);
+});
+
 test('a spoken readback label must come from this question on a previous call',async()=>{
   const run=(turn,readback)=>judge({apiKey:'test',voice:true,dialogue:{
     latestUtterance:'What did the Willow Bay slide show yesterday?',group:false,recentIssues:[]},

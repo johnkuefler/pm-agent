@@ -82,7 +82,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(previous){
     options.push('same_call');
     if(dialogue.context.checked)options.push('restatement');
-    properties.changeCall={type:['string','null'],description:'Only to switch away from the cited call. Copy the exact words identifying a different call or date from latestUtterance alone. Otherwise null.'};
+    properties.changeCall={type:['string','null'],description:'Only to switch away from the cited call, including another undated meeting. Copy the exact words requesting a different meeting or date from latestUtterance alone. A topic change alone never switches calls. Otherwise null.'};
   } else if(recall)options.push('last_call','yesterday_call','today_call');
   const full={type:'object',additionalProperties:false,properties,required:Object.keys(properties)};
   const schema=quick ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
@@ -136,9 +136,11 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(!valid(value) || !routing.valid(value,voice) || (!voice && (!workload.includes(value.workload) || !subject.includes(value.subject))) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
      (voice && (!Number.isInteger(value.issueIndex)||value.issueIndex< -1||value.issueIndex>=dialogue.recentIssues.length)))
     throw new Error('Invalid appraisal');
-  if(previous && value.route==='history' && value.callDate &&
-      !(typeof value.changeCall==='string' && value.changeCall.trim() && dialogue.latestUtterance?.includes(value.changeCall)))
+  if(previous && value.route==='history' && (value.callDate || value.detail==='another') &&
+      !(typeof value.changeCall==='string' && value.changeCall.trim() && dialogue.latestUtterance?.includes(value.changeCall))){
     value.callDate=null;
+    if(value.detail==='another')value.detail='ordinary';
+  }
   return value.route==='history' && value.move==='work' ? {...value,...readback} : value;
 }
 module.exports={judge,valid,events,criteria};
