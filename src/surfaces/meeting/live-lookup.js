@@ -140,7 +140,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(historyRevision!==revision)return [];
     // Immediate references to a conversational reply have no source to reopen.
     // The model can still refer back to an earlier topic in the conversation.
-    if(previous?.revision===revision && previous?.native && decision?.focus==='last')return [];
+    if(previous?.revision===revision && previous?.native && decision?.focus==='last' &&
+      !(decision.route==='history' && history.at(-1)?.briefTurn?.route==='history'))return [];
     return history;
   }
   // The same decision must choose the same evidence whether the voice
@@ -322,7 +323,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const work = async () => {
       const started=now();
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision,
-        turn: id, bot, question:spokenQuestion, route: decision?.route, detail: decision?.detail, move:decision?.move, trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
+        turn: id, bot, question:spokenQuestion, route: decision?.route, detail: decision?.detail, move:decision?.move,
+        ...(decision?.route==='history' && {focus:decision.focus,priorCitations:prior?.briefTurn?.urls?.length||0,dated:!!decision.callDate}),
+        trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {
         await store.update(key, r => r?.status === 'started' ? { ...r, status } : null);

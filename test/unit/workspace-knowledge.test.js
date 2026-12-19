@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createCollaboration}=require('../../src/runtime/collaboration');
 const {workspaceKnowledge,clientKnowledge}=require('../../src/runtime/access-context');
-const {agencyDelivery}=require('../../src/runtime/brain/agency-delivery');
+const {agencyDelivery,briefIntent}=require('../../src/runtime/brain/agency-delivery');
 const {rememberScreen,liveDiscussion}=require('../../src/surfaces/meeting/live-discussion');
 const {keyFor}=require('../../src/runtime/collaboration-store');
 const cfg={workspace:'T',version:1,actors:{},resources:{
@@ -31,10 +31,14 @@ test('workspace answers are independent of Zoom roster, Slack destination and pr
 });
 
 test('a follow-up remains grounded in the cited meeting even when another call ranks higher',async()=>{
-  const calls=['second','first'].map(key=>({type:'meeting',key,title:'Review',url:'https://example.org/'+key,text:key}));
+  const calls=['second','first'].map(key=>({type:'meeting',key,title:'Review',url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+key,text:key}));
   const prior={route:'history',question:'What did we see?',urls:[calls[1].url]};
-  const service=agencyDelivery({briefs:{meetingList:async()=>[]},
-    history:{pages:async()=>calls,allowed:async()=>true},
+  const intent=briefIntent({route:'history',focus:'current',detail:'verify'},prior);
+  assert.equal(intent.continuing,true);
+  assert.equal(briefIntent({route:'history',detail:'another'},prior).continuing,false);
+  assert.equal(briefIntent({route:'history',callDate:'latest'},prior).continuing,false);
+  const service=agencyDelivery({briefs:{meetingList:async()=>calls.map(c=>({id:c.key}))},
+    history:{pages:async rows=>{assert.deepEqual(rows,[{id:'first'}]);return calls;},allowed:async()=>true},
     synthesize:async(_,pages,gate,signal,q)=>{
       assert.deepEqual(pages.map(p=>p.key),['first']);
       assert.equal(pages[0].previouslyCited,true);
@@ -42,7 +46,7 @@ test('a follow-up remains grounded in the cited meeting even when another call r
       return {text:pages[0].text,refs:[0]};
     }});
   const result=await service.respond('What did we decide?',{id:'meetings'},
-    ()=>({scope:workspaceKnowledge(cfg,'T','zoom:one'),users:[]}),undefined,prior,{route:'history',continuing:true});
+    ()=>({scope:workspaceKnowledge(cfg,'T','zoom:one'),users:[]}),undefined,prior,intent);
   assert.equal(result.text,'first');
   assert.equal(result.sources[0].url,prior.urls[0]);
 });
