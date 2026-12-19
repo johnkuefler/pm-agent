@@ -75,8 +75,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     turnCalls = 0;
     express('steady');
   }
-  async function assess(turn, revision, delegated=false) {
-    if (!available() || !turn.length || lastRequest===revision || turnCalls >= (delegated?3:2)) return;
+  async function assess(turn, revision, final=false) {
+    if (!available() || !turn.length || lastRequest===revision || turnCalls >= (final?3:2)) return;
     // Late ASR fragments must not exhaust the allowance for fresh questions.
     // Bound retries separately, still inside the connection's total budget.
     const budget=turnCalls ? revisions : starts;
@@ -160,12 +160,17 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
   function schedule() {
     // A second pause on the same caption must not replace the in-flight
     // promise with a no-op just as a provider delegation starts waiting on it.
-    if(!words.trim() || lastRequest===generation || turnCalls>=2)return;
+    if(!words.trim() || lastRequest===generation || turnCalls>=3)return;
     const clause=acoustic && /[.!?…]$/.test(words.trim());
     if(!paused)return;
     // If revisions are running hot, wait for sustained silence instead of
     // starting another provisional request on a partial caption.
     const solo=acoustic && group?.()===false;
+    // When both reads saw partial captions, the provider sometimes takes
+    // another second to delegate. Share its final attempt with a stable
+    // solo caption after sustained silence. Never race a group addressee.
+    const final=turnCalls===2;
+    if(final && (!solo || !settled))return;
     if(!settled && (turnCalls || (!clause && !solo) || revisions.at(-4)>now()-60000))return;
     const revision=generation;
     clearTimeout(settle);
@@ -176,11 +181,12 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // whole timer here made an already stable question wait twice.
     // Group review starts earlier. Reserve its second attempt for a
     // stable addressee instead of spending both on rolling ASR fragments.
-    const stability=turnCalls && !solo ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
+    const stability=final ? Math.max(360,captionMs) :
+      turnCalls && !solo ? Math.max(settleMs,captionMs*1.6,group?.()?480:0) : captionMs;
     // The audio floor already detected a pause. A stable solo caption can
     // start its first assessment now. Save the second for the final pause.
-    const delay = acoustic && !clause ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
-    settle=setTimeout(()=>{latest=assess(words.trim(),revision);},delay).unref();
+    const delay = acoustic && (final || !clause) ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
+    settle=setTimeout(()=>{latest=assess(words.trim(),revision,final);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
   function resume(newTurn) {
