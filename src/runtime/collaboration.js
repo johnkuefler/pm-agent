@@ -198,7 +198,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       });
       const result=await briefs.respond(question,client,audience,options.signal,prior,{...intent,spoken:true,requested});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
-        route:intent.route,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
+        route:intent.route,callDate:intent.callDate,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
     const isDesktop = key.startsWith('collab:desktop:');
     const allowAudio = session => m.origin.meetingOnly || isDesktop || require('../surfaces/meeting/participant-audio').humanSpeaking(session);

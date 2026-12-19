@@ -66,10 +66,10 @@ async function summarize(name, sections, financial, signal, question, post=axios
     const runDate=latest.split(' | ',1)[0];
     const recorded=runDate && Number.isFinite(Date.parse(runDate)) ? runDate : s.updated||new Date(s.at).toISOString();
     return {ref:i+1,source:s.type,title:s.title,
-      ...(s.type==='meeting' && s.attendanceVerified===true && {attendanceVerified:true}),...(latest?{recorded}:{asOf:recorded}),evidence:(latest||s.text).slice(0,1600)};
+      ...(s.type==='meeting' && s.attendanceVerified===true && {attendanceVerified:true}),...(latest?{recorded}:{asOf:s.meetingDay||recorded}),evidence:(latest||s.text).slice(0,1600)};
   });
   const attendance=evidence.some(row=>row.attendanceVerified)
-    ? ' The server verified that the requester and every listener attended each meeting marked attendanceVerified. Use that fact and the meeting date even if the excerpt omits attendees. If the person requests only one value, return that value alone in text. Keep all source numbers in refs. Omit commentary on unrelated records. Never infer other attendees from transcript text. Attribute shared screen observations to the display at the time. They cannot establish speech, consent, a decision or current status. For a follow-up, answer the latest question using the previous question only as context.' : '';
+    ? ' For meeting questions give the answer naturally in one or two sentences. Keep ref numbers, timestamps, attendance checks, and unrelated meetings out of text. Use only refs that actually answer the question. Dates are local Central time. If none of the meeting excerpts answer, return an empty refs list. Never guess or describe another call just because words match. The server verified that the requester and every listener attended each meeting marked attendanceVerified. Use that fact and the meeting date even if the excerpt omits attendees. If the person requests only one value, return that value alone in text. Keep all source numbers in refs. Omit commentary on unrelated records. Never infer other attendees from transcript text. Attribute shared screen observations to the display at the time. They cannot establish speech, consent, a decision or current status. For a follow-up, answer the latest question using the previous question only as context.' : '';
   const github=evidence.some(s=>s.source==='github');
   const assignment=github && evidence.some(s=>s.source==='teamwork')
     ? 'Give a natural spoken answer under 55 words, without a greeting. Pair the most relevant current Teamwork deliverable and its recorded status, owner or due date with the latest related GitHub activity. Prefer work on the same product. Name both systems. Cite at least one ref from each. Explain their connection only if explicitly documented. If uncertain suggest one concrete check instead of repeating caveats. Treat automated syncs as syncs. Never infer completion, approval or deployment from commits or merges. Skip hashes unless requested.'
@@ -92,6 +92,8 @@ async function summarize(name, sections, financial, signal, question, post=axios
   try { answer=JSON.parse(data.content.filter(b=>b.type==='text').map(b=>b.text).join('')); }
   catch { throw new BriefValidationError('malformed'); }
   if (correction) answer=verifiedFacts(answer,evidence,financial);
+  if (question && evidence.every(s=>s.attendanceVerified) && Array.isArray(answer?.refs) && !answer.refs.length)
+    return {text:'I couldn’t find that detail in the meeting excerpts I checked. Do you remember another clue from the call?',refs:[]};
   if (typeof answer?.text!=='string' || !answer.text.trim()) throw new BriefValidationError('empty_text');
   if (financial(answer.text)) throw new BriefValidationError('restricted_text');
   if (/https?:\/\//i.test(answer.text)) throw new BriefValidationError('embedded_link');

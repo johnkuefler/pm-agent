@@ -48,6 +48,38 @@ test('search uses fresh signed-in shared attendance before limiting calls and op
   assert.equal(pages.length,3);
 });
 
+test('Central calendar day constrains ranking and citations before and after daylight saving',async()=>{
+  for(const [date,stamp] of [['2026-12-17','2026-12-18T05:59:59Z'],['2026-07-01','2026-07-02T04:59:59Z']]){
+    const f=fixture();
+    const m=f.meetings.find(x=>x.id==='first');
+    m.date=f.calls.get('first').doc.ended=stamp;
+    f.meetings[0].date=new Date(Date.parse(stamp)+1000).toISOString();
+    const intent=briefIntent({route:'followup'},{route:'history',callDate:date});
+    assert.equal(historyClient(intent).id,'meetings');
+    assert.equal(intent.callDate,date);
+    assert.equal(briefIntent({route:'history',focus:'last'},intent).callDate,date);
+    assert.equal(briefIntent({route:'history',focus:'current'},intent).callDate,undefined);
+    const pages=await f.pages(null,{question,callDate:intent.callDate});
+    assert.deepEqual(f.requests,[{ids:['first'],q:question}]);
+    assert.deepEqual(pages.map(p=>p.meetingDay),[date]);
+    assert.deepEqual(await f.pages(null,{question,callDate:'2020-05-01'}),[]);
+    assert.deepEqual(f.reads,['first']);
+  }
+});
+
+test('last call excludes semantically similar older calls and assistant-generated summaries',async()=>{
+  const f=fixture();
+  f.calls.get('last').row.notes={status:'ready',result:{summary:'A different decision'}};
+  const intent=briefIntent({route:'history',detail:'ordinary',callDate:'latest'});
+  assert.equal(historyClient(intent).id,'meetings');
+  const pages=await f.pages(null,{question,callDate:intent.callDate});
+  assert.deepEqual(f.requests,[{ids:['last'],q:question}]);
+  assert.deepEqual(pages.map(p=>p.text),['Other details.']);
+  assert.deepEqual(f.reads,['last']);
+  f.calls.get('last').attendance.accounts=['a'];
+  assert.deepEqual((await f.pages(null,{question,callDate:'latest'})).map(p=>p.key),['recent']);
+});
+
 test('unlinked users and restricted requests never reach semantic search',async()=>{
   const f=fixture();
   await f.pages(undefined,{question:'restricted'});
@@ -109,7 +141,7 @@ test('authorized visual matches cite the display, never become speech or prepara
   assert.doesNotMatch(e.content,/restricted|example|no time|Use gold/);
   f.hits[0]={id:'first',version:e.revision,start:e.screenStart,end:e.content.length};
   const [page]=await f.pages();
-  assert.match(page.text,/Shared screen observation: 14:04:05 UTC: Oak Trail Draft\n14:04:05 UTC: Oak Trail Ready for review/);
+  assert.match(page.text,/Shared screen observation: 8:04:05 AM Central: Oak Trail Draft\n8:04:05 AM Central: Oak Trail Ready for review/);
   for(const opts of [{},{prep:true}]) {
     const [other]=await f.history.pages([{id:'first'}],['a'],null,1,opts);
     assert.doesNotMatch(other.text,/Oak Trail/);
