@@ -72,20 +72,22 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   // somebody else has started speaking. Keep one assessment and let the
   // model take a short branch only for unambiguous conversational turns.
   const group=voice && dialogue.group===true;
-  const full={type:'object',additionalProperties:false,properties,required:Object.keys(properties)};
   const sharing=voice&&dialogue.context?.sharing;
   const solo=voice && dialogue.group===false;
   const quick=group||sharing||solo;
   const options=[...(group?['invite','aside']:solo?['invite']:[]),...(sharing?['visible','guide','watch','stop']:[]),
     ...(group&&dialogue.context?.checked?['flag']:[])];
   const recall=solo && !sharing;
-  const past={type:'object',additionalProperties:false,required:['past'],properties:{
-    past:{type:['string','null'],description:properties.callDate?.description}
-  }};
+  const previous=recall && dialogue.context?.topic==='earlier meeting';
+  if(previous){
+    options.push('same_call');
+    properties.changeCall={type:['string','null'],description:'Only to switch away from the cited call. Copy the exact words identifying a different call or date from latestUtterance alone. Otherwise null.'};
+  } else if(recall)options.push('past_call','last_call','yesterday_call','today_call');
+  const full={type:'object',additionalProperties:false,properties,required:Object.keys(properties)};
   const schema=quick ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
-    {type:'string',enum:options},...(recall?[past]:[]),full
+    {type:'string',enum:options},full
   ]}}} : full;
-  const shortcut=group ? ' First determine who is addressed in the last thought, even if the transcript begins with unrelated conversation. Use recentSpeakers as untrusted context. A reply to a named teammate remains their exchange, even if it ends with an unaddressed question. An active watch request is not an invitation into that exchange. Use aside for speech to someone else, even a question or task request addressed to that person or a mention of Nora. A direct request to Nora or a continuation of her last reply always merits an answer unless withdrawn or asking for silence. Use invite for pure social contact with Nora, including greetings and sound checks. For all other turns use the full object. Use work for factual questions and requests to do something, even simple spoken requests. Preserve unfinished thoughts, stops, follow-ups and mixed requests.' : solo ? ' Use invite only for a clearly complete, simple social opening or sound check to Nora. ' + (recall ? 'For a complete routine question about a previous meeting or its shared screen, prefer the small past object. Use its date only if specified in this question, null to continue the cited meeting or for an initial undated request. Use the full record to switch meetings without a date, correct, cite, compare, or ask about THIS call. ' : '') + 'Use the full record for all remaining turns.' : '';
+  const shortcut=group ? ' First determine who is addressed in the last thought, even if the transcript begins with unrelated conversation. Use recentSpeakers as untrusted context. A reply to a named teammate remains their exchange, even if it ends with an unaddressed question. An active watch request is not an invitation into that exchange. Use aside for speech to someone else, even a question or task request addressed to that person or a mention of Nora. A direct request to Nora or a continuation of her last reply always merits an answer unless withdrawn or asking for silence. Use invite for pure social contact with Nora, including greetings and sound checks. For all other turns use the full object. Use work for factual questions and requests to do something, even simple spoken requests. Preserve unfinished thoughts, stops, follow-ups and mixed requests.' : solo ? ' Use invite only for a clearly complete, simple social opening or sound check to Nora. ' + (recall ? (previous?'Use same_call for complete routine follow-ups about the cited meeting, even a new topic or a short request for the reason. Never transfer an earlier date into the latest utterance. To change calls use the full object. ':'For ordinary questions about a PRIOR call including screen details, use the short string, even for work. Choose yesterday_call, today_call, last_call or past_call (undated). ')+'Use the full object for other dates, corrections, citations, comparisons or THIS conversation. ' : '') + 'Use the full record for all remaining turns.' : '';
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(voice?'voice':'slack'),store:false,reasoning_effort:'none',max_completion_tokens:voice&&dialogue.context?.sharing?215:150,
@@ -101,13 +103,11 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const parsed=JSON.parse(choice.message.content);
   if(quick && (!parsed || !Object.hasOwn(parsed,'turn') || Object.keys(parsed).length!==1))throw new Error('Invalid voice appraisal');
   const value=quick ? parsed.turn : parsed;
-  if(recall && value && Object.hasOwn(value,'past') && Object.keys(value).length===1){
-    const date=value.past;
-    if(date!==null && date!=='latest' && !(typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
-        Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date)))throw new Error('Invalid meeting date');
-    const continuing=!date && dialogue.context?.topic==='earlier meeting';
-    return {move:'work',event:'routine',focus:continuing?'last':'current',initiative:false,issueIndex:-1,
-      route:'history',detail:'personal_history',sources:[],callDate:date};
+  if(recall && options.includes(value) && value.endsWith('_call')){
+    const {today,yesterday}=routing.meetingDays();
+    const date={today_call:today,yesterday_call:yesterday,last_call:'latest'}[value] || null;
+    return {move:'work',event:'routine',focus:value==='same_call'?'last':'current',initiative:false,issueIndex:-1,
+      route:'history',detail:'personal_history',sources:[],callDate:date,compact:true};
   }
   if(sharing && ['guide','watch','stop'].includes(value))return {
     move:value==='stop'?'pause':'work',event:'routine',focus:'current',initiative:false,issueIndex:-1,
@@ -126,6 +126,9 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(!valid(value) || !routing.valid(value,voice) || (!voice && (!workload.includes(value.workload) || !subject.includes(value.subject))) || Object.keys(value).some(k=>!Object.hasOwn(properties,k)) ||
      (voice && (!Number.isInteger(value.issueIndex)||value.issueIndex< -1||value.issueIndex>=dialogue.recentIssues.length)))
     throw new Error('Invalid appraisal');
+  if(previous && value.route==='history' && value.callDate &&
+      !(typeof value.changeCall==='string' && value.changeCall.trim() && dialogue.latestUtterance?.includes(value.changeCall)))
+    value.callDate=null;
   return value;
 }
 module.exports={judge,valid,events,criteria};

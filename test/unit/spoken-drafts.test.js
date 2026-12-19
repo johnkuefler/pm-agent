@@ -39,6 +39,18 @@ function room(t,dictate){
   return {state,bridge,input,native,tick,decide};
 }
 
+test('a finished native follow-up is not spoken twice by a delayed history decision',async t=>{
+  const {state,bridge,input,decide}=room(t);
+  state.grant=true;
+  state.answer={text:'The kite.',sources:[{resource:'meeting',documentId:'one'}],briefTurn:{route:'history',urls:['one']}};
+  input('What did we decide?');
+  await decide('history');
+  input('Why?');
+  bridge.delivered({delta:'It was windy.'});
+  await decide('history');
+  assert.equal(state.reads.length,1);
+});
+
 for(const change of ['none','current','interrupt','scope','access'])test('history previews stay bound to the last direct exchange: '+change,async t=>{
   const {state,bridge,input,decide}=room(t);
   let draft;
