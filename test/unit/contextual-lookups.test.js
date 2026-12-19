@@ -479,6 +479,27 @@ test('only the delivered portion of a long spoken answer is compared with its ci
   assert.equal(slack.sourceMismatch,true);
 });
 
+test('unrelated search results cannot force an unnecessary second answer to a spoken clarification',async()=>{
+  const scope={revision:1,resources:['doc'],catalog:{doc:{type:'confluence',pageId:'2'}}};
+  const run=async kind=>{
+    let calls=0;
+    const result=await answerKnowledge({spoken:true,scopeNow:()=>scope,financial:()=>false,
+      decision:{sources:['confluence']},question:'Who signs off on this?',
+      lookup:async(_,args)=>({...args,title:'Kickoff',source:'confluence',content:'Morgan prepares a deck.'}),
+      post:async()=>{
+        calls++;
+        const value={answer:'Which deliverable do you mean?',citations:[],kind};
+        return {data:{content:[{type:'text',text:JSON.stringify(value)}]}};
+      }});
+    assert.equal(calls,1);
+    assert.deepEqual(result.sources,[]);
+    return result.text;
+  };
+  assert.equal(await run('clarification'),'Which deliverable do you mean?');
+  assert.doesNotMatch(await run('unavailable'),/Morgan/);
+  await assert.rejects(run('fact'),/citation|source/);
+});
+
 test('provider timing counts audible progress separately from verified post-read speech',()=>{
   const {observeReply}=require('../../scripts/check-collaboration-provider');
   const report={answer_audio_bytes:0,references:0};
