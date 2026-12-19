@@ -26,16 +26,19 @@ function meetingEvidence(transcript,row,financial) {
   const speech=meetingText(transcript,financial);
   const revision=digest(transcript);
   if(!Array.isArray(row?.screen_notes)||!row.screen_notes.length)return {content:speech,revision,spokenRevision:revision};
-  const observations=[];
+  const observations=[],labels=[];
   for(const item of row.screen_notes.slice(0,240)){
     const text=item?.text;
     if(typeof text!=='string'||!text.trim()||text.length>500||financial(text)||
        /https?:\/\/|@|[a-f0-9]{16,}/i.test(text)||!Number.isFinite(Date.parse(item.timestamp)))continue;
-    observations.push(localTime.format(new Date(item.timestamp))+' Central: '+text.replace(/\s+/g,' ').trim());
+    const line=text.replace(/\s+/g,' ').trim();
+    labels.push(line);
+    observations.push(localTime.format(new Date(item.timestamp))+' Central: '+line);
   }
   const screen=observations.join('\n');
   return {revision:'visual:ct:'+digest([revision,screen]),content:screen?speech+'\n## Shared screen\n'+screen:speech,
-    spokenRevision:revision,screenStart:speech.length+1,recent:observations.slice(-2).join('\n')};
+    spokenRevision:revision,screenStart:speech.length+1,recent:observations.slice(-2).join('\n'),
+    observations:labels};
 }
 function agencyHistory({db,store,financial,directory,semantic}) {
   async function attendees(id,signal) {
@@ -80,7 +83,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
     const linked=await Promise.all(ids.map(zoom=>store.read(accountKey(zoom))));
     return users.every(user=>linked.some(row=>row?.user===user));
   }
-  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false,priorUrls=[],timing}={}) {
+  async function pages(meetings,users,signal,limit=3,{prep=false,question,callDate,workspace=false,priorUrls=[],timing,readback}={}) {
     const found=[];
     if(!workspace && !users?.length)return [];
     signal?.throwIfAborted();
@@ -208,6 +211,7 @@ function agencyHistory({db,store,financial,directory,semantic}) {
         // Never forward a roster, identity or other attendee information.
         ...(directory && !workspace && {attendanceVerified:true}),
         ...(evidence && {meetingDay:localDay.format(new Date(transcript.ended))}),
+        ...(readback && workspace && evidence?.observations && {observations:evidence.observations}),
         ...(revision&&{revision}),...(prep&&{followUps,receipts}),
         text,...(risk && {riskQuote:risk.quote}),at:Date.parse(transcript.ended),updated:transcript.ended,url:'https://'+process.env.RAILWAY_PUBLIC_DOMAIN+'/transcripts/'+m.id});
     }

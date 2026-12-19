@@ -87,6 +87,15 @@ test('only a change grounded in the latest words releases an earlier meeting cit
   assert.equal((await run('How about the last meeting?','last meeting')).callDate,'latest');
 });
 
+test('a spoken readback label must come from this question on a previous call',async()=>{
+  const run=(turn,readback)=>judge({apiKey:'test',voice:true,dialogue:{
+    latestUtterance:'What did the Willow Bay slide show yesterday?',group:false,recentIssues:[]},
+    post:async()=>reply({turn,readback})});
+  assert.equal((await run('yesterday_call','Willow Bay')).readback,'Willow Bay');
+  assert.equal((await run('yesterday_call','Another client')).readback,undefined);
+  assert.equal((await run('invite','Willow Bay')).readback,undefined);
+});
+
 test('compact history routing accepts dates and anchored solo follow-ups only',async()=>{
   const run=(turn,context={},group=false)=>judge({apiKey:'test',voice:true,dialogue:{group,context,recentIssues:[]},post:async()=>reply({turn})});
   const {today,yesterday}=require('../../src/runtime/brain/affect/routing').meetingDays();

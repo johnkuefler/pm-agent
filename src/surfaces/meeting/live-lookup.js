@@ -256,6 +256,13 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(pending===controller)stopPending();
       return;
     }
+    if(!decision && resolve && !window && isDirect() && context()?.topic==='earlier meeting'){
+      // A timeout is not a request to reopen an earlier meeting. Let the
+      // live model distinguish a new statement from a question needing data.
+      stopPending();
+      append('session.thinking.append','No records were checked. For an update, listen or briefly acknowledge only what the speaker just said. If they requested a lookup, ask them to repeat the question. Never infer a record, claim an action, or repeat a reply.');
+      return;
+    }
     if(decision?.move==='pause'||decision?.move==='close'){
       // A tentative provider request may arrive before the AI identifies
       // the addressee. Do not turn someone else's question into a lookup.
@@ -399,7 +406,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         'This lookup is finished without a verified source. Relay only the supplied limitation or clarification. Do not name other records, infer facts, or promise more work.');
       if (dateAnswer) append('session.thinking.append','Verified server clock: '+dateAnswer+' Read the weekday and date exactly.');
       const spoken=spokenText(result.text);
-      say(spoken,isDiscussion);
+      say(spoken,isDiscussion || result.timing?.readback);
       // The brief already contains the checked spoken answer. Its source
       // label is for future questions and need not queue ahead of speech.
       if(sourceCue && result.briefTurn && current())append('session.thinking.append',sourceCue);

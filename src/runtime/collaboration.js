@@ -249,7 +249,7 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
         roster,scopeNow,directory:historyDirectory,team:m.origin.team
       });
       const result=await briefs.respond(question,client,audience,options.signal,prior,{...intent,spoken:true,requested,
-        historyDraft:options.historyDraft});
+        historyDraft:options.historyDraft,readback:options.decision?.readback});
       return {...result,briefTurn:result.clarify ? prior : {client:client.name,tasks:taskPointers(result.sources),
         route:intent.route,callDate:intent.callDate,detail:intent.detail,question:intent.citing?prior?.question:question,urls:result.sources.map(s=>s.url)}};
     }
