@@ -175,13 +175,6 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(awaitingWords || !words || !available() || decision!==appraisal?.())return;
     preface=decision.detail==='preface';
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
-    // The model can answer from the last checked line. Leave a native
-    // opening intact. An explicit delegation still reopens the record.
-    if(decision.restatement && isDirect() && !screen?.() && decision.restatement===recentCheck() &&
-        (bufferedReply?.() || hasReply(transcriptRevision))){
-      discardPreview();
-      return;
-    }
     const prior=lookupHistory(decision,transcriptRevision).at(-1);
     const conversational=conversationTurn(decision,prior);
     const checkWords=conversational && isDirect();
@@ -207,12 +200,24 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       checkWords);
     const directOnly=!local || checkWords;
     clearTimeout(timer);
+    // Classification completes inside the audio hold. Give the next input
+    // packets a chance to release a checked follow-up before replacing it.
+    // Provider delegations, fresh reads and new dates never wait on this.
+    const continuation=ready && sharedRead && !decision.callDate && !decision.sources?.length && !screen?.() &&
+      (decision.route==='history' || decision.route==='followup') &&
+      context()?.topic==='earlier meeting' && recentCheck();
+    const grace=continuation && (decision.restatement===continuation ||
+      (bufferedReply?.() && decision.compact && decision.focus==='last' && decision.detail==='personal_history'));
     const start=()=>{
       if(turnDelivery||decision!==appraisal?.()||!available()||(directOnly&&!isDirect())||
-        (checkWords && hasReply(revision))||
+        ((checkWords || grace) && hasReply(revision))||
         (sharedRead&&!canLookup())||scopeNow()?.revision!==revision)return;
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };
+    if(grace){
+      timer=setTimeout(start,180).unref();
+      return;
+    }
     // Claim the turn before any buffered voice can be released.
     if(ready && (checkWords || decision.route==='history' || (decision.route==='followup' && context()?.topic==='earlier meeting')))return start();
     timer=setTimeout(start,ready?0:Math.max(0,settleMs-(now()-received)));
