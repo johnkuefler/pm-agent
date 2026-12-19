@@ -170,6 +170,18 @@ test('compact history routing accepts dates and anchored solo follow-ups only',a
   }
   assert.equal((await run('same_call',{topic:'earlier meeting'})).focus,'last');
   const cited={topic:'earlier meeting',checked:'The call ended early because of rain.'};
+  const update=await run('update',cited);
+  assert.equal(update.route,'general');
+  assert.equal(update.move,'listen');
+  assert.deepEqual(update.sources,[]);
+  assert.equal(update.restatement,undefined);
+  const live=await run('discussion',cited);
+  assert.equal(live.route,'this_meeting');
+  assert.equal(live.move,'recall');
+  assert.equal(live.restatement,undefined);
+  await assert.rejects(run('update',cited,true));
+  await assert.rejects(run('update',{...cited,sharing:true}));
+  await assert.rejects(run('update'));
   const answer=await run('restatement',cited);
   assert.equal(answer.restatement,cited.checked);
   assert.equal(answer.focus,'last');
