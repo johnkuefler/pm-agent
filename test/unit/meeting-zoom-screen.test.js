@@ -91,6 +91,19 @@ test('slow first frame has a startup window but stop still revokes immediately',
   f.send(on);await delay();f.advance(24000);f.send();await delay();
   assert.equal(f.published.length,1);
 });
+test('an unseen share stays distinct from earlier visible evidence in the same room',async t=>{
+  const f=await fixture(t);
+  let unseen=0;
+  f.session.screenSink.unseen=()=>unseen++;
+  f.send(on);f.send(off);await delay();
+  assert.equal(unseen,1);
+  f.send(on);f.send();await delay();f.send(off);await delay();
+  assert.equal(unseen,1);
+  f.send(on);await delay();
+  f.session.discussionAudience={recording:'r'};
+  f.send(off);await delay();
+  assert.equal(unseen,1);
+});
 test('muted, unadmitted and wrong-recording presenters cannot initiate capture',async t=>{
   const f=await fixture(t);
   f.session.muted=true;f.send(on);f.send();await delay();

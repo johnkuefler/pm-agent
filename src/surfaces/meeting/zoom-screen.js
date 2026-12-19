@@ -109,6 +109,9 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
         if(session.sharedWindow===share)delete session.sharedWindow;
         active=null;
         latest=null;
+        if(!shown && session.discussionAudience===audience && session.screenSink?.ready() &&
+            (reason==='off' || reason==='expired' || reason==='decoder timeout'))
+          session.screenSink.unseen?.();
         // Stop frames and invalidate observations immediately. Only a normal
         // presenter stop may finish speech already playing on the video peer.
         const finish=()=>{
