@@ -177,9 +177,9 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     // Credit silence already observed. Keep more room for a revised
     // addressee in a group and for the last solo revision.
     const lagging=speechEnd-lastEnd>captionMs;
-    const stability=group?.() && (lagging || turnCalls) ? Math.max(480,captionMs) :
+    const stability=group?.() && (lagging || turnCalls && !Number.isFinite(speechEnd)) ? Math.max(480,captionMs) :
       final ? Math.max(360,captionMs) : captionMs;
-    const complete=clause && Number.isFinite(speechEnd) && !lagging;
+    const complete=clause && Number.isFinite(speechEnd);
     const delay = acoustic && !complete && (final || lagging || !clause)
       ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
     settle=setTimeout(()=>{latest=assess(words.trim(),revision,final);},delay).unref();

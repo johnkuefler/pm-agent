@@ -459,6 +459,17 @@ test('recovery cannot repeat a spoken answer or cross a new audience',async t=>{
   assert.deepEqual(state.lines,['The draft.','The draft.','The draft.']);
 });
 
+for(const move of ['work','chat'])for(const answered of [false,true])test('general '+move+' stays out of records, answered='+answered,async t=>{
+  const {state,input,bridge}=room(t,null,async()=>({move,route:'general',sources:[]}));
+  state.grant=true;
+  input(move==='work'?'How would you explain a dependency?':'What have you been up to?');
+  if(answered)bridge.delivered({delta:'Happy to be here.'});
+  for(const id of ['first','late'])await bridge.delegate({delegation:{target:'client',id}});
+  assert.equal(state.reads.length+state.checks.length,0);
+  assert.equal(state.lines.length,answered?0:1);
+  assert.equal(bridge.waitingForLine(),false);
+});
+
 test('a provider waiting for a checked lookup gets one complete line without a second composition',async t=>{
   const heard=[];
   const {state,input,bridge}=room(t,(text,id)=>heard.push([text,id]),async()=>state.decision);
