@@ -75,11 +75,11 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     turnCalls = 0;
     express('steady');
   }
-  async function assess(turn, revision, final=false) {
-    if (!available() || !turn.length || lastRequest===revision || turnCalls >= (final?3:2)) return;
+  async function assess(turn, revision, final=false, tail=false) {
+    if (!available() || !turn.length || lastRequest===revision || turnCalls >= (tail?4:final?3:2)) return;
     // Late ASR fragments must not exhaust the allowance for fresh questions.
     // Bound retries separately, still inside the connection's total budget.
-    const budget=turnCalls ? revisions : starts;
+    const budget=turnCalls && !tail ? revisions : starts;
     while (budget.length && now() - budget[0] >= 60000) budget.shift();
     // A refused assessment has finished too. Otherwise reviewing() holds
     // the voice floor open waiting for a request that will never start.
@@ -162,10 +162,15 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     schedule();
   }
   function schedule() {
-    if(!paused || !words.trim() || lastRequest===generation || turnCalls>=3)return;
+    if(!paused || !words.trim() || lastRequest===generation || turnCalls>=4)return;
+    // A long group question can arrive in more chunks than the speculative
+    // budget. Spend at most one fresh request on the corrected final caption,
+    // still inside both rate limits. Never extend an already assessed turn.
+    const tail=turnCalls===3;
+    if(tail && !(acoustic && settled && group?.() && Number.isFinite(speechEnd)))return;
     const clause=acoustic && /[.!?…]$/.test(words.trim());
     const solo=acoustic && group?.()===false;
-    const final=turnCalls===2;
+    const final=turnCalls>=2;
     // Skip speculative work on a prefix when the audio clock already
     // proves more speech is coming. A sustained pause or a delegation
     // always works even on transports without aligned caption clocks.
@@ -182,7 +187,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     const complete=Number.isFinite(speechEnd) && (clause || lastEnd>=speechEnd && !final);
     const delay = acoustic && !complete && (final || lagging || !clause)
       ? Math.max(0,stability-(now()-lastCaptionAt)) : settleMs;
-    settle=setTimeout(()=>{latest=assess(words.trim(),revision,final);},delay).unref();
+    settle=setTimeout(()=>{latest=assess(words.trim(),revision,final,tail);},delay).unref();
   }
   // Audio boundaries revoke earlier results even before the next ASR token.
   function resume(newTurn) {

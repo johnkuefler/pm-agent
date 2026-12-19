@@ -65,9 +65,9 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   // earlier turns only when needed for reference resolution.
   const standalone = intent.route === 'knowledge' && intent.focus === 'current' &&
     !roundup && !organization && !['citation','verify','correction','another'].includes(intent.detail);
-  const unresolved=spoken && !organization && !roundup && !social?.currentOnly && history.at(-1)?.unresolved;
-  if (standalone && !unresolved || social?.currentOnly) history = [];
+  if (standalone || social?.currentOnly) history = [];
   else if (social?.kind==='recall') history=history.slice(-1).filter(t=>t?.question && !t.sources?.length);
+  const unresolved=spoken && !organization && !roundup && history.at(-1)?.unresolved;
   if (social?.lastOnly || (dependent && intent.focus==='last' && !roundup)) history=history.slice(unresolved ? -3 : -1);
   const matches=new Map();
   const linksRequested=privateDm && !spoken && !groupSpeaker && !note && intent.detail==='resource_link';

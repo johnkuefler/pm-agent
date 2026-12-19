@@ -109,6 +109,20 @@ test('the appraiser can clarify an unresolved subject or accept a newly identifi
   assert.deepEqual(result.sources,[]);
   assert.equal((await run({read:'confluence',visibleSubject:'Page proof'},'Which repo?')).visibleSubject,'Page proof');
 });
+test('naming a new subject resolves a failed screen check without carrying over the unrelated slide',async()=>{
+  const decision=await judge({apiKey:'test',voice:true,dialogue:{group:true,recentIssues:[],
+    context:{sharing:true,unresolved:[{request:'Check this',reply:'Which item?'}],view:'Campaign update'}},
+    post:async(url,options)=>{
+      const choices=JSON.parse(options.body).response_format.json_schema.schema.properties;
+      assert.ok(choices.basis.enum.includes('spoken_topic'));
+      assert.equal(choices.turn.anyOf.find(option=>option.properties?.issueIndex).properties.issueIndex.maximum,-1);
+      return reply({basis:'spoken_topic',turn:'confluence'});
+    }});
+  assert.equal(decision.focus,'current');
+  assert.deepEqual(decision.sources,['confluence']);
+  assert.equal(decision.detail,'ordinary');
+  assert.equal(decision.visibleSubject,undefined);
+});
 test('a new screen comparison preserves the subject without inheriting a prior query or permitting extra actions',async()=>{
   const run=(turn,basis='external')=>judge({apiKey:'test',voice:true,
     dialogue:{group:true,context:{sharing:true,view:'Test plan'},recentIssues:[]},post:async()=>reply({basis,turn})});
