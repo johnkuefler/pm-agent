@@ -199,7 +199,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };
     // Claim the turn before any buffered voice can be released.
-    if(ready && checkWords)return start();
+    if(ready && (checkWords || decision.route==='history' || (decision.route==='followup' && context()?.topic==='earlier meeting')))return start();
     timer=setTimeout(start,ready?0:Math.max(0,settleMs-(now()-received)));
     timer.unref?.();
   }
@@ -300,7 +300,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     const candidate=compatible && isDirect() && prepared?.revision===revision &&
       prepared?.turns.length===relevant.length && prepared;
     if(!candidate)discardPreview();
-    if(isDiscussion && hasReply(revision)){
+    // A native answer can finish before the final caption is assessed.
+    // Do not play a second answer to the same follow-up.
+    if((isDiscussion || automatic && historical && prior?.briefTurn?.route==='history') && hasReply(revision)){
       discardPreview();
       pending=null;
       return;
@@ -324,14 +326,14 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // control packet immediately in front of the result delays first audio.
     if(compose)append('session.thinking.append',
       'Wait silently for dictation. Read exactly the complete supplied text. Stop at its end. Do not improvise even if asked to change tone.');
-    else if(!notified)append('session.thinking.append', isDiscussion ? waitForResult : '');
+    else if(!notified)append('session.thinking.append', isDiscussion || historical ? waitForResult : '');
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
     let claimed = false, submitted = false, status = 'cancelled', failure, sources = [], progressTimer, submittedAt;
     const work = async () => {
       const started=now();
       const receipt = await store.update(key, r => r ? null : { status: 'started', revision,
         turn: id, bot, question:spokenQuestion, route: decision?.route, detail: decision?.detail, move:decision?.move,
-        ...(decision?.route==='history' && {focus:decision.focus,priorCitations:prior?.briefTurn?.urls?.length||0,dated:!!decision.callDate}),
+        ...(decision?.route==='history' && {focus:decision.focus,compact:!!decision.compact,previewStarted:!!candidate?.historyDraft,priorCitations:prior?.briefTurn?.urls?.length||0,dated:!!decision.callDate}),
         trigger: automatic ? 'spoken_request' : 'provider', started, expires: started + 86400000 });
       claimed = receipt.changed;
       if (claimed && signal.aborted) {

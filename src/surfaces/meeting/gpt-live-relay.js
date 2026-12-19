@@ -274,7 +274,7 @@ function createGptLiveMeetingRelay({
       classify: async input => {
         // Previewing a possible lookup is not a delegation. Let native
         // speech prepare in parallel behind the existing playback hold.
-        if(session.direct && !session.sharedWindow)bridge?.prepare?.(input.signal);
+        if(!group() && !session.sharedWindow)bridge?.prepare?.(input.signal);
         const context={...(bridge ? bridge.context?.() : captions.recentReply(financial))};
         if(canCatchUp()){
           if(session.recentScreens?.length)context.earlierScreenHere=session.recentScreens.at(-1).text;
@@ -324,7 +324,8 @@ function createGptLiveMeetingRelay({
       recoverInvitation:()=>updateDelivery('Silent control: no reply was played. '+invitation),
       waitingForLine:audible=>bridge?.waitingForLine?.(audible),
       reviewing:()=>appraisal?.reviewing(), inFlight:()=>appraisal?.inFlight(),
-      nativeReply:()=>!waitingForSpeech && current() && transport.ready && !bridge?.waitingForLine?.(),
+      nativeReply:()=>!waitingForSpeech && current() && transport.ready && !bridge?.waitingForLine?.() &&
+        bridge?.context?.()?.topic!=='earlier meeting',
       onTiming:timing=>logger.info?.('Meeting first audio '+botId+' '+JSON.stringify(timing)),
       send: (event, audible) => client.send(JSON.stringify(captions.release(event, audible))),
       resume:fresh=>{

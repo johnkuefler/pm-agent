@@ -77,19 +77,30 @@ test('group voice shortcuts are closed labels, never an alternate source of inst
   for(const invalid of [{turn:'invite',extra:true},{turn:'ignore'},{turn:{...work,invited:true}},{turn:{...work,issueIndex:1}}])
     await assert.rejects(run(invalid));
 });
+test('only a change grounded in the latest words releases an earlier meeting citation',async()=>{
+  const run=(latestUtterance,changeCall)=>judge({apiKey:'test',voice:true,dialogue:{
+    latestUtterance,group:false,context:{topic:'earlier meeting'},recentIssues:[]},
+    post:async()=>reply({turn:{event:'routine',move:'work',focus:'last',initiative:false,issueIndex:-1,
+      route:'history',sources:[],detail:'ordinary',callDate:'latest',changeCall}})});
+  assert.equal((await run('Why?',null)).callDate,null);
+  assert.equal((await run('Why?','last meeting')).callDate,null);
+  assert.equal((await run('How about the last meeting?','last meeting')).callDate,'latest');
+});
+
 test('compact history routing accepts dates and anchored solo follow-ups only',async()=>{
   const run=(turn,context={},group=false)=>judge({apiKey:'test',voice:true,dialogue:{group,context,recentIssues:[]},post:async()=>reply({turn})});
-  for(const past of ['2026-12-18','latest',null]){
-    const result=await run({past});
+  const {today,yesterday}=require('../../src/runtime/brain/affect/routing').meetingDays();
+  for(const [turn,past] of Object.entries({today_call:today,yesterday_call:yesterday,last_call:'latest',past_call:null})){
+    const result=await run(turn);
     assert.equal(result.route,'history');
     assert.equal(result.callDate,past);
     assert.equal(result.focus,'current');
     assert.equal(result.move,'work');
   }
-  assert.equal((await run({past:null},{topic:'earlier meeting'})).focus,'last');
-  await assert.rejects(run({past:null},{sharing:true}));
-  await assert.rejects(run({past:null},{},true));
-  for(const turn of [{past:'2026-02-29'},{past:42},{past:'same'},{past:null,action:'write'}])
+  assert.equal((await run('same_call',{topic:'earlier meeting'})).focus,'last');
+  await assert.rejects(run("today_call",{sharing:true}));
+  await assert.rejects(run("last_call",{},true));
+  for(const turn of ['same_call','other_call',{past:'2026-02-29'},{past:42},{past:'same'},{past:null,action:'write'}])
     await assert.rejects(run(turn));
 });
 test('solo voice supports fast social acknowledgments but not model-defined actions',async()=>{

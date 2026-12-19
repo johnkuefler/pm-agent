@@ -169,9 +169,11 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
       // Always reopen the cited record. Only the computation of a draft
       // may overlap the routing decision, never its authorization.
       const draft=timing && shared && options.continuing && options.historyDraft;
+      if(draft)timing.preview=draft.signal.aborted?'cancelled':'changed';
       if(draft && !draft.signal.aborted && draft.key===draftKey(client.name,q,evidence)){
         summary=await draft.result;
         if(draft.signal.aborted)summary=null;
+        timing.preview=summary?'matched':'unavailable';
         if(summary)timing.prepared=true;
       }
       signal?.throwIfAborted();
