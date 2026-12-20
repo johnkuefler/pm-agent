@@ -81,8 +81,22 @@ test('recurring anonymous cases replay even without a proposed production change
   assert.doesNotMatch(JSON.stringify(s),/PRIVATE|SECOND/);
 });
 test('recurrence detector cannot insert arbitrary content or duplicate a test',async()=>{
-  const engine=lab({financial:()=>false,call:async()=>({indices:'1,1,3,-1,0.1,ignore'})});
+  const engine=lab({financial:()=>false,call:async()=>({indices:'0:0,3:1,1:0,0:1,0,-1,0.1,ignore'})});
   assert.deepEqual(await engine.recurring([item,{...item,id:'second'}],signal),[{...item,id:'second'}]);
+});
+test('replays separate incomplete scenarios from failed answers and withhold expected answers from the responder',async()=>{
+  const engine=lab({financial:()=>false,call:async(role,system,input,schema)=>{
+    if(schema.reply){
+      assert.equal(input.expected,undefined);
+      return {reply:'An answer'};
+    }
+    return {result:input.test.id};
+  }});
+  const cases=['met','failed','inconclusive'].map(id=>({...item,id}));
+  const result=await engine.replay(care.original,cases,signal);
+  assert.equal(result.tested,3);
+  assert.deepEqual(result.failed,['failed']);
+  assert.deepEqual(result.inconclusive,['inconclusive']);
 });
 test('rejected, failed and outdated trials cannot update production',async()=>{
   for(const fields of [{passed:false},{judge:'changed'},{responder:'changed'}]){

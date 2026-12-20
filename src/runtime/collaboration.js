@@ -243,7 +243,8 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       const question=options.question;
       const client=named || historyClient(intent,priorTurn?.client) ||
         (intent.continuing && options.decision?.detail!=='correction' && agency.client(priorTurn.client));
-      if(!client)return {text:options.unmatchedQuestion || 'Which client or project do you mean?',sources:[]};
+      if(!client)return {text:options.unmatchedQuestion || 'Which client or project do you mean?',
+        needsProject:!options.unmatchedQuestion,sources:[]};
       const prior=priorTurn?.client===client.name ? priorTurn : undefined;
       const audience=()=>scopeNow()?.workspace ? {scope:scopeNow(),users:[]} : require('./brain/history-directory').meetingReaders({
         roster,scopeNow,directory:historyDirectory,team:m.origin.team
