@@ -230,6 +230,7 @@ test('advice and verification keep the original cross-source topic through multi
     assert.equal(result.briefTurn.anchor,question);
     assert.equal(f.asked.at(-1).latestQuestion,latest);
     assert.equal(f.asked.at(-1).previousReply,result.text);
+    assert.equal(f.asked.at(-1).spoken,true);
   }
   assert.equal(f.asked.at(-1).originalQuestion,question);
   assert.equal(requested({route:'followup',sources:['fleet'],detail:'advice'},result.briefTurn),false);

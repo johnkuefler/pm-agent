@@ -73,7 +73,13 @@ async function summarize(name, sections, financial, signal, question, post=axios
   const meetingQuestion=question && evidence.every(row=>row.source==='meeting') && !correction && !prep;
   const github=evidence.some(s=>s.source==='github');
   const combined=github && evidence.some(s=>s.source==='teamwork');
-  const assignment=combined
+  // A written brief can become a monologue when read aloud. Compose a
+  // single spoken takeaway from both records without clipping the caveat.
+  const assignment=combined && question?.spoken
+    ? 'This is a live call. Give one conversational line of about twenty words. Cite both Teamwork and GitHub in refs, without reading citations. No intro, recap, hashes or extra offers. A commit cannot establish deployment, approval or task completion. Lack of proof is not proof of absence. '+(question.previousQuestion?
+      'Respond only to the latest question. Resolve references from the prior exchange, never use it as evidence. For advice, give one concrete next step with its reason.':
+      'Pick the most useful Teamwork status and GitHub change. State a connection only if documented. Stop there.')
+    : combined
     ? 'Speak directly to the person. Never explain their question or narrate your analysis. Ground the answer in the current Teamwork task and relevant GitHub activity. Cite both in refs. Connect them only if documented. Use other records only if material and cited. Missing evidence is uncertainty, never proof something did not happen. A merge alone says nothing about deployment, completion or approval. Skip hashes unless requested. '+(question?.latestQuestion?
       'Use previousReply to identify the recommendation or referent only. Answer the latest question with the requested reason, recommendation or change in one short sentence. No recap.':
       'Lead with the takeaway. Two short sentences, under forty words. Name both systems. Suggest a check only when useful.')

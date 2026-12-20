@@ -60,7 +60,12 @@ function flush(share,available,speak,now=Date.now()){
 }
 function reference(share,decision){
   const subject=decision?.visibleSubject;
-  if(typeof subject!=='string'||!subject.trim()||subject.length>100||!share?.view?.includes(subject))return;
-  return subject;
+  if(typeof subject!=='string'||!subject.trim()||subject.length>100||typeof share?.view!=='string')return;
+  if(share.view.includes(subject))return subject;
+  // Screen text often has column gaps that speech collapses to one space.
+  // Return the original span so later checks can still require literal inclusion.
+  const words=subject.trim().split(/\s+/).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+  const span=share.view.match(new RegExp(words.join('\\s+')))?.[0];
+  if(span?.length<=100)return span;
 }
 module.exports={coach,guidance,observation,flush,reference};

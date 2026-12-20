@@ -156,9 +156,10 @@ function githubAnswers({github,semantic,briefs,history,policy,financial,access,s
       });
       const anchor=same ? prior.anchor||prior.question : question.slice(0,500);
       const context=combined && hash(first,fingerprint(evidence));
-      const prompt=same?{previousQuestion:prior.question,latestQuestion:question,
+      const spoken=combined && first.spoken;
+      const prompt=same?{previousQuestion:prior.question,latestQuestion:question,...(spoken&&{spoken:true}),
         ...(context && context===prior.context && prior.reply && {previousReply:prior.reply}),
-        ...(anchor!==prior.question && {originalQuestion:anchor})}:question;
+        ...(anchor!==prior.question && {originalQuestion:anchor})}:spoken?{spoken:true,latestQuestion:question}:question;
       const result=await synthesize(combined?client.name:'GitHub',evidence,financial,signal,prompt);
       const sources=[...new Map(result.refs.map(i=>evidence[i]).filter(Boolean).map(s=>[s.url,{
         title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key
