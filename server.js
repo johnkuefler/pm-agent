@@ -3612,10 +3612,10 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
     console.log('🤖 Resolved Nora bot user ID:', noraBotUserId);
   }
 
-  const event = body.event;
-  if (!event) return;
-
-  if (event.bot_id || event.app_id || event.subtype === 'bot_message') {
+  if (!body.event) return;
+  const connector = body.event.app_id && await require('./src/surfaces/slack/connector-dm').authorize(body,sourceAttestation,collaboration);
+  const event = connector || body.event;
+  if (!connector && (event.bot_id || event.app_id || event.subtype === 'bot_message')) {
     // A top-level post (including an uploaded video) can start a conversation
     // outside the request handler. Remember participation, never the bot text.
     if (event.type === 'message' && event.user && event.user === noraBotUserId && !event.thread_ts
@@ -3674,6 +3674,7 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
+  if (connector) return collaboration.connectorDm({...body,event},sourceAttestation);
   let taskReply = await rollover.inbound(event,sourceAttestation);
   const privateReply = taskReply
     ?? await collaboration.pm.inbound(event,sourceAttestation)

@@ -17,7 +17,7 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
   async function routingHistory(event,source,messages,last,ttl){
     if(event.thread_ts || event.channel_type!=='im')return [];
     const fallback=now()-last<ttl ? messages : [];
-    const actor=require('./drive-pdfs').signedActor(event,source);
+    const actor=require('./drive-pdfs').signedActor(event,source) || require('./connector-dm').actor(event);
     if(!actor)return fallback;
     const [team,user]=actor.split('/'),channel=event.channel;
     const origin={team,user,channel,direct:true};
@@ -78,7 +78,8 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
       direct: event.channel_type === 'im', thread: event.thread_ts || (event.channel_type === 'im' ? undefined : event.ts) };
     if (!audit(attestation).complete_chain_verified || !origin.team || !origin.user) return true;
     if (legacy(cfg, origin)) return false;
-    if (event.bot_id || event.app_id || (event.subtype && event.subtype !== 'thread_broadcast')) return true;
+    const connector=require('./connector-dm').actor(event);
+    if (event.bot_id || (event.app_id && !connector) || (event.subtype && event.subtype !== 'thread_broadcast')) return true;
     if (!['message','app_mention'].includes(event.type)) return true;
     const mention = event.type === 'app_mention';
     if (!origin.direct && event.type === 'message' && event.text?.includes('<@' + botId() + '>')) return true;
@@ -114,19 +115,19 @@ function scopedConversations({ social, personal, policy, scope, store, answer, c
         await routing.classify(event,attestation,social,text,{directMention:mention},(history?.turns||[]).flatMap(t=>[
           {role:'user',content:t.question},{role:'assistant',content:t.answer}])) : undefined);
       if(scopeNow()?.revision!==current.revision)return;
-      if(decision?.route==='feedback' && (origin.direct || mention) && reviewFeedback) {
+      if(!connector && decision?.route==='feedback' && (origin.direct || mention) && reviewFeedback) {
         await reviewFeedback(event,attestation,()=>scopeNow()?.revision===current.revision);
         await store.update(id,v=>({...v,status:'processed'}));
         return;
       }
-      const intent = meetingIntent(text,false,decision);
+      const intent = !connector && meetingIntent(text,false,decision);
       if (intent && (origin.direct || mention || history)) {
         const resources = [...new Set((history?.turns || []).flatMap(turn => turn.sources.map(([resource]) => resource)))];
         await command(origin, event.ts + ':' + origin.channel, { ...intent, resources });
         await store.update(id, v => ({ ...v, status: 'processed' }));
         return;
       }
-      if (!decision?.organization && taskIntake && await taskIntake({ origin, scopeNow, text, decision,publish: msg => post(origin, msg) })) {
+      if (!connector && !decision?.organization && taskIntake && await taskIntake({ origin, scopeNow, text, decision,publish: msg => post(origin, msg) })) {
         await store.update(key, r => ({ ...(r?.revision === current.revision ? r : { turns: [], summary: '' }), revision: current.revision, last: now(), expires: now() + retention() }));
         await store.update(id, v => ({ ...v, status: 'processed' }));
         return;

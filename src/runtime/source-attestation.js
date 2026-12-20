@@ -32,7 +32,8 @@ function slackEventSnapshot(body = {}) {
     event: { type: event.type || null, subtype: event.subtype || null, channel: event.channel || null,
       channel_type: event.channel_type || null, user: event.user || null, ts: event.ts || null,
       thread_ts: event.thread_ts || null, text_sha256: hash(String(event.text || '')),
-      ...(event.bot_id && event.app_id ? { bot_id: event.bot_id, app_id: event.app_id,
+      ...(event.app_id ? {app_id:event.app_id} : {}),
+      ...(event.bot_id && event.app_id ? { bot_id: event.bot_id,
         meeting_message_hash: hash(slackMessageAllText(event)) } : {}),
       file_ids: (event.files || []).map(file => String(file.id || '')).filter(Boolean).sort() },
   };

@@ -249,13 +249,13 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
   async function inbound(body,attestation,prepare=false) {
     if(!enabled())return false;
     const e=body.event||{};
-    if(body.team_id!==workspace() || e.bot_id || e.app_id || e.subtype || !['message','app_mention'].includes(e.type))return false;
+    if(body.team_id!==workspace() || e.bot_id || (e.app_id && !require('../../surfaces/slack/connector-dm').actor(e)) || e.subtype || !['message','app_mention'].includes(e.type))return false;
     const direct=e.channel_type==='im' && /^D[A-Z0-9]+$/.test(e.channel||'');
     const origin={inboundTs:e.ts,team:body.team_id,user:e.user,channel:e.channel,direct,thread:direct?e.thread_ts:(e.thread_ts||e.ts)};
     if(!e.user || !audit(attestation).complete_chain_verified || (!direct && e.type!=='app_mention' && !e.thread_ts))return false;
     const q=String(e.text||'').replace('<@'+botId()+'>','').trim();
     const decision=require('../../surfaces/slack/turn').turn(e);
-    const code=direct && /^link zoom ([0-9a-f]{32})$/i.exec(q);
+    const code=direct && !e.app_id && /^link zoom ([0-9a-f]{32})$/i.exec(q);
     const topic=keyFor('agencytopic',[origin.team,origin.channel,direct?origin.user:origin.thread,...(direct && origin.thread ? [origin.thread] : [])]);
     return serialize(topic,async()=>{
       const prev=await store.read(topic);
