@@ -75,8 +75,8 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
     turnCalls = 0;
     express('steady');
   }
-  async function assess(turn, revision, final=false, tail=false) {
-    if (!available() || !turn.length || lastRequest===revision || turnCalls >= (tail?4:final?3:2)) return;
+  async function assess(turn, revision, final=false, tail=false, retry=false) {
+    if (!available() || !turn.length || (!retry && lastRequest===revision) || turnCalls >= (tail?4:final?3:2)) return;
     // Late ASR fragments must not exhaust the allowance for fresh questions.
     // Bound retries separately, still inside the connection's total budget.
     const budget=turnCalls && !tail ? revisions : starts;
@@ -127,8 +127,16 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
       } else {
         express(next, openRisk);
       }
-    } catch { /* A slow or unavailable classifier must never block speech. */ }
-    finally { clearTimeout(deadline); pending.delete(revision); }
+    } catch {
+      // Once speech has settled there may be no further caption to trigger
+      // recovery. Retry a failed classification once within the same budgets.
+      // A new speaker, a changed caption or a completed decision wins.
+      if(!retry && acoustic && settled && group?.() && revision===generation &&
+          !decision && pending.get(revision)===request)return assess(turn,revision,true,false,true);
+    } finally {
+      clearTimeout(deadline);
+      if(pending.get(revision)===request)pending.delete(revision);
+    }
   }
   function hear(event) {
     if (!available() || typeof event.delta !== 'string' || !Number.isFinite(event.end_ms)) return;
