@@ -12,6 +12,24 @@ const {keyFor}=require('../../src/runtime/collaboration-store');
 const financial=t=>/restricted/i.test(t);
 const logger={info(){},warn(){}};
 
+test('Slack process drafts recover a stale citation once and still reject unverified wording',async()=>{
+  const scope={revision:'r',resources:['docs'],catalog:{docs:{type:'confluence',title:'Agency',entireSite:true}}};
+  for(const valid of [true,false]){
+    let turns=0;
+    const out=answerKnowledge({question:'How would I introduce myself?',scopeNow:()=>scope,financial,
+      appraisal:{organization:true,route:'knowledge',sources:['confluence'],detail:'advice'},
+      lookup:async()=>({resource:'docs',source:'confluence',title:'Guide',documentId:'guide',content:'PM coordinates delivery.'}),
+      post:async()=>{
+        turns++;
+        const block=turns===1?{type:'tool_use',id:'1',name:'knowledge_read',input:{resource:'docs',documentId:'guide'}}:
+          {type:'text',text:JSON.stringify({kind:'fact',answer:'I coordinate delivery.',citations:turns===2?[]:[valid?1:999]})};
+        return {data:{content:[block]}};
+      }});
+    if(valid)assert.equal((await out).sources[0].documentId,'guide');
+    else await assert.rejects(out,/Unverified citation/);
+    assert.equal(turns,3);
+  }
+});
 test('a Slack process question can open a guide beyond the first three historical search hits',async()=>{
   const scope={revision:'r',resources:['docs'],catalog:{docs:{type:'confluence',title:'Agency',entireSite:true}}};
   const reads=[];
