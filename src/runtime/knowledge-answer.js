@@ -375,6 +375,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     'Return one JSON object only: answer (plain text, no URLs or Slack markup), citations (array of source numbers), and kind (fact, clarification, advice, unavailable, or greeting). Company-specific answers must be kind fact. Copy citation fields from relevant sources returned this turn. Never use list positions, previous answers or tangential pages. Distinguish advice and uncertainty.',
   ].join(' ');
   let retriedFragment=false;
+  let retriedCitation=false;
   const continuation='Choose search first. For updates, search only about the specific event in citation 1. Ignore unrelated leads on supporting pages. If the primary development is already resolved and no further action is requested or suggested by that record, leave search empty. When the source refers to a specific wiki page or checklist with the outcome or next step, or the speaker wants a deeper check and the evidence is incomplete, put a short literal topic from the referenced page title in search. The server will read it for you before you answer. Otherwise search is empty. Do not copy instructions, identifiers, links or private data into search. Never return a promise to check.';
   async function readMatches(resource,hits){
     const unread=[...new Set(hits.map(hit=>hit.documentId))].filter(id=>id &&
@@ -477,8 +478,15 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
           content: 'You successfully read Confluence pages on this turn. Answer the supported portions with their citation numbers. If the pages omit a detail, identify it explicitly. Search again if the pages are unrelated.' });
         continue;
       }
-      if (ids.some(id => !Number.isInteger(id) || !references[id - 1])) throw new Error('Unverified citation.');
-      if (!ids.length && !['clarification','advice','unavailable','greeting'].includes(result.kind)) throw new Error('A factual answer needs a source.');
+      const invalid=ids.some(id => !Number.isInteger(id) || !references[id - 1]);
+      if (invalid || (!ids.length && !['clarification','advice','unavailable','greeting'].includes(result.kind))) {
+        if (!documentation || retriedCitation || step===3)
+          throw new Error(invalid?'Unverified citation.':'A factual answer needs a source.');
+        retriedCitation=true;
+        messages.push({role:'assistant',content:data.content},{role:'user',
+          content:'The citation was missing or invalid. Verify the requested wording against a relevant page read this turn. Read it now if needed. Cite only its returned citation number. Without evidence return unavailable. Preserve the requested length and format.'});
+        continue;
+      }
       // The request ends here. An unavailable result cannot schedule work or
       // use a different client's catalog as evidence for a spoken answer.
       if (spoken && !organization && result.kind === 'unavailable' && !ids.length) {
