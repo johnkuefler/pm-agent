@@ -18,7 +18,7 @@ async function teamworkPages(get, path, field, signal) {
   }
 }
 
-async function directory({call, twGet, financial, signal}) {
+async function directory({call, twGet, financial, signal, previous=[]}) {
   const invoke = async (source, name, args) => decode(await call(source, name, args, signal));
   const [clients, agents, wiki, tw] = await Promise.all([
     invoke('fleet','list_clients',{limit:200}), invoke('fleet','list_agents',{limit:200}),
@@ -42,13 +42,18 @@ async function directory({call, twGet, financial, signal}) {
       const r=names.get(norm(a.client));
       if (!r || !safeSlug(a.slug)) return;
       let detail;
-      try { detail=await invoke('fleet','agent_detail',{slug:a.slug}); }
-      catch {
-        signal?.throwIfAborted();
-        // The listing still authenticates the agent and its client when the optional bundle audit fails.
-        r.agents.push({slug:a.slug,project:''});
-        return;
+      // A failed detail request is not evidence that a Teamwork link was
+      // removed. Retry the read, then keep the last complete directory if
+      // this agent has a binding. A successful unlink still takes effect.
+      const bound=a.twTasklistName || previous.find(c=>c.id===r.id)?.agents?.some(v=>v.slug===a.slug && v.project);
+      for(let attempt=0;attempt<2;attempt++){
+        try { detail=await invoke('fleet','agent_detail',{slug:a.slug});break; }
+        catch(error){
+          signal?.throwIfAborted();
+          if(attempt && bound)throw error;
+        }
       }
+      if(!detail){r.agents.push({slug:a.slug,project:''});return;}
       if (detail.slug!==a.slug || detail.client!==r.name) throw new Error('Fleet identity changed');
       const id=String(detail.teamwork?.projectId || '');
       r.agents.push({slug:a.slug,project:id});

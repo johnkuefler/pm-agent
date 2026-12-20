@@ -50,12 +50,16 @@ function describe(row) {
 async function statusFor(db,o) {
   const {rows}=await db.q("SELECT status,connection_id,tool_name,delivery,created_at,origin->>'due_at' AS due FROM "+db.DB_SCHEMA+".jobs "+
     "WHERE origin->>'team'=$1 AND origin->>'requester'=$2 AND origin->>'channel'=$3 AND origin ? 'request_ts' "+
-    "AND created_at>now()-interval '7 days' ORDER BY (status IN ('queued','running')) DESC,created_at DESC LIMIT 6",
+    "AND created_at>now()-interval '7 days' ORDER BY (status IN ('queued','running')) DESC, "+
+    "(status='done' AND delivery->>'state'='delivered') ASC NULLS FIRST,created_at DESC LIMIT 6",
     [o.team,o.requester,o.channel]);
   const tasks=await db.q("SELECT value->>'state' AS state,value->>'delivery' AS delivery,value#>>'{args,due_date}' AS due "+
     "FROM "+db.DB_SCHEMA+".app_state WHERE key LIKE 'collab:spokendraft:%' AND value->>'team'=$1 AND value->>'user'=$2 "+
     "AND (value->>'expires')::bigint>$3 AND value->>'state' IN ('queued','writing','created','verified','uncertain','needs_review','denied') "+
-    "ORDER BY updated_at DESC LIMIT 4",[o.team,o.requester,Date.now()]);
+    "ORDER BY (value->>'state'='verified' AND value->>'delivery'='delivered') ASC NULLS FIRST,updated_at DESC LIMIT 4",[o.team,o.requester,Date.now()]);
+  if((rows.length || tasks.rows.length) && rows.every(r=>r.status==='done' && r.delivery?.state==='delivered') &&
+      tasks.rows.every(t=>t.state==='verified' && t.delivery==='delivered'))
+    return 'I’m caught up on your recent requests. I checked the past week of background work in this DM and your active Zoom requests. All results were delivered.';
   const lines=rows.map(describe);
   for(const t of tasks.rows) {
     const state={queued:'queued for after the call',writing:'in progress',created:'checking the result',verified:'verified'}[t.state] || 'needs review';
