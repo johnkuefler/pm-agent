@@ -55,6 +55,17 @@ async function fixture(t,check=()=>true){
   }
   return {connect,ws,session,member,sessionTokens,inspected,published,send,reset:()=>reset,advance:ms=>now+=ms};
 }
+test('failed video startup clears connecting state without resetting working audio',async t=>{
+  const f=await fixture(t);
+  let unseen=0;
+  f.session.screenSink.unseen=()=>unseen++;
+  f.session.screenSink.publish=async()=>{throw Error('unavailable');};
+  f.send(on);f.send();await delay();f.send(off);await delay();
+  assert.equal(unseen,1);
+  assert.equal(f.session.sharedWindow,undefined);
+  assert.equal(f.reset(),0);
+  assert.deepEqual(f.inspected,[]);
+});
 test('reject forged sockets and replays, ignore cameras, unrelated shares, stale and duplicate frames',async t=>{
   const f=await fixture(t);
   await assert.rejects(f.connect('forged','bad'));

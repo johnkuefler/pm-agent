@@ -246,7 +246,7 @@ function createGptLiveMeetingRelay({
         if(!screenSink.ready())return false;
         if(!provider.publish){
           if(!jpeg)return false;
-          const peer=await connectVideo({apiKey,botId,config:{...startup.session,input:[]},signal});
+          const peer=await connectVideo({apiKey,botId,config:{...startup.session,input:[]},signal,logger});
           // Allow both the caller and queued answer audio to finish before
           // the first video handoff clears playback on the old connection.
           const until=Date.now()+6000;
