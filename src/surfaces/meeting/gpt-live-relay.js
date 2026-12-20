@@ -131,7 +131,12 @@ function createGptLiveMeetingRelay({
     for (const oldSocket of [session?.voiceStandbyWs, session?.voiceClientWs, session?.voiceProviderWs]) {
       if (oldSocket && (oldSocket.readyState === WebSocket.OPEN
         || oldSocket.readyState === WebSocket.CONNECTING)) {
-        try { oldSocket.terminate(); } catch {}
+        // Explicitly retire a superseded tile so it cannot reconnect and
+        // evict the replacement. Provider sockets are owned by this server.
+        try {
+          if(oldSocket===session.voiceProviderWs)oldSocket.terminate();
+          else oldSocket.close(4003,'Meeting connection replaced');
+        } catch {}
       }
     }
 

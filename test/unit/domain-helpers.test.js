@@ -149,6 +149,36 @@ test('meeting avatar carries only the narrow GPT-Live audio bridge', () => {
   assert.doesNotMatch(avatar, /screen.?share|participant_events|webhook\/chat/i);
 });
 
+test('an admitted Zoom tile recovers from repeated outages and stops on revoked access',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sockets=[],elements={retry:{},status:{},avatar:{}};
+  const source=fs.readFileSync(path.join(__dirname,'../../meeting-avatar.html'),'utf8').split('<script>').at(-1).split('</script>')[0];
+  const load=()=>require('node:vm').runInNewContext(source,{
+    document:{getElementById:id=>elements[id]},location:{hash:'#token=test',search:'',host:'local'},
+    URLSearchParams,setTimeout,clearTimeout,WebSocket:class{constructor(){sockets.push(this);}close(){}},
+    createMeetingPortrait:()=>({silence(){},configure(){},setState(){}})
+  });
+  const standby=()=>sockets.at(-1).onmessage({data:JSON.stringify({type:'nora.session',standby:true})});
+  load();standby();
+  for(const seconds of [1,2,4,8,16,30,30]){
+    const count=sockets.length;
+    sockets.at(-1).onclose({code:1011});
+    t.mock.timers.tick(seconds*1000-1);
+    assert.equal(sockets.length,count);
+    t.mock.timers.tick(1);
+    assert.equal(sockets.length,count+1);
+  }
+  standby();
+  assert.match(elements.status.textContent,/Voice muted/);
+  for(const code of [4003,4002,4001]){
+    load();standby();
+    const count=sockets.length;
+    sockets.at(-1).onclose({code});
+    t.mock.timers.tick(60000);
+    assert.equal(sockets.length,count);
+  }
+});
+
 test('the request-driven prompt preserves Nora concise PM voice', () => {
   const prompt = helpers.buildSystemPrompt({ channel: 'C1', requester: { name: 'John' } }, { conversationText: 'Where are we on launch QA?' });
   assert.match(prompt, /casual, warm, quick/i);
