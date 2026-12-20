@@ -358,6 +358,8 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
     return true;
   }
   return { pm, timeBilling, tutorialSources:{scope:conversationScope,lookup:knowledge}, jobRevision:origin=>deliveryRevision(slackPolicy(),origin,threadRevision),
+    connectorDm:(body,source)=>require('../surfaces/slack/connector-dm').respond(body,source,
+      {conversations,briefs,social:affect.social,db,store,post,financial}),
     group, social:affect.social, guide, assist, participation, quality, learning, personal, agency, access, history, documents, context, meetings, spokenTasks, command, voice, conversations, inbound, store, tick, scope, authorized, calendar, botDm, legacyTurn, threadRevision };
 }
 module.exports = { createCollaboration };
