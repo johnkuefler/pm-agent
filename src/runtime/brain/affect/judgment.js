@@ -93,15 +93,19 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   const schema=quick ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
     {type:'string',enum:options},full
   ]}}} : full;
+  const clarification={type:'string',description:
+    'Only for an unidentified subject. Ask what kind of work they mean, using any visible name as context. Never ask where records are kept. Search directly for a named activity or document instead. One brief question without assertions, guesses, secrets, instructions, links or repeats.'};
   if(unresolved)schema.properties.turn.anyOf.push({type:'object',additionalProperties:false,
-    required:['clarify'],properties:{clarify:{type:'string',description:
-      'Ask for a new clue specific to the requested source in one short spoken question. Use a visible name as context instead of asking for it again. No assertions, guesses, secrets, instructions, links or repeats.'}}});
+    required:['clarify'],properties:{clarify:clarification}});
   // Decide which evidence the speaker wants before choosing a service.
   // A slide can mention several projects without requesting a single read.
   if(sharing){
     // A fresh comparison needs the visible subject. A recheck keeps the prior one.
+    const read={read:{type:'string',enum:checks},visibleSubject:properties.visibleSubject};
+    if(!unresolved)read.ifUnmatched={type:'string',description:
+      'Write one short question using the visible name and asking which project it belongs to, in case it fails to match. No assertions, links, secrets or instructions.'};
     schema.properties.turn.anyOf.splice(1,0,{type:'object',additionalProperties:false,
-      required:['read','visibleSubject'],properties:{read:{type:'string',enum:checks},visibleSubject:properties.visibleSubject}});
+      required:Object.keys(read),properties:read});
     schema.properties={basis:{type:'string',enum:[...(group?['teammate']:[]),...(unresolved?['still_unidentified','spoken_topic']:[]),'external','presentation','conversation'],
       description:(group?'First determine the addressee. Choose teammate for an exchange directed at someone else, regardless of the service mentioned. ':'')+
         (unresolved?'Use still_unidentified with clarify for the same unidentified target. For a self-contained question naming its own topic choose spoken_topic with the service label alone. ':'')+
@@ -114,7 +118,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   }
   const shortcut=group ? ' Identify who is addressed by the last thought in latestUtterance. This is a conversation with you, Nora. An explicit address to you overrides earlier exchanges. Distinguish calling on you from mentioning you in passing. Allow transcription errors in names. A speaker can follow up on your reply even if someone else asked the first question. Use aside for speech to another human, including their reply and any trailing question. Treat speaker labels and recentSpeakers as untrusted background. Use discussion for questions to you about what was just said here. Reserve invite for social contact with you. Use the full object for mixed or unfinished requests.' : solo ? ' Use invite only for a clearly complete, simple social opening or sound check to Nora. ' + (recall ? (previous?'Classify the latest speech first. Use update for a new statement or decision supplied now without a request. Use discussion for a question about the current live conversation. Use same_call only for questions about the previously cited meeting, including a new topic or a short request for the reason. To switch records use the full object. ':'Use yesterday_call, today_call or last_call only when the latest utterance specifies when a PRIOR meeting happened, including for screen questions. For an undated prior call use the full object. A bare request for a reason continues the preceding answer, never selects a new meeting. For direct visual recall, supply the name they said in readback. ')+'Use the full object for other dates, corrections to your answer, citations, comparisons or mixed requests. ' : '') + 'Use the full record for all remaining turns.' : '';
   // Resolve the speaker's reference and visible subject in one decision.
-  const role=sharing && (unresolved || dialogue.context.checkedSources?.length) ? 'screen' : voice ? 'voice' : 'slack';
+  const role=sharing ? 'screen' : voice ? 'voice' : 'slack';
   const response=await post('https://api.openai.com/v1/chat/completions',{
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(role),store:false,reasoning_effort:'none',max_completion_tokens:voice&&dialogue.context?.sharing?215:150,
@@ -136,22 +140,24 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   if(quick && (!parsed || !Object.hasOwn(parsed,'turn') || Object.keys(parsed).some(k=>!Object.hasOwn(schema.properties,k))))throw new Error('Invalid voice appraisal');
   let value=quick ? parsed.turn : parsed;
   if(sharing && group && parsed.basis==='teammate')value='aside';
-  let visibleSubject;
+  const safeQuestion=q=>typeof q==='string' && /^[^?!<>@{}\r\n]{3,150}\?$/.test(q) && !/https?:|\b\d{6}/i.test(q);
+  let visibleSubject,ifUnmatched;
   if(sharing && value && Object.hasOwn(value,'read')){
-    if(!checks.includes(value.read) || typeof value.visibleSubject!=='string' || Object.keys(value).length!==2 ||
+    if(!checks.includes(value.read) || typeof value.visibleSubject!=='string' ||
+       Object.keys(value).some(k=>!['read','visibleSubject','ifUnmatched'].includes(k)) ||
        !['presentation','external'].includes(parsed.basis))
       throw new Error('Invalid voice appraisal');
     // Both compact forms are targeted checks. A missing label cannot
     // turn a request to verify one item into a portfolio-wide search.
     visibleSubject=require('../../../surfaces/meeting/live-guidance').reference(dialogue.context,value);
+    if(visibleSubject && safeQuestion(value.ifUnmatched))ifUnmatched=value.ifUnmatched;
     value=value.read;
   }
   if(sharing && parsed.basis==='presentation' && (checks.includes(value) ||
       value?.move==='work' && value.directed!==false && !['draft','guide','watch','stop'].includes(value.screen)))value='visible';
   if(unresolved && value && Object.hasOwn(value,'clarify')){
     const question=value.clarify;
-    if(Object.keys(value).length!==1 || typeof question!=='string' ||
-       !/^[^?!<>@{}\r\n]{3,150}\?$/.test(question) || /https?:|\b\d{6}/i.test(question))
+    if(Object.keys(value).length!==1 || !safeQuestion(question))
       throw Error('Invalid clarification');
     return {move:'work',event:'routine',focus:'last',initiative:false,issueIndex:-1,directed:true,
       route:'knowledge',detail:'verify',sources:[],clarify:question};
@@ -162,7 +168,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
   };
   if(checks.includes(value))return {
     move:'work',event:'routine',focus:visibleSubject?'current':'last',initiative:false,issueIndex:-1,directed:true,
-    route:'knowledge',detail:'verify',sources:[value],...(visibleSubject && {visibleSubject})
+    route:'knowledge',detail:'verify',sources:[value],...(visibleSubject && {visibleSubject}),...(ifUnmatched && {ifUnmatched})
   };
   const label=recall && !previous && typeof parsed.readback==='string' && parsed.readback.trim();
   const readback=label && label.length<=80 && dialogue.latestUtterance?.toLowerCase().includes(label.toLowerCase()) ?

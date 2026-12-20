@@ -97,7 +97,9 @@ test('the appraiser can clarify an unresolved subject or accept a newly identifi
     dialogue:{group:true,context:{sharing:true,view:'Page proof',unresolved},recentIssues:[]},
     post:async(url,options)=>{
       const body=JSON.parse(options.body);
-      assert.equal(body.model,require('../../src/runtime/models').model(unresolved?'screen':'voice'));
+      assert.equal(body.model,require('../../src/runtime/models').model('screen'));
+      const read=body.response_format.json_schema.schema.properties.turn.anyOf.find(t=>t.properties?.read);
+      assert.equal(read.required.includes('ifUnmatched'),!unresolved);
       return reply({basis:turn.clarify?'still_unidentified':'external',turn});
     }});
   const clarify='Which page should I check?';
@@ -135,6 +137,13 @@ test('a new screen comparison preserves the subject without inheriting a prior q
   assert.deepEqual(result.sources,['teamwork']);
   assert.equal(result.focus,'current');
   assert.equal(result.visibleSubject,'Test plan');
+  const {reference}=require('../../src/surfaces/meeting/live-guidance');
+  assert.equal(reference({view:'A. (B)   approved'},{visibleSubject:'A. (B) approved'}),'A. (B)   approved');
+  assert.equal(reference({view:'Ax (B)   approved'},{visibleSubject:'A. (B) approved'}),undefined);
+  const ifUnmatched='Which project contains Test plan?';
+  assert.equal((await run({...turn,ifUnmatched})).ifUnmatched,ifUnmatched);
+  assert.equal((await run({...turn,ifUnmatched,visibleSubject:'Invisible'})).ifUnmatched,undefined);
+  assert.equal((await run({...turn,ifUnmatched:'See https://invalid?'})).ifUnmatched,undefined);
   assert.equal(result.detail,'verify');
   for(const visibleSubject of ['','Unrelated']){
     const followup=await run({read:'github',visibleSubject});

@@ -443,6 +443,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
         : clarifyTopic ? {text:'Is there a client, project, or topic you want an update on?',sources:[]}
         : resolved.ambiguous ? { text: 'Which client did you mean?', sources: [] }
         : await answer({ question: resolved.question, history:relevant, scopeNow, signal, spoken: true, roundup,route,decision,
+          ...(subject && !financial(subject) && decision?.ifUnmatched && !financial(decision.ifUnmatched) &&
+            {unmatchedQuestion:decision.ifUnmatched}),
           ...(candidate?.historyDraft && {historyDraft:candidate.historyDraft}),
           ...(organization && {appraisal:require('../../runtime/brain/social/policy').plan(decision)}) });
       if (signal.aborted || !current() || !allowed()) return;
