@@ -37,6 +37,7 @@ async function respond(body,source,{conversations,briefs,social,db,store,post,fi
   if(financial(e.text))return post(origin,'Please ask me directly in Slack so I can check access for that request.');
   const history=await conversations.routingHistory(e,source,[],0,0);
   const decision=await routing.classify(e,source,social,e.text,{},history);
+  if(decision?.quiet)return 'quiet';
   if(decision?.route==='commitments'){
     const status=await require('./assignments').statusFor(db,{...origin,requester:e.user});
     return post(origin,status);

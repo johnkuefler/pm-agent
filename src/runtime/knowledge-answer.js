@@ -237,7 +237,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       (note || scope.catalog[p.resource]?.organization===true ||
         /\b(?:employee|staff|new hires?|team members?|people operations|company handbook|onboarding guide|it support|help desk)\b/i.test(p.title));
   }
-  if(!roundup && !crossSource && !note && !onboarding && !priorIds.length && !fixedPages.length)
+  if(!matches.size && !roundup && !crossSource && !note && !onboarding && !priorIds.length && !fixedPages.length)
     pages=require('./brain/evidence-excerpt').focusDocuments(pages,question);
   if (roundup) {
     const prior=priorIds.map(([id,doc])=>pages.find(page=>page.resource===id && page.documentId===doc)).filter(Boolean);
@@ -311,6 +311,8 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     return {question:turn.question,sources:turn.sources};
   }) : [];
   const availableCatalog = roundup || note ? catalog.filter(item => pages.some(page => page.resource === item.resource)) : catalog;
+  const documentation=!spoken && !note && !localOnly && !roundup &&
+    (organization || wantsConfluence || sourcedTypes.has('confluence'));
   if(wantsWiki && needsTools && availableCatalog.length===1 && !recentPages.length){
     const entry=availableCatalog[0];
     const ids=internalContext?.wikiPages?.(scope,entry.resource)?.filter(id=>!financial(id));
@@ -343,6 +345,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       'For a readiness question give a practical test in human terms. Never speculate about dates or approvals.'
   ].filter(Boolean).join(' ') : [
     (onboarding || spoken) ? 'For questions about joining the team, never assume a transition is final or a plan is complete. No personal assignments, schedules or software inventory from past hires. If no specific contact or plan is documented, make the gap clear. Give ONE doable suggestion such as a short message they can use. Two short sentences. No closing question.' : '',
+    documentation ? 'For agency guidance prefer the actual procedure over a past client example. If a promising guide is listed but unread, open it now using its documentId or search for it. Never describe your search. Give a practical next step when asked for advice, separate from documented requirements. Acknowledge a concern briefly and kindly.' : '',
     !roundup && !localOnly ? 'Check who does what for whom. When describing a client process, never substitute instructions for reviewing an automated agent. Scope the answer to the exact documented workflow and cite it. Ignore irrelevant records.' : '',
     onboarding ? 'Be a welcoming teammate. When no current guidance is available, avoid speculation about what exists in the company. Never narrate a search or name software. Offer one short message the person could send, without inventing a start date, manager or team. No more than 45 words.' : '',
     roundup ? 'Answer in at most two short spoken sentences. The subject is the development in recentPages citation 1. For follow-ups check that same development. For a new update do not repeat the previous answer. Cite 1 and give the concrete outcome, plus a useful next step if documented. Supporting pages are background only: ignore every unrelated topic even for the same client. Never report your process, offer a lookup, read URLs or discuss the number of available records.' : '',
@@ -394,12 +397,16 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       return post(...args);
     }
   }
+  const toolRounds=organization ? (documentation && !onboarding ? 2 : 1) : 3;
   for (let step = 0; step < 4; step++) {
     check();
     const maySearch=expand && step===0;
+    const tools=!note && !(onboarding && indexed.length && !wantsConfluence) &&
+      step<toolRounds && catalog.length && needsTools && !control?.cooldown()
+      ? organization && step ? [READ] : [READ,SEARCH] : undefined;
     const { data } = await infer('https://api.anthropic.com/v1/messages', {
-      ...require('./models').claude(!note && !focused && !wantsWiki && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation'), max_tokens: spoken ? 380 : 650, system:maySearch?system+' '+continuation:system, messages, output_config: { format:maySearch?searchFormat:responseFormat },
-      ...(!note && !(onboarding && indexed.length && !wantsConfluence) && step < (organization ? 1 : 3) && catalog.length && needsTools && !control?.cooldown() ? { tools: [READ, SEARCH] } : {}),
+      ...require('./models').claude(!documentation && !note && !focused && !wantsWiki && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation'), max_tokens: spoken ? 380 : 650, system:maySearch?system+' '+continuation:system, messages, output_config: { format:maySearch?searchFormat:responseFormat },
+      ...(tools && {tools}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();
     const calls = data.content.filter(b => b.type === 'tool_use');
@@ -512,7 +519,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
     messages.push({ role: 'assistant', content: data.content });
     const results = [];
     const requests=calls.slice(0,4).map(({name,input})=>{
-      if (!input || !availableCatalog.some(item=>item.resource===input.resource)) return;
+      if (!input || !tools?.some(t=>t.name===name) || !availableCatalog.some(item=>item.resource===input.resource)) return;
       if (name===SEARCH.name && input.search) return {resource:input.resource,search:input.search};
       if (name===READ.name && input.documentId) return {resource:input.resource,documentId:input.documentId};
     });

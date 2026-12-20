@@ -11,6 +11,29 @@ const {registryKey}=require('../../src/runtime/brain/agency-brief');
 const {keyFor}=require('../../src/runtime/collaboration-store');
 const financial=t=>/restricted/i.test(t);
 const logger={info(){},warn(){}};
+
+test('a Slack process question can open a guide beyond the first three historical search hits',async()=>{
+  const scope={revision:'r',resources:['docs'],catalog:{docs:{type:'confluence',title:'Agency',entireSite:true}}};
+  const reads=[];
+  const out=await answerKnowledge({question:'Any advice before my first review?',scopeNow:()=>scope,financial,
+    appraisal:{organization:true,route:'knowledge',sources:['confluence'],detail:'advice'},
+    lookup:async(_,args)=>{
+      if(args.search)return ['a','b','c','guide'].map(documentId=>({documentId}));
+      reads.push(args.documentId);
+      return {resource:'docs',source:'confluence',title:args.documentId,documentId:args.documentId,
+        content:args.documentId==='guide'?'Share the agenda.':'Historic client example.'};
+    },
+    post:async(_,req)=>{
+      const round=req.messages.length;
+      if(round===3)assert.deepEqual(req.tools.map(t=>t.name),['knowledge_read']);
+      const block=round===1?{type:'tool_use',id:'1',name:'knowledge_search',input:{resource:'docs',search:'review'}}:
+        round===3?{type:'tool_use',id:'2',name:'knowledge_read',input:{resource:'docs',documentId:'guide'}}:
+        {type:'text',text:JSON.stringify({kind:'fact',answer:'Share the agenda.',citations:[4]})};
+      return {data:{content:[block]}};
+    }});
+  assert.deepEqual(reads,['a','b','c','guide']);
+  assert.equal(out.sources[0].documentId,'guide');
+});
 const record={type:'wiki',transport:'mcp',vault:'maple',title:'Maple',link:'https://example.org/{path}'};
 const scope={revision:'1',resources:['one'],catalog:{one:record,other:{...record,vault:'other'}}};
 const site={type:'confluence',transport:'mcp',cloudId:'sample',entireSite:true,link:'https://example.org/{pageId}'};
