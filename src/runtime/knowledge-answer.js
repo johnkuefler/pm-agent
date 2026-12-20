@@ -320,8 +320,8 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
   }
   const focused=roundup && pages.length>1;
   const messages = [{ role: 'user', content: JSON.stringify({ ...(groupSpeaker && {groupSpeaker}), ...(note && {requesterContext:note}), priorConversation:roundup?priorConversation.slice(-1):priorConversation,
-    catalog:availableCatalog,question,recentPages:focused?recentPages.slice(0,1):recentPages,
-    ...(focused && {supportingPages:recentPages.slice(1)}) }) }];
+    catalog:availableCatalog,recentPages:focused?recentPages.slice(0,1):recentPages,
+    ...(focused && {supportingPages:recentPages.slice(1)}),question }) }];
   const checkSubject=spoken && !organization && !roundup && (unresolved || (dependent && !priorSources?.length));
   const responseFormat=checkSubject ? {...format,schema:{...format.schema,
     properties:{subject:{type:'string',enum:['matched','ambiguous','unsupported']},...format.schema.properties},
@@ -345,7 +345,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       'For a readiness question give a practical test in human terms. Never speculate about dates or approvals.'
   ].filter(Boolean).join(' ') : [
     (onboarding || spoken) ? 'For questions about joining the team, never assume a transition is final or a plan is complete. No personal assignments, schedules or software inventory from past hires. If no specific contact or plan is documented, make the gap clear. Give ONE doable suggestion such as a short message they can use. Two short sentences. No closing question.' : '',
-    documentation ? 'For agency guidance use the actual procedure without requiring a client name. A past client example cannot establish the procedure. If a promising guide is listed but unread, open it now using its documentId or search for it. Never describe your search. Give a practical next step when asked for advice, separate from documented requirements. Acknowledge a concern briefly and kindly.' : '',
+    documentation ? 'Use the procedure without requiring a client name. A past client example cannot establish the procedure. Open promising unread guides. Never describe your search. Adapt examples to the requested voice and length instead of reciting the template. For advice, acknowledge concerns briefly and distinguish your suggestion from requirements.' : '',
     !roundup && !localOnly ? 'Check who does what for whom. When describing a client process, never substitute instructions for reviewing an automated agent. Scope the answer to the exact documented workflow and cite it. Ignore irrelevant records.' : '',
     onboarding ? 'Be a welcoming teammate. When no current guidance is available, avoid speculation about what exists in the company. Never narrate a search or name software. Offer one short message the person could send, without inventing a start date, manager or team. No more than 45 words.' : '',
     roundup ? 'Answer in at most two short spoken sentences. The subject is the development in recentPages citation 1. For follow-ups check that same development. For a new update do not repeat the previous answer. Cite 1 and give the concrete outcome, plus a useful next step if documented. Supporting pages are background only: ignore every unrelated topic even for the same client. Never report your process, offer a lookup, read URLs or discuss the number of available records.' : '',
@@ -566,6 +566,8 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       check();
       results.push({ type: 'tool_result', tool_use_id: call.id, content: JSON.stringify(value) });
     }
+    if(documentation)results.push({type:'text',text:JSON.stringify({question,
+      reminder:'Answer this request in its requested format. Use the records for facts only. Cite separately.'})});
     messages.push({ role: 'user', content: results });
   }
   throw new Error('No verified answer within the lookup budget.');

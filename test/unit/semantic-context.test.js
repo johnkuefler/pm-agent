@@ -44,6 +44,11 @@ test('a Slack process question can open a guide beyond the first three historica
     post:async(_,req)=>{
       const round=req.messages.length;
       if(round===3)assert.deepEqual(req.tools.map(t=>t.name),['knowledge_read']);
+      if(round>1){
+        const blocks=req.messages.at(-1).content;
+        assert.equal(blocks[0].type,'tool_result');
+        assert.equal(JSON.parse(blocks.at(-1).text).question,'Any advice before my first review?');
+      }
       const block=round===1?{type:'tool_use',id:'1',name:'knowledge_search',input:{resource:'docs',search:'review'}}:
         round===3?{type:'tool_use',id:'2',name:'knowledge_read',input:{resource:'docs',documentId:'guide'}}:
         {type:'text',text:JSON.stringify({kind:'fact',answer:'Share the agenda.',citations:[4]})};
