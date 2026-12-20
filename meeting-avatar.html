@@ -103,6 +103,7 @@
     let playbackEnd = 0;
     let lastSource, finishSpeech;
     let reconnectAttempt = 0;
+    let sessionAccepted = false;
     let muted = true;
     let captureStream, activeAttempt, reconnectTimer;
     const retry = document.getElementById('retry');
@@ -254,8 +255,13 @@
         socket.onclose = null;
         socket.close();
         retry.hidden = false;
-        setStatus(message);
-        if (again && reconnectAttempt < 3) reconnectTimer = setTimeout(connect, 1000 * 2 ** reconnectAttempt++);
+        // An unattended Zoom participant has nobody to click Retry. Only
+        // persist through outages once the server has admitted this tile.
+        if (again && (sessionAccepted || reconnectAttempt < 3)) {
+          const seconds = Math.min(30, 2 ** Math.min(reconnectAttempt++, 5));
+          setStatus('Voice disconnected. Reconnecting in ' + seconds + 's.');
+          reconnectTimer = setTimeout(connect, seconds * 1000);
+        } else setStatus(message);
       }
       attempt.timer = setTimeout(() => failed('Voice setup timed out. Check meeting audio and retry.'), 12000);
       socket.onmessage = event => {
@@ -263,6 +269,7 @@
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
         if (message.type === 'nora.session') {
+          sessionAccepted = true;
           portrait.configure(message);
           if (message.standby) {
             attempt.standby = true;
@@ -298,7 +305,8 @@
           connect();
           return;
         }
-        failed('Voice disconnected. Retry the connection.', event.code !== 4003);
+        const unavailable = event.code === 4002 || event.code === 4003 || (event.code === 4001 && sessionAccepted);
+        failed('Voice disconnected. Retry the connection.', !unavailable);
       };
       socket.onerror = () => failed('Voice connection failed. Check the network and retry.');
     }
