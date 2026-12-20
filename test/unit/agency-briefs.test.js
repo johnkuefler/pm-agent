@@ -67,6 +67,15 @@ test('a scheduled brief keeps safe task lines, reads beyond rejected wiki pages,
   assert.deepEqual((await briefs.read('store')).sections.map(s=>s.type),['teamwork']);
 });
 
+test('GitHub freshness uses the same Central calendar day as the question after UTC midnight',async()=>{
+  const {summarize}=require('../../src/runtime/brain/agency-summary');
+  const row={type:'github',title:'Checkout',at:Date.parse('2026-12-20T00:50:00Z'),text:'Checkout merged to dev.'};
+  await summarize('Checkout',[row],()=>false,undefined,'What changed?',async(_,body)=>{
+    assert.equal(JSON.parse(body.messages[0].content).evidence[0].asOf,'2026-12-19');
+    return {data:{content:[{type:'text',text:JSON.stringify({text:row.text,refs:[1]})}]}};
+  });
+});
+
 test('a scheduled Fleet snapshot cannot borrow counts from an older run, while explicit history remains available',async()=>{
   const {summarize}=require('../../src/runtime/brain/agency-summary');
   const finished='2026-10-09T14:14:26Z';

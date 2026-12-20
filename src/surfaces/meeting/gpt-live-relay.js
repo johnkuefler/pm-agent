@@ -666,7 +666,9 @@ function createGptLiveMeetingRelay({
     const release = () => {
       if(session.screenSink===screenSink){
         delete session.screenSink;
-        session.sharedWindow?.stop();
+        // Zoom sends a single start event. Before a sink takes a frame the
+        // share still belongs to Zoom, with its own expiry and audience checks.
+        if(!session.sharedWindow?.awaitingSink)session.sharedWindow?.stop();
       }
       floor.finish();
       if (session.flushPlaybackCaptions === captions.flush) delete session.flushPlaybackCaptions;

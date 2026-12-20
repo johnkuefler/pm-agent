@@ -148,4 +148,9 @@ test('an actual relay socket switches audio once and retires native media on sto
   back.send(JSON.stringify({type:'session.input_audio.append',audio:Buffer.alloc(4800,22).toString('base64')}));
   await new Promise(resolve=>setTimeout(resolve,40));
   assert.equal(session.returningFromVideo,undefined);
+  let stopped=false;
+  session.sharedWindow={awaitingSink:true,stop(){stopped=true;}};
+  const disconnected=once(back,'close');
+  voice.close();await disconnected;
+  assert.equal(stopped,false);
 });
