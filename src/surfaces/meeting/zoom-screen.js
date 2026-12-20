@@ -110,7 +110,8 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
         active=null;
         latest=null;
         if(!shown && session.discussionAudience===audience && session.screenSink?.ready() &&
-            (reason==='off' || reason==='expired' || reason==='decoder timeout'))
+            (reason==='off' || reason==='expired' || reason==='decoder timeout' || reason==='decoder failed' ||
+              reason==='publish' && session.screenSink===sink))
           session.screenSink.unseen?.();
         // Stop frames and invalidate observations immediately. Only a normal
         // presenter stop may finish speech already playing on the video peer.
@@ -133,10 +134,10 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
         const bytes=Buffer.from(buffer,'base64');
         if(event===HD){
           if(!decode){
-            const timeout=setTimeout(()=>{if(!decoded && !signal.aborted){log('decoder timeout');stop();}},20000);
+            const timeout=setTimeout(()=>{if(!decoded && !signal.aborted)stop('decoder timeout');},20000);
             timeout.unref();
             signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
-            decode=shareDecoder({signal,frame:present,failed(){log('decoder failed');stop();}});
+            decode=shareDecoder({signal,frame:present,failed(){stop('decoder failed');}});
           }
           return decode(bytes);
         }

@@ -16,18 +16,23 @@ test('RTP depacketization strips extension, CSRC and padding and ignores other p
   assert.equal(payload(p.subarray(0,18)),undefined);
   p[1]=102;assert.equal(payload(p),undefined);
 });
-function negotiation(sdp){
+function negotiation(sdp,failures=[]){
   const controller=new AbortController(),worker=new EventEmitter(),sent=[];
   let body;
+  const attempts=[];
   worker.connected=true;
   worker.send=m=>sent.push(m);
   worker.disconnect=()=>{worker.connected=false;worker.exitCode=0;};
   const start=connectVideo({apiKey:'test-secret',botId:'bot',signal:controller.signal,
     config:{model:'gpt-live-1.2',store:false,audio:{format:{type:'audio/pcm'},output:{voice:'gleam'}},instructions:'Nora.'},
-    post:async(_,opts)=>{body=JSON.parse(opts.body);return {ok:true,json:async()=>({transport:{sdp}})};},
+    post:async(_,opts)=>{
+      body=JSON.parse(opts.body);
+      attempts.push(opts);
+      return failures.shift()||{ok:true,json:async()=>({transport:{sdp}})};
+    },
     spawn:(_,args,options)=>{assert.ok(!options.env.OPENAI_API_KEY);return worker;}});
   worker.emit('message',{offer:'offer'});
-  return {start,controller,worker,sent,body};
+  return {start,controller,worker,sent,body,attempts};
 }
 const media='m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=rtpmap:102 H264/90000\r\na=recvonly\r\n';
 test('negotiation uses WebRTC media for pixels and audio, with one channel for controls',async()=>{
@@ -56,6 +61,30 @@ test('negotiation uses WebRTC media for pixels and audio, with one channel for c
   assert.equal(await late,false);
   assert.equal(worker.connected,false);
   assert.doesNotMatch(JSON.stringify(sent),/test-secret/);
+});
+test('a temporary rejection retries the same offer once under the original deadline',async()=>{
+  const f=negotiation(media,[new Response(null,{status:503})]);
+  const sent=new Promise(resolve=>{f.worker.send=resolve;});
+  assert.deepEqual(await sent,{answer:media});
+  f.worker.emit('message',{ready:true});
+  (await f.start).close();
+  assert.equal(f.attempts.length,2);
+  assert.equal(f.attempts[0].signal,f.attempts[1].signal);
+  assert.equal(f.attempts[0].body,f.attempts[1].body);
+});
+test('video retry stops on abort, permanent failure or a second transient rejection',async()=>{
+  const aborted=negotiation(media,[new Response(null,{status:429,headers:{'retry-after':'60'}})]);
+  await new Promise(resolve=>setImmediate(resolve));
+  aborted.controller.abort();
+  await assert.rejects(aborted.start);
+  assert.equal(aborted.attempts.length,1);
+  for(const statuses of [[401],[503,503]]){
+    const f=negotiation(media,statuses.map(status=>new Response(null,{status})));
+    await assert.rejects(f.start);
+    assert.equal(f.attempts.length,statuses.length);
+    assert.equal(f.worker.connected,false);
+    assert.deepEqual(f.sent,[]);
+  }
 });
 test('session startup rejects missing video, unsupported codecs, cancellation and worker failure',async()=>{
   for(const sdp of [media.replace('video 9','video 0'),media.replace('H264','VP8'),media.replace('opus','other')]){
