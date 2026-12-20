@@ -95,6 +95,25 @@ test('an early delegation cannot turn a teammate aside into a project lookup or 
   assert.equal(bridge.waitingForLine(),false);
   bridge.cancel();
 });
+test('a project miss can clarify a current screen but cannot borrow another share or make a second lookup',async()=>{
+  for(const replaced of [true,false]){
+    let screen={view:'Moss'},receipt,reads=0;
+    const sent=[],decision={route:'knowledge',sources:['teamwork']};
+    const bridge=voiceLookup({bot:'b',available:()=>true,scopeNow:()=>({revision:1,resources:[],catalog:{}}),screen:()=>screen,
+      appraisal:()=>decision,store:{update:async(k,fn)=>{receipt=fn(receipt);return {changed:true};}},
+      send:m=>sent.push(m),logger:{},answer:async()=>{
+        reads++;
+        if(replaced)screen={view:'Other'};
+        return {text:'Which project?',needsProject:true,sources:[]};
+      }});
+    bridge.hear({type:'session.input_transcript.delta',delta:'Compare this to Teamwork',start_ms:0,end_ms:50});
+    await bridge.delegate({delegation:{target:'client',id:'a'}});
+    assert.equal(reads,1);
+    assert.equal(sent.some(m=>m.content.includes('visible name')),!replaced);
+    assert.doesNotMatch(JSON.stringify(receipt),/Moss|Other/);
+    bridge.cancel();
+  }
+});
 test('visual read carries only a grounded subject, rechecks audience and drops a superseded answer',async()=>{
   for(const change of ['none','window','audience']){
     const desired={view:'Review list: Bridge repair'},decision={route:'knowledge',visibleSubject:'Bridge repair',sources:['teamwork']};
