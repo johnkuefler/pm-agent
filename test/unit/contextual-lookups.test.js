@@ -6,6 +6,26 @@ const {answerKnowledge}=require('../../src/runtime/knowledge-answer');
 const {createMeetingAppraisal}=require('../../src/runtime/brain/meeting-appraisal');
 const {setTimeout:delay}=require('node:timers/promises');
 
+test('an audio tail after the last caption can finish the same directed question only once',async()=>{
+  for(const mode of ['tail','fresh','changed','aside','delivered']){
+    const reads=[];
+    const decision={move:mode==='aside'?'pause':'work',directed:true,focus:'current',route:'knowledge',detail:'verify',sources:['teamwork']};
+    const question='Can you compare this with Teamwork?';
+    const bridge=voiceLookup({bot:'qa',scopeNow:()=>({revision:1}),available:()=>true,logger:{},send(){},
+      appraisal:()=>decision,store:{update:async()=>({changed:true})},references:async()=>{},
+      answer:async({question})=>{reads.push(question);return {text:'Checked',sources:[]};}});
+    bridge.hear({type:'session.input_transcript.delta',delta:question,start_ms:0,end_ms:1500});
+    if(mode==='delivered')await bridge.delegate({delegation:{id:'before',target:'client'}});
+    bridge.resume(mode==='fresh');
+    await bridge.delegate({delegation:{id:'stale',target:'client'}});
+    assert.equal(reads.length,mode==='delivered'?1:0);
+    bridge.classified(decision,mode==='changed'?'A different question':question);
+    await delay(12);
+    assert.equal(reads.length,['tail','delivered'].includes(mode)?1:0,mode);
+    bridge.cancel();
+  }
+});
+
 test('a self-contained repeat gets fresh evidence, a dependent question keeps its subject',async()=>{
   const history=['earlier summary',{question:'What does Oak make?',answer:'Earlier reply',sources:[['wiki','index.md']]}];
   for (const focus of ['current','last']){
