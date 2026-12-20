@@ -89,7 +89,8 @@ function zoomScreens({server,sessions,sessionTokens,describe,now=Date.now,env=pr
          Math.abs(now()-at)>15000){log('unavailable');return;}
       const controller=new AbortController(),{signal}=controller;
       let busy=false,previous,last=now(),sink,shown=false,decode,format,lastSample=-Infinity;
-      const share={person,start:at,latest:-Infinity,put,valid,stop,visibility:'connecting'};
+      const share={person,start:at,latest:-Infinity,put,valid,stop,visibility:'connecting',
+        get awaitingSink(){return !sink;}};
       active=session.sharedWindow=share;
       let decoded=false,describing=false,latest;
       if(session.screenSink?.ready())session.screenSink.starting?.();

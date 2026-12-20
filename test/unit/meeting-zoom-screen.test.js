@@ -55,6 +55,23 @@ async function fixture(t,check=()=>true){
   }
   return {connect,ws,session,member,sessionTokens,inspected,published,send,reset:()=>reset,advance:ms=>now+=ms};
 }
+test('a Zoom start can outlive an unbound voice connection, but a published screen cannot switch peers',async t=>{
+  const f=await fixture(t);
+  f.send(on);await delay();
+  const share=f.session.sharedWindow,sink=f.session.screenSink;
+  delete f.session.screenSink;
+  f.send();await delay();
+  assert.equal(share.awaitingSink,true);
+  assert.deepEqual(f.published,[]);
+  f.session.screenSink={...sink};
+  f.send();await delay();
+  assert.equal(share.awaitingSink,false);
+  assert.deepEqual(f.published,[png]);
+  f.session.screenSink=sink;
+  assert.equal(share.valid(),false);
+  f.send();await delay();
+  assert.equal(f.session.sharedWindow,undefined);
+});
 test('failed video startup clears connecting state without resetting working audio',async t=>{
   const f=await fixture(t);
   let unseen=0;

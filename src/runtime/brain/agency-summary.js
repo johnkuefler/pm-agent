@@ -64,7 +64,10 @@ async function summarize(name, sections, financial, signal, question, post=axios
     // not fill in an absent summary for the current snapshot.
     const latest=!question && s.type==='fleet' ? s.text.split('\n',1)[0] : '';
     const runDate=latest.split(' | ',1)[0];
-    const recorded=runDate && Number.isFinite(Date.parse(runDate)) ? runDate : s.updated||new Date(s.at).toISOString();
+    // GitHub's check time is not the event date. Use the same local day as
+    // the question so late afternoon activity cannot look like tomorrow.
+    const recorded=s.type==='github' ? require('../../lib/scheduling').agencyCalendar(new Date(s.at)).today :
+      runDate && Number.isFinite(Date.parse(runDate)) ? runDate : s.updated||new Date(s.at).toISOString();
     return {ref:i+1,source:s.type,title:s.title,...(s.previouslyCited===true && {previouslyCited:true}),
       ...(s.type==='meeting' && s.attendanceVerified===true && {attendanceVerified:true}),...(latest?{recorded}:{asOf:s.meetingDay||recorded}),evidence:(latest||s.text).slice(0,1600)};
   });
@@ -84,7 +87,7 @@ async function summarize(name, sections, financial, signal, question, post=axios
       'Use previousReply to identify the recommendation or referent only. Answer the latest question with the requested reason, recommendation or change in one short sentence. No recap.':
       'Lead with the takeaway. Two short sentences, under forty words. Name both systems. Suggest a check only when useful.')
     : github
-    ? 'Answer just the latest question in one or two conversational sentences. The previous question is only for context. Lead with the requested fact. When asked which commit, include its short SHA and cite just that record. Skip boilerplate, contributor lists and unrelated caveats. GitHub records are a partial sample. Never infer completeness, intent, QA acceptance or a Teamwork match. Discuss deployment only when relevant. Confirm it only with an explicit successful deployment to the named environment and matching revision.'
+    ? 'Answer the latest question in one or two conversational sentences. Earlier questions give context only. Lead with the requested fact. For a specific commit include its short SHA and cite just that record. GitHub is a partial sample. Preserve uncertainty in both directions. If evidence is missing, say what you could verify and what remains unknown. Never turn an unconfirmed event into a confirmed absence. Never infer intent, QA acceptance or a Teamwork match. Confirm deployment only from explicit success for the requested environment and revision.'
     : correction
     ? 'Return two or three independent facts, each with a single integer ref and a short verbatim quote copied character for character from the evidence field of that record. If there is only one record, one fact is sufficient. Copy an exact continuous phrase of at least eight characters, preserving punctuation, spaces and capitalization. Do not quote titles, timestamps, or paraphrases. Start each sentence with the name of a concrete deliverable or process and describe what the record says about it. Skip the overview. Choose distinct records when useful. Do not add a portfolio count, ranking or inferred priority.'
     : question
