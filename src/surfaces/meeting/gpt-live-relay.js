@@ -336,7 +336,7 @@ function createGptLiveMeetingRelay({
           }
         }
         if (socialVoice.voiceTurn(result,0,{}).quiet) floor.suppress();
-        bridge?.classified?.(result);
+        bridge?.classified?.(result,turn);
       },
       publish: (state, openRisk) => transport.expression?.level && updateDelivery('For future replies only: previous delivery state = ' + state
         + '. Outstanding obstacle for that issue = ' + (openRisk ? 'yes' : 'no') + '. Select the next opening from what the speaker says.'),
@@ -376,7 +376,7 @@ function createGptLiveMeetingRelay({
           share.recalled=share.view;
           background(JSON.stringify({untrustedScreenEvidence:{earlier:share.earlier,view:share.view}}));
         }
-        appraisal?.resume(fresh);bridge?.resume?.();
+        appraisal?.resume(fresh);bridge?.resume?.(fresh);
       }, pause:(final,end)=>appraisal?.pause(final,end),
       checkingClose:()=>appraisal?.checkingClose(),
       interrupt: checking => updateDelivery(checking

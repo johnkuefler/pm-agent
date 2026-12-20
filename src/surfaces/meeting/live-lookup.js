@@ -12,7 +12,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
   const isDirect=typeof direct==='function' ? direct : ()=>direct;
   let pending, prepared, prepareHistory, words = '', lastEnd = -1;
   let timer, turnDelivery, received=0;
-  let transcriptRevision, awaitingWords=false;
+  let transcriptRevision, awaitingWords=false, resumedCaption;
   let history = [], historyRevision;
   const seen = new Set();
   let checked, restating;
@@ -90,6 +90,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     return true;
   }
   function cancel(handoff=false) {
+    resumedCaption=undefined;
     restating=undefined;
     if(handoff!==true)checked=undefined;
     prepareHistory=undefined;
@@ -107,7 +108,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     pending?.abort();
     pending = null;
   }
-  function resume() {
+  function resume(newTurn=true) {
     discardPreview();
     // A source label informs the next question. Inserting it while the
     // provider is voicing the answer can delay or restart the opening.
@@ -119,6 +120,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     }
     // Acoustic interruption precedes the next words, sometimes by a full
     // second. Cancel unsent work now, retaining the last submitted exchange.
+    resumedCaption=!newTurn && !turnDelivery?.submitted && (!awaitingWords || resumedCaption) && words.trim();
     awaitingWords=true;
     clearTimeout(timer);
     if(turnDelivery?.submitted)pending?.abort();
@@ -185,8 +187,16 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
   }
   // A provider acknowledgment need not include a delegation. Reuse the acoustic turn
   // assessment without holding the floor or starting a second lookup for the same speech.
-  function classified(decision) {
-    if(awaitingWords || !words || !available() || decision!==appraisal?.())return;
+  function classified(decision,caption) {
+    if(!words || !available() || decision!==appraisal?.())return;
+    // An acoustic tail can follow the final ASR token. The appraiser
+    // retained this same turn, so don't wait forever for another word.
+    // Provider events alone cannot reopen a cancelled or completed turn.
+    if(awaitingWords){
+      if(!resumedCaption || caption!==resumedCaption || !decision.directed ||
+         decision.move!=='work' || scopeNow()?.revision!==transcriptRevision)return;
+      awaitingWords=false;
+    }
     preface=decision.detail==='preface';
     if(turnDelivery || (preface && !context()?.previousQuestion) || ['thinking','unfinished'].includes(decision.detail))return;
     const prior=lookupHistory(decision,transcriptRevision).at(-1);
@@ -236,7 +246,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };
     // Claim the turn before any buffered voice can be released.
-    if(ready && !grace && (checkWords || historical || decision.clarify))return start();
+    if(ready && !grace && (checkWords || historical || decision.clarify || directed && needsSource))return start();
     timer=setTimeout(start,grace?180:ready?0:Math.max(0,settleMs-(now()-received))).unref();
   }
   async function delegate(event) {
