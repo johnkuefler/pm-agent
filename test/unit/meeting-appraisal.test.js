@@ -76,6 +76,35 @@ test('stale, revoked, malformed and failed appraisals do not steer speech', asyn
   assert.deepEqual(f.cues, []);
 });
 
+test('a failed final group assessment can recover once without another caption or duplicate delegation',async t=>{
+  for(const recover of [true,false]){
+    const calls=[],received=[];
+    const f=fixture(async({turn})=>{
+      calls.push(turn);
+      if(calls.length===1 || !recover)throw Error('provider unavailable');
+      return {event:'routine',issueIndex:-1,move:'work',initiative:false,focus:'current',route:'knowledge'};
+    },{acoustic:true,group:()=>true,onDecision:d=>received.push(d)});
+    t.after(f.reset);
+    f.resume(true);f.fragment('Who approves this estimate?');f.pause(true,2100);
+    const [a,b]=await Promise.all([f.resolve(),f.resolve()]);
+    assert.equal(a,b);
+    assert.equal(received.length,recover?1:0);
+    assert.equal(await f.resolve(),a);
+    assert.deepEqual(calls,['Who approves this estimate?','Who approves this estimate?']);
+    assert.equal(f.inFlight(),false);
+  }
+});
+test('a cancelled group assessment cannot retry against a different speaker',async t=>{
+  let calls=0,reject;
+  const f=fixture(()=>{calls++;return new Promise((_,fail)=>{reject=fail;});},{acoustic:true,group:()=>true});
+  t.after(f.reset);
+  f.resume(true);f.fragment('What changed?');f.pause(true,2100);
+  const result=f.resolve();
+  f.resume(true);reject(Error('cancelled'));
+  assert.equal(await result,null);
+  assert.equal(calls,1);
+});
+
 test('latency of rolling speech captions does not trigger a preview of an incomplete question',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const calls=[];
