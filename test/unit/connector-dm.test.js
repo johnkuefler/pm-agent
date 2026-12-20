@@ -44,6 +44,13 @@ test('only the signed user, app, workspace and DM in an active connector grant c
   f.access.staff=async()=>false;
   assert.equal(await authorize(f.body,f.source,f),undefined);
 });
+test('an AI-chosen close is an explicit audit outcome without a message or further lookup',async()=>{
+  const f=fixture(),event=await authorize(f.body,f.source,f);
+  f.social.plan=async()=>({route:'general',quiet:true});
+  f.briefs.inbound=assert.fail;
+  assert.equal(await respond({...f.body,event},f.source,f),'quiet');
+  assert.deepEqual(f.sent,[]);
+});
 test('connector messages use scoped answers once and never reach action handlers',async t=>{
   const old=process.env.NORA_KNOWLEDGE_ENABLED;
   t.after(()=>{if(old===undefined)delete process.env.NORA_KNOWLEDGE_ENABLED;else process.env.NORA_KNOWLEDGE_ENABLED=old;});

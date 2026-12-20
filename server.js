@@ -3674,7 +3674,11 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       },
     });
   }
-  if (connector) return collaboration.connectorDm({...body,event},sourceAttestation);
+  if (connector) {
+    if (await collaboration.connectorDm({...body,event},sourceAttestation)==='quiet')
+      await slackConversationAudit.mark(auditInteractionId,{onlyReceived:true,handling_status:'no_response_needed',response_kind:'silence'});
+    return;
+  }
   let taskReply = await rollover.inbound(event,sourceAttestation);
   const privateReply = taskReply
     ?? await collaboration.pm.inbound(event,sourceAttestation)
