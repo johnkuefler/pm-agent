@@ -203,11 +203,11 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
   }
   async function tick({signal}={}) {
     const stamp=now();const prior=await store.read(registryKey);
-    if(prior?.format!==2 || !prior?.updated || stamp-prior.updated>=HOUR) {
+    if(prior?.format!==2 || !prior?.updated || prior.refreshRequested || stamp-prior.updated>=HOUR) {
       const claim=await store.update(registryKey,v=>v?.lease>stamp?null:{...v,lease:stamp+90000});
       if(claim.changed) {
         try {
-          const all=await directory({call,twGet,financial,signal});
+          const all=await directory({call,twGet,financial,signal,previous:prior?.clients});
           const h=await history(all);
           await store.update(registryKey,v=>v?.lease===stamp+90000?{format:2,clients:all,history:Object.fromEntries(h.assigned),unassigned:h.unassigned,inventory:h.inventory,updated:stamp}:null);
         } catch(e){await store.update(registryKey,v=>v?.lease===stamp+90000?{...v,lease:0}:null);throw e;}

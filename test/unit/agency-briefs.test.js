@@ -12,6 +12,27 @@ test('agency discovery keeps clients without agents, projects without a Fleet cl
   assert.equal(matchClient('How is Teamwork Client doing?',list).projects[0].id,'1');
   assert.equal(matchClient('private Other',list),null);
 });
+test('a temporary detail failure cannot split a Fleet client from its Teamwork company and repo alias',async()=>{
+  const agent={slug:'sample',client:'Example'},rows={list_clients:{clients:[{id:'f',slug:'example',name:'Example'}]},
+    list_agents:{agents:[agent]},wiki_list_vaults:{vaults:[]}};
+  let failures=1,projectId=1;
+  const deps={financial:()=>false,call:async(_,name)=>{
+    if(name!=='agent_detail')return {structuredContent:rows[name]};
+    if(failures-->0)throw Error('unavailable');
+    return {structuredContent:{...agent,teamwork:{projectId}}};
+  },twGet:async()=>({projects:[1,2].map(id=>({id,companyId:5,name:'EX - Work',status:'active'})),
+    included:{companies:{5:{name:'Example Outdoors'}}}})};
+  const previous=await directory(deps);
+  assert.equal(previous.length,1);
+  assert.equal(previous[0].projects.length,2);
+  assert.ok(previous[0].aliases.includes('EX'));
+  failures=2;
+  await assert.rejects(directory({...deps,previous}),/unavailable/);
+  projectId=null;
+  const unlinked=await directory({...deps,previous});
+  assert.equal(unlinked.length,2);
+  assert.equal(unlinked[0].projects.length,0);
+});
 test('a missing privacy marker, private task or private task list cannot enter an agency brief',()=>{
   assert.equal(locked({}),true);
   assert.equal(locked({isPrivate:0,lockdown:{id:7}}),true);

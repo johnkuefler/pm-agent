@@ -116,6 +116,15 @@ test('unclear scope, changed request, access loss, financial leakage and missing
   await assert.rejects(f.service.execute(f.jobs[0]));
 });
 
+test('progress reports distinguish delivered results from finished work without a receipt',async()=>{
+  const row={created_at:new Date(),status:'done',delivery:{state:'delivered'}};
+  const db={q:async sql=>({rows:sql.includes('jobs')?[row]:[]})};
+  assert.match(await statusFor(db,{}),/caught up/);
+  row.delivery.state='unconfirmed';
+  assert.match(await statusFor(db,{}),/delivery unconfirmed/);
+  row.status='failed';row.delivery.state='delivered';
+  assert.match(await statusFor(db,{}),/could not verify completion/);
+});
 test('requester-only progress and commitments use verified metadata without transcript content',async()=>{
   for(const q of ['Nora, what do you still owe me?', 'What are you working on for me?', 'Show my pending requests'])assert.ok(intent(q,"commitments").status);
   const db={q:async(sql,args)=>{

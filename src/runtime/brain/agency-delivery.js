@@ -331,7 +331,8 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
         // failed lookup. Never follow a delivered brief with a false apology.
         if(deliveryStarted)return true;
         await store.update(topic,()=>({expires:0}));
-        if(intent.route==='history')console.warn('Meeting answer unavailable',{reason:error.name,status:error.response?.status});
+        console.warn('Agency answer unavailable',{route:intent.route,reason:error.name,status:error.response?.status,
+          location:error.stack?.split('\n').find(line=>line.includes('/src/runtime/brain/'))?.match(/[\w-]+\.js:\d+/)?.[0]});
         await post(origin,intent.route==='history'?'I couldn’t finish checking that meeting. Please try again.':'I couldn’t verify a current brief and its audience for this request.');}
       return true;
     });
