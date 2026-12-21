@@ -2,6 +2,7 @@
 
 const { keyFor } = require('./collaboration-store');
 const {voiceKeys,scopedKeys}=require('./reply-checks');
+const {channelOutcome}=require('./brain/social/quality');
 const hour = 3600000;
 const historyKey = keyFor('quality','hours');
 const audioKeys = ['onsetSamples','onsetFast','lookupSubmissions','lookupAudio',
@@ -45,6 +46,7 @@ function measure(rows, jobs, lookups, voice, at, spoken=[]) {
     if (r.response_kind === 'meeting_status') continue;
     const received = time(r.received_at);
     const add = record(received);
+    if(channelOutcome(r,add))continue;
     if (r.metadata?.quality?.correction === true) add('corrections');
     if (['failed','error_message_delivered','unconfirmed'].includes(r.handling_status)) add('deliveryIssues');
     if (r.handling_status !== 'delivered' || r.response_kind === 'reaction') continue;

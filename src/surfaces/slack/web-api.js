@@ -428,6 +428,21 @@ async function shareVideoDraft(channel, bytes, authorize, request = fetch, tutor
 
 // Reopen only the exact delivery for review. Never substitute a nearby post.
 async function readReceipt(row,bot,signal) {
+  // Optional channel exchanges keep no transcript in the audit. Sample only
+  // still-visible, unchanged messages and check current membership again.
+  if(row.metadata?.ambient){
+    const event={channel:row.channel_id,channel_type:row.channel_type,user:row.user_id};
+    if(!row.inbound_ts || !await internalChannel(event,row.metadata.team,bot,true))return;
+    const rows=row.thread_ts ? await fetchSlackThread(row.channel_id,row.thread_ts,{signal})
+      : await fetchSlackChannelHistory(row.channel_id,row.inbound_ts,1,{signal});
+    const m=rows?.find(item=>item.ts===row.inbound_ts);
+    if(!m || m.user!==event.user || m.edited || m.files?.length || m.app_id || m.bot_id)return;
+    const emoji=row.metadata.emoji;
+    if(emoji && !m.reactions?.some(reaction=>reaction.name===emoji && reaction.users?.includes(bot)))return;
+    const answer=emoji ? 'Reaction: '+emoji : row.response_kind==='silence' ? 'No response'
+      : await readReceipt({...row,metadata:null},bot,signal);
+    return {question:m.text,answer};
+  }
   const ts=row.response_slack_timestamps?.[0];
   if(!bot || !ts || !row.channel_id)return;
   const params={channel:row.channel_id,oldest:ts,latest:ts,inclusive:true,limit:1};
@@ -440,7 +455,57 @@ async function readReceipt(row,bot,signal) {
   }
 }
 
+// A workspace-local channel can still include guests. Cache only membership
+// classes, never profiles. Re-read the audience before optional delivery.
+function internalAudience(get=(url,{signal,headers})=>axios.get(url,{signal,headers,timeout:4500})) {
+  const {fullMember}=require('../../integrations/staff-directory');
+  let roster;
+  return async (event,team,bot,refresh=false)=>{
+    if(!team || !bot || !event.user || !['channel','group'].includes(event.channel_type)
+      || (event.user_team && event.user_team!==team))return false;
+    const signal=AbortSignal.timeout(4500);
+    async function read(method,params){
+      const {data}=await get('https://slack.com/api/'+method+'?'+new URLSearchParams(params),
+        {signal,headers:{Authorization:'Bearer '+process.env.SLACK_BOT_TOKEN}});
+      if(!data?.ok)throw Error('Slack audience unavailable');
+      return data;
+    }
+    async function list(method,params){
+      let cursor='';
+      const members=[];
+      do {
+        const page=await read(method,{...params,limit:200,...cursor&&{cursor}});
+        if(!Array.isArray(page.members) || page.has_more && !page.response_metadata?.next_cursor)
+          throw Error('Incomplete audience');
+        members.push(...page.members);
+        cursor=page.response_metadata?.next_cursor || '';
+      }while(cursor);
+      return members;
+    }
+    const channel=event.channel;
+    const {channel:c}=await read('conversations.info',{channel});
+    if(c?.id!==channel || c.context_team_id!==team || !(c.is_channel || c.is_group && c.is_private) || !c.is_member ||
+       c.is_archived!==false || c.is_im || c.is_mpim || c.is_shared!==false ||
+       c.is_ext_shared!==false || c.is_org_shared || c.is_pending_ext_shared ||
+       c.pending_connected_team_ids?.length || c.shared_team_ids?.some(id=>id!==team))return false;
+    if(refresh || roster?.team!==team || roster.until<Date.now()){
+      const people=new Map();
+      for(const u of await list('users.list',{})){
+        if(u.id && fullMember(u,u.id,team))people.set(u.id,'member');
+        else if(u.id && u.team_id===team && (u.deleted || u.is_bot))people.set(u.id,'inactive_or_bot');
+      }
+      roster={team,until:Date.now()+60000,people};
+    }
+    const {people}=roster;
+    const ids=await list('conversations.members',{channel});
+    return ids.includes(bot) && ids.includes(event.user) && people.get(event.user)==='member'
+      && ids.every(id=>people.has(id));
+  };
+}
+const internalChannel=internalAudience();
+
 module.exports = {
+  internalAudience,internalChannel,
   readReceipt,
   shareVideoDraft,
   getSlackUserIdentity,

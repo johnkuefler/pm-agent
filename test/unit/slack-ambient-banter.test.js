@@ -3,9 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createAmbientBanter, draftBanter, eligibleEvent, safeReply, currentState,
-  PM_TEAM_CHANNEL, STATE_KEY } = require('../../src/surfaces/slack/ambient-banter');
+} = require('../../src/surfaces/slack/ambient-banter');
 const { sourceRegion } = require('../helpers/server-source');
 
+const PM_TEAM_CHANNEL='C031HHSBM1Q', STATE_KEY='slack-banter:'+PM_TEAM_CHANNEL;
 const START = Date.parse('2026-11-11T21:30:00Z');
 const BOT = 'UNORA';
 const financial = text => /\$\s*\d/.test(text);
@@ -15,7 +16,9 @@ function fixture(overrides = {}) {
   let now = START;
   const markers = {};
   const sent = [], packets = [], reads = [];
+  let current;
   const deps = {
+    audience: async()=>true,
     loadMarkers: () => markers, clock: () => now, random: () => 0, financialContent: financial, log: () => {},
     mutateMarkers: async (mutate, options) => {
       assert.equal(options.strict, true);
@@ -27,9 +30,16 @@ function fixture(overrides = {}) {
     send: async (...args) => { sent.push(args); return { ok: true, ts: String(now / 1000) }; },
     ...overrides,
   };
+  for(const fn of ['readChannel','readThread']){
+    const read=deps[fn];
+    deps[fn]=async(...args)=>{
+      const rows=await read(...args);
+      return rows && [...rows,current];
+    };
+  }
   return { markers, sent, packets, reads, deps, runtime: createAmbientBanter(deps),
     advance: ms => { now += ms; },
-    event: (props = {}) => ({ type: 'message', channel: PM_TEAM_CHANNEL, channel_type: 'channel',
+    event: (props = {}) => (current={ type: 'message', channel: PM_TEAM_CHANNEL, channel_type: 'channel',
       user: 'UJOHN', ts: String(now / 1000), text: 'Our fantasy football team runs on vibes.', ...props }),
   };
 }
@@ -50,7 +60,7 @@ test('capability answers never grant tools or bypass claim checks',async()=>{
     assert.equal((await f.runtime.handle(f.event({text}),BOT)).status,'sent');
     assert.equal(f.sent[0][1],line);
   }
-  for(const result of [funny,{participation:'capability',reply:'I created a project.'},null]){
+  for(const result of [{participation:'unprompted',reply:'I created the project.'},{participation:'capability',reply:'I created a project.'},null]){
     const f=fixture({capabilities,draft:async()=>result});
     await f.runtime.handle(f.event({text:'Nora please create a project for me'}),BOT);
     assert.equal(f.sent.length,0);
@@ -59,23 +69,22 @@ test('capability answers never grant tools or bypass claim checks',async()=>{
 
 test('ambient routing is additive, after the normal DM, mention, and active work thread gate', () => {
   const source = sourceRegion('async function processSlackWebhookEvent', 'async function handleSlack');
-  assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{[\s\S]*?await ambientBanter.handle\(event, noraBotUserId, body.team_id\)/);
+  assert.match(source, /if \(!shouldRespond\(event\)\) \{\s*if \(externalSourceAttestation.audit\(sourceAttestation\).complete_chain_verified\) \{[\s\S]*?await ambientBanter.handle\(event, noraBotUserId, body.team_id,auditInteractionId\)/);
   assert.ok(source.indexOf('await ambientBanter.handle') > source.indexOf('if (hasFiles)'));
   assert.match(source, /await handleSlack\(channel, user, query/);
 });
 
-test('only fresh, plain, untagged human messages in pm-team qualify', () => {
+test('fresh human posts qualify across channels before membership and model checks', () => {
   const f = fixture();
   assert.equal(eligibleEvent(f.event(), BOT, START), true);
   for (const props of [
-    { channel: 'COTHER' }, { channel_type: 'im' }, { type: 'app_mention' },
+    { channel: 'DOTHER' }, {app_id:'A1'}, { channel_type: 'im' }, { type: 'app_mention' },
     { bot_id: 'BBOT' }, { user: BOT }, { user: '' }, { subtype: 'message_changed' },
     { subtype: 'thread_broadcast' }, { files: [{}] }, { ts: String(START / 1000 - 301) },
     { ts: 'bad' }, { ts: String(START / 1000 + 60) },
     { text: '<@UNORA> funny stuff' }, { text: '<@UOTHER> funny stuff' },
     { text: '<!channel> funny stuff' }, { text: 'Look at https://example.com' },
-    { text: 'We have an urgent outage' }, { text: 'Nora, create a task for me' },
-    { text: 'Nora please schedule a meeting tomorrow' },
+    { text: '' }, {channel_type:'mpim'},
   ]) assert.equal(eligibleEvent(f.event(props), BOT, START), false, JSON.stringify(props));
 });
 
@@ -121,13 +130,14 @@ test('natural second-person invitations can continue recent Nora banter without 
   const f = fixture();
   await f.runtime.handle(f.event(), BOT);
   f.advance(45000);
-  f.deps.readChannel = async () => [{ user: BOT, ts: String(START / 1000), text: funny.reply }];
+  f.deps.readChannel = async () => [{ user: BOT, ts: String(START / 1000), text: funny.reply },last];
+  let last;
   f.deps.draft = async () => ({ reply: 'Deal. Blaming the connectors is my backup strategy.', participation: 'invited' });
   const resumed = createAmbientBanter(f.deps);
-  assert.equal((await resumed.handle(f.event({ text: "Next year you're on the fantasy football team." }), BOT)).status, 'sent');
+  assert.equal((await resumed.handle(last=f.event({ text: "Next year you're on the fantasy football team." }), BOT)).status, 'sent');
   assert.equal(f.markers[STATE_KEY].unprompted_count, 1);
   f.advance(45000);
-  assert.equal((await resumed.handle(f.event({ text: "You'll need a better draft strategy!" }), BOT)).status, 'reply_limit');
+  assert.equal((await resumed.handle(last=f.event({ text: "You'll need a better draft strategy!" }), BOT)).status, 'reply_limit');
   assert.equal(f.sent.length, 2);
 });
 
@@ -205,8 +215,8 @@ test('provider timeout or unavailable context stays silent; overlapping events a
   await new Promise(resolve => setImmediate(resolve));
   assert.equal((await f.runtime.handle(f.event({ ts: String(START / 1000 + 1) }), BOT)).status, 'busy');
   release(funny);
-  await pending;
-  assert.equal(f.sent.length, 1);
+  assert.equal((await pending).status,'superseded');
+  assert.equal(f.sent.length, 0);
 });
 
 test('persistence failure prevents sending; ambiguous Slack delivery consumes allowance and never retries', async () => {
@@ -314,4 +324,130 @@ test('a repeated recent punchline is suppressed rather than delivered with a new
     draft: async () => ({ ...funny, gif: 'blink' }) });
   assert.equal((await f.runtime.handle(f.event(), BOT)).status, 'silent');
   assert.equal(f.sent.length, 0);
+});
+
+test('verify private groups, paginated guests and changed membership',async()=>{
+  const {internalAudience}=require('../../src/surfaces/slack/web-api');
+  const e={channel:'GLEGACY',channel_type:'group',user:'U1'};
+  const c={id:e.channel,is_group:true,is_private:true,is_member:true,context_team_id:'T1',
+    is_shared:false,is_ext_shared:false,is_archived:false};
+  const first={id:'U1',team_id:'T1',is_email_confirmed:true};
+  let extra,change;
+  const check=internalAudience(async url=>{
+    const u=new URL(url),next=u.searchParams.has('cursor');
+    if(u.pathname.endsWith('conversations.info'))return {data:{ok:true,channel:{...c,...change}}};
+    const users=u.pathname.endsWith('users.list');
+    const members=users?[first,{team_id:'T1',id:BOT,is_bot:true}]:[first.id,BOT];
+    return {data:{ok:true,members:next?[users?{...first,id:'U2',...extra}:'U2']:members,response_metadata:{next_cursor:next?'':'more'}}};
+  });
+  assert.equal(await check(e,'T1',BOT),true);
+  for(extra of [{is_restricted:true},{is_ultra_restricted:true},{is_stranger:true},{team_id:'T2'},{id:'OTHER'}])
+    assert.equal(await check(e,'T1',BOT,true),false);
+  extra={};
+  for(change of [{is_shared:true},{is_ext_shared:true},{is_member:false},{is_pending_ext_shared:true},
+    {pending_connected_team_ids:['T2']},{is_archived:true},{context_team_id:'T2'},{is_mpim:true}])
+    assert.equal(await check(e,'T1',BOT,true),false);
+});
+
+test('one gesture consumes the same durable allowance, never a fallback message',async()=>{
+  for(const reacted of [true,false]){
+    const calls=[],marks=[];
+    const f=fixture({draft:async()=>({reaction:'heart'}),react:async(...args)=>{calls.push(args);return {reacted};},
+      auditLog:{recordInbound:async row=>{assert.equal(row.inboundText,'');return {interaction_id:'1'};},
+        mark:async(_,value)=>marks.push(value)}});
+    const e=f.event({channel:'CNEW',text:'Hi!'});
+    await f.runtime.handle(e,BOT,'T');
+    assert.deepEqual(calls,[[e.channel,e.ts,'heart']]);
+    assert.equal(marks[0].response_kind,'reaction');
+    assert.equal(marks[0].handling_status,reacted?'delivered':'unconfirmed');
+    assert.equal((await createAmbientBanter(f.deps).handle(e,BOT,'T')).status,'duplicate');
+    f.advance(60000);
+    assert.equal((await f.runtime.handle(f.event({channel:'CNEW'}),BOT,'T')).status,'reply_limit');
+    assert.equal(f.sent.length,0);
+  }
+});
+
+test('quiet, superseded messages, missing grants and malformed decisions suppress gestures',async()=>{
+  for(const override of [
+    {audience:async()=>false},{audience:async(a,b,c,refresh)=>!refresh},
+    {audience:async()=>{throw Error('offline');}},{participation:{limited:async()=>true}},
+    {expression:()=>({allowBanter:false})},{draft:async()=>({reaction:'unexpected'})},
+    {draft:async()=>({reaction:'heart',...funny})},{draft:async()=>({reaction:'tada',gif:'typing'})},
+    {draft:async()=>({reaction:'heart',reply:'Hello'})}]){
+    const f=fixture({react:async()=>f.sent.push('react'),draft:async()=>({reaction:'heart'}),...override});
+    await f.runtime.handle(f.event(),BOT,'T');
+    assert.equal(f.sent.length,0);
+  }
+  for(const change of [{edited:{ts:'88'}},{text:'replacement'},{reactions:[{users:[BOT]}]}]){
+    const f=fixture({draft:async()=>{Object.assign(e,change);return {reaction:'heart'};},
+      react:async()=>f.sent.push('react')});
+    const e=f.event();
+    f.deps.readChannel=async()=>[{...e}];
+    await createAmbientBanter(f.deps).handle({...e},BOT,'T');
+    assert.equal(f.sent.length,0);
+  }
+});
+
+test('parallel channels use their own targets, local context and live emotion setting',async()=>{
+  const waiting=[],calls=[];
+  const f=fixture({expression:()=>({allowBanter:true,instruction:'Warm'}),draft:packet=>new Promise(resolve=>{
+    assert.equal(packet.expression,'Warm');assert.equal(packet.activity.reactions,2);
+    assert.deepEqual(packet.recent_conversation,[]);
+    waiting.push(resolve);
+  }),react:async(...args)=>{calls.push(args);return {reacted:true};}});
+  const events=['CONE','GTWO'].map(channel=>f.event({channel,reactions:[{count:2}]}));
+  f.deps.readChannel=async id=>events.filter(e=>e.channel===id);
+  const runtime=createAmbientBanter(f.deps);
+  const pending=events.map(e=>runtime.handle(e,BOT,'T'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(waiting.length,2);
+  for(const resolve of waiting)resolve({reaction:'tada',channel:'COTHER'});
+  await Promise.all(pending);
+  assert.deepEqual(calls,events.map(e=>[e.channel,e.ts,'tada']));
+});
+
+test('ambient outcomes cannot inflate unanswered work or reply latency',()=>{
+  const {report}=require('../../src/runtime/interaction-quality');
+  const rows=['reaction','channel_reply','silence'].map(response_kind=>({response_kind,
+    metadata:{ambient:true},handling_status:response_kind==='silence'?'no_response_needed':'delivered'}));
+  const {slack}=report(rows,[],[]);
+  assert.deepEqual(slack.counts,{ambientReactions:1,ambientReplies:1,ambientQuiet:1});
+  assert.equal(slack.medianMs,null);
+});
+
+test('ambient reviews use only an idle slot and store no message content',async t=>{
+  const {interactionQuality,reportKey}=require('../../src/runtime/interaction-quality');
+  const key=process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY='test';
+  t.after(()=>{if(key)process.env.ANTHROPIC_API_KEY=key;else delete process.env.ANTHROPIC_API_KEY;});
+  const now=Date.now(),saved=new Map(),seen=[],reads=[];
+  const store={scan:async()=>[],update:async(k,f)=>{
+    const value=f(saved.get(k));
+    if(value)saved.set(k,value);
+    return {value:saved.get(k)};
+  }};
+  const rows=[{metadata:{ambient:true},interaction_id:'post',response_kind:'silence',handling_status:'no_response_needed'},
+    {interaction_id:'work',channel_type:'im',response_kind:'message',handling_status:'delivered',inbound_text:'Help me',
+      response_text:'Of course',received_at:new Date(now-2000),responded_at:new Date(now-1000)}];
+  const db={listSlackConversationAudit:async()=>rows,updateSlackConversationAudit:async(id,patch)=>{saved.set(id,patch);return true;}};
+  const q=interactionQuality({db,store,financial,now:()=>now,review:async sample=>{
+    seen.push(sample);return {warmth:'no'};
+  },readReceipt:async row=>{reads.push(row.interaction_id);return {question:'Private greeting',answer:'No response'};}});
+  await q.tick();
+  assert.deepEqual(reads,[]);
+  assert.equal(seen[0].question,'Help me');
+  await q.tick();
+  assert.deepEqual(reads,['post']);
+  assert.equal(seen.at(-1).evidence.ambient,true);
+  assert.equal(saved.get(reportKey).slack.counts.possibleMissedWarmth,1);
+  assert.equal(saved.get(reportKey).evaluation.daily.possibleMissedWarmth,1);
+  assert.ok(!JSON.stringify([...saved]).includes('Private greeting'));
+});
+
+test('the same model can ask for quiet in a channel without a reply or an action',async()=>{
+  const pauses=[];
+  const f=fixture({draft:async()=>({pause:true}),participation:{limited:async()=>false,pause:async(...args)=>pauses.push(args)}});
+  await f.runtime.handle(f.event(),BOT,'T');
+  assert.deepEqual(pauses,[['T',PM_TEAM_CHANNEL,'main']]);
+  assert.equal(f.sent.length,0);
 });

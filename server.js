@@ -3001,6 +3001,8 @@ const capabilities = (factsOnly=false) => {
 const feedback = require('./src/surfaces/slack/self-review').feedbackService({
   historyRows:db.listSlackConversationAudit,financial:containsFinancialContent,capabilities});
 const decideThreadTurn = require('./src/surfaces/slack/thread-turns').threadTurns({
+  ambient:(...args)=>ambientBanter.handle(...args),
+  audience:require('./src/surfaces/slack/web-api').internalChannel,
   groupAssistant: collaboration.group, capabilities, feedback,
   botId: () => noraBotUserId, active: isThreadActive, joined: markThreadJoined,
   revision: collaboration.threadRevision, expression: emotionControl.current, financial: containsFinancialContent, participation:collaboration.participation,
@@ -3581,7 +3583,7 @@ async function drainSlackWebhookEvents({ timeoutMs = 20000 } = {}) {
   }
 }
 
-const ambientBanter = createAmbientBanter({ capabilities, expression:emotionControl.current, loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
+const ambientBanter = createAmbientBanter({ auditLog:slackConversationAudit, capabilities, expression:emotionControl.current, loadMarkers, mutateMarkers, financialContent: containsFinancialContent,
   participation:collaboration.participation,
   enabled: () => process.env.NORA_PM_TEAM_BANTER_ENABLED !== 'false' && (!process.env.DATABASE_URL || _dbReady) });
 
@@ -3744,7 +3746,8 @@ async function processSlackWebhookEvent(body, sourceAttestation = null) {
       if (!event.thread_ts && isThreadActive(channel, 'main') && !text.includes('<@' + noraBotUserId + '>')) {
         return decideThreadTurn([], text, body, sourceAttestation);
       }
-      await ambientBanter.handle(event, noraBotUserId, body.team_id);
+      const ambient=await ambientBanter.handle(event, noraBotUserId, body.team_id,auditInteractionId);
+      if(ambient.kind || ambient.status==='silent')return;
     }
     await slackConversationAudit.mark(auditInteractionId, {
       handling_status: 'intentionally_skipped', metadata: { reason: 'routing_gate' },

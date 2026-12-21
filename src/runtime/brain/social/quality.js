@@ -5,6 +5,19 @@ const voiceKeys=['quietTurns','winTurns','repairTurns','supportTurns','prioritiz
 function signals(text,result) {
   return {conflictFlagged:/one thing to watch:/i.test(result)};
 }
+// Keep optional channel participation separate from work latency and completion.
+function channelOutcome(r,count) {
+  if(!r.metadata?.ambient)return false;
+  if(r.handling_status==='no_response_needed')count('ambientQuiet');
+  else if(r.handling_status!=='delivered')count('ambientUnconfirmed');
+  else count(r.response_kind==='reaction'?'ambientReactions':'ambientReplies');
+  if(r.metadata.assessment){
+    count('ambientReviewed');
+    if(r.response_kind==='silence' && r.metadata.assessment.warmth==='no')count('possibleMissedWarmth');
+    if(r.response_kind!=='silence' && r.metadata.assessment.appropriateTone==='no')count('possibleInterruption');
+  }
+  return true;
+}
 function tally({r,prior,flags,count}) {
   if (r.response_kind==='reaction')count(r.handling_status==='delivered'?'reactions':'skippedReactions');
   if (flags.closing) count(r.handling_status==='delivered' && r.response_kind!=='reaction'?'possibleOverReply':'closingRespected');
@@ -14,4 +27,4 @@ function tally({r,prior,flags,count}) {
   if (r.metadata?.assessment?.completed==='yes' && !flags.correction && !flags.clarification &&
       (!prior || Date.parse(r.received_at)-prior.at>=600000))count('assessedFirstTurnCompletions');
 }
-module.exports={signals,dimensions,rubric,voiceKeys,tally};
+module.exports={signals,dimensions,rubric,voiceKeys,tally,channelOutcome};
