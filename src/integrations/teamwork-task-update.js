@@ -64,6 +64,10 @@ function updateTeamworkTask({ get, send }) {
     if (estimate_minutes !== undefined && (!Number.isInteger(estimate_minutes) || estimate_minutes < 1 || estimate_minutes > 100000))
       return { error: 'Use a whole number of minutes from 1 to 100000 for the new effort estimate.' };
     if (!validId(task_id)) return { error: 'A verified task ID is required.' };
+    const {clear_start_date:clearStart=false,clear_due_date:clearDue=false}=input;
+    if(typeof clearStart!=='boolean' || typeof clearDue!=='boolean' ||
+        (clearStart && start_date!==undefined) || (clearDue && due_date!==undefined))
+      return {error:'Choose whether to set or clear each date.'};
     const path = '/projects/api/v3/tasks/' + task_id + '.json';
     let schedule;
     if (input.repeat_schedule !== undefined) {
@@ -79,7 +83,10 @@ function updateTeamworkTask({ get, send }) {
     if ((repeating === false || schedule) && (before.parentTaskId || before.parentTask?.id))
       return { error: 'Teamwork subtasks inherit repeats from their parent. Ask to change the parent task.', parent_task_id: before.parentTaskId || before.parentTask.id };
     if (repeating === false && taskRepeats(before) === undefined) return { error: 'Teamwork did not return the current repeat setting.' };
-    const start = start_date ?? before.startDate?.slice(0,10), due = due_date ?? before.dueDate?.slice(0,10);
+    if(clearDue && repeating!==false && (schedule || before.sequenceId || before.sequence))
+      return {error:'Repeating tasks need a due date. Should I also stop the repeat? Nothing changed.'};
+    const start = clearStart ? null : start_date ?? before.startDate?.slice(0,10);
+    const due = clearDue ? null : due_date ?? before.dueDate?.slice(0,10);
     let addSchedule = false;
     if (schedule) {
       if (!dateOnly(due)) return { error: 'What is the first due date for this repeating task?' };
@@ -103,7 +110,8 @@ function updateTeamworkTask({ get, send }) {
     if (priority) patch.priority = priority;
     if (progress !== undefined) patch.progress = progress;
     const changeRepeat = addSchedule || (repeating === false && taskRepeats(before));
-    const useV3 = changeRepeat || (estimate_minutes !== undefined && estimate_minutes !== before.estimateMinutes);
+    const clearDates=clearStart && before.startDate!==null || clearDue && before.dueDate!==null;
+    const useV3 = clearDates || changeRepeat || (estimate_minutes !== undefined && estimate_minutes !== before.estimateMinutes);
     if (useV3) {
       // The v3 endpoint distinguishes an explicit null frequency from an omitted field.
       // Include any other requested edits in this write so they succeed or fail together.
@@ -111,8 +119,8 @@ function updateTeamworkTask({ get, send }) {
       if (changeRepeat) task.repeatOptions = schedule || { frequency: null };
       if (estimate_minutes !== undefined) task.estimatedMinutes = estimate_minutes;
       if (name) task.name = name;
-      if (start_date) task.startAt = start_date;
-      if (due_date) task.dueAt = due_date;
+      if (start_date || clearStart) task.startAt = start;
+      if (due_date || clearDue) task.dueAt = due;
       if (assignee_ids) task.assignees = { userIds: assignee_ids.map(Number), companyIds: [], teamIds: [] };
       if (priority) task.priority = priority;
       if (progress !== undefined) task.progress = progress;
@@ -124,16 +132,21 @@ function updateTeamworkTask({ get, send }) {
       }
     } else if (Object.keys(patch).length) {
       await send('put', '/tasks/' + task_id + '.json', { 'todo-item': patch }, request);
-    } else if (repeating !== false && !schedule && estimate_minutes === undefined) return { error: 'Specify what to change.' };
+    } else if (!clearStart && !clearDue && repeating !== false && !schedule && estimate_minutes === undefined) return { error: 'Specify what to change.' };
     // Retry only the independent read. Replaying a PATCH can create another series.
     const wrote = useV3 || Object.keys(patch).length > 0;
     const read = () => schedule ? schedules.readSchedule(get, path, request, schedule) : get(path + '?include=users', request);
+    // Missing fields are not evidence of removal. A single-date clear must
+    // also preserve the other date unless the requester changed it.
+    const datesMatch=t=>Boolean(t) &&
+      (clearStart ? t.startDate===null : start_date ? t.startDate?.slice(0,10)===start_date : !clearDue || t.startDate===before.startDate) &&
+      (clearDue ? t.dueDate===null : due_date ? t.dueDate?.slice(0,10)===due_date : !clearStart || t.dueDate===before.dueDate);
     let readback;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         if (attempt) await wait(250, undefined, { signal: request.signal });
         readback = await read();
-        if (estimate_minutes === undefined || readback.task?.estimateMinutes === estimate_minutes) break;
+        if (datesMatch(readback.task) && (estimate_minutes === undefined || readback.task?.estimateMinutes === estimate_minutes)) break;
       }
       catch (error) {
         if (attempt || request.signal?.aborted || error.response?.status < 500)
@@ -146,14 +159,15 @@ function updateTeamworkTask({ get, send }) {
       || (estimate_minutes !== undefined && actual.estimateMinutes !== estimate_minutes)
       || (schedule && !schedules.matches(schedules.saved(actual, readback.included), schedule))
       || (repeating === false && taskRepeats(actual) !== false)
-      || (start_date && actual.startDate?.slice(0,10) !== start_date) || (due_date && actual.dueDate?.slice(0,10) !== due_date)
+      || !datesMatch(actual)
       || (priority && actual.priority !== priority) || (progress !== undefined && (actual.progress == null || Number(actual.progress) !== progress))
       || (assignee_ids && (actual.assignees?.length !== ids.length || JSON.stringify(ids) !== JSON.stringify(assignee_ids.map(String).sort())))) {
       return { uncertain_write: wrote, error: 'Teamwork accepted the update, but the task fields could not all be verified. Check the task before retrying.',
         verified:false,task_id:String(task_id),url:String(process.env.TEAMWORK_BASE_URL || '').replace(/\/$/, '') + '/app/tasks/' + task_id };
     }
     return { ok: true, verified: true, task_id: String(actual.id),
-      changed: Object.keys(input).filter(k => k !== 'task_id' && input[k] !== undefined), name: actual.name, start_date: actual.startDate,
+      changed: Object.keys(input).filter(k => k !== 'task_id' && input[k] !== undefined && !(k.startsWith('clear_') && !input[k])),
+      ...(!wrote && (clearStart || clearDue) && {unchanged:true}), name: actual.name, start_date: actual.startDate,
       due_date: actual.dueDate, priority: actual.priority, progress: actual.progress, assignee_ids: ids,
       ...(estimate_minutes !== undefined && { estimate_minutes: actual.estimateMinutes }),
       ...(repeating === false && { repeating: false }), ...(schedule && {repeating:true, repeat_schedule:schedule}),
