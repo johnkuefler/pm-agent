@@ -10,7 +10,7 @@ function slackCapabilities({teamwork,calendar,video,filing,timeBilling,browser,k
     ['teamwork_create_milestone','create milestones'],
     ['teamwork_apply_project_plan','build out a project plan with tasks'],
     ['teamwork_list_tasks','check tasks'],
-    ['teamwork_update_task','update tasks'],
+    ['teamwork_update_task','update tasks, including clearing start dates, due dates or both'],
     ['teamwork_add_comment','add comments'],
     ['teamwork_complete_task','complete tasks'],
     ['teamwork_reopen_task','reopen tasks']

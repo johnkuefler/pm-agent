@@ -208,3 +208,74 @@ for (const complete of [true, false]) {
     assert.equal(writes, 1);
   });
 }
+
+test('explicit date removal is a single verified update and its Slack receipt distinguishes a no-op',async()=>{
+  const {verifiedTaskReply}=require('../../src/surfaces/slack/verified-task-reply');
+  const e={id:'r',tool_name:'teamwork_update_task',access_mode:'write',status:'succeeded',audit:{complete_chain_verified:true}};
+  const reply=result=>verifiedTaskReply([e],new Map([['r',{name:e.tool_name,result}]]));
+  for(const set of ['start','due','both']){
+    const start=set!=='due',due=set!=='start';
+    const args={task_id:'4',clear_start_date:start,clear_due_date:due};
+    let task={id:4,name:'Review',startDate:'2027-01-03',dueDate:'2027-01-04',sequenceId:null};
+    let writes=0;
+    const update=updateTeamworkTask({get:async()=>({task}),send:async(method,path,body)=>{
+      writes++;
+      assert.equal(method,'patch');
+      assert.equal(path,'/projects/api/v3/tasks/4.json');
+      assert.deepEqual(body,{task:{...start&&{startAt:null},...due&&{dueAt:null}}});
+      task={...task,...start&&{startDate:null},...due&&{dueDate:null}};
+    }});
+    const out=await update(args);
+    assert.equal(out.verified,true);
+    assert.equal(reply(out).includes('No start date'),start);
+    assert.equal(reply(out).includes('No due date'),due);
+    assert.match(reply(await update(args)),/already matches/);
+    assert.equal(writes,1);
+  }
+});
+
+test('dates support a new value and a clear in the same edit, with no replay after a timeout',async()=>{
+  let reads=0,writes=0;
+  const before={id:4,startDate:'2027-01-01',dueDate:'2027-01-05',sequenceId:null};
+  const after={...before,startDate:'2027-02-02',dueDate:null,estimateMinutes:10};
+  const update=updateTeamworkTask({get:async()=>({task:++reads<3?before:after}),send:async(method,path,body)=>{
+    writes++;
+    assert.deepEqual(body,{task:{startAt:after.startDate,dueAt:null,estimatedMinutes:10}});
+    throw Object.assign(new Error('Timeout'),{code:'ETIMEDOUT'});
+  }});
+  const result=await update({task_id:'4',start_date:after.startDate,clear_due_date:true,estimate_minutes:10});
+  assert.ok(result.verified);
+  assert.equal(writes,1);
+  assert.equal(reads,3);
+});
+
+test('empty inputs never mean clear and only an explicit request can remove the repeat',async()=>{
+  let writes=0;
+  const task={id:4,sequenceId:5,startDate:'2027-01-01',dueDate:'2027-01-05'};
+  const update=updateTeamworkTask({get:async()=>({task:writes?{...task,dueDate:null,sequenceId:null}:task}),
+    send:async(method,path,body)=>{
+      writes++;
+      assert.deepEqual(body.task,{dueAt:null,repeatOptions:{frequency:null}});
+    }});
+  for(const fields of [{due_date:null},{start_date:''},{clear_due_date:true},{clear_due_date:'yes'},
+    {clear_start_date:true,start_date:'2027-01-02'},{clear_due_date:true,due_date:'2027-01-03'},
+    {clear_start_date:1},{clear_due_date:false},{clear_start_date:null}]){
+    assert.ok((await update({task_id:'4',...fields})).error);
+    assert.equal(writes,0);
+  }
+  assert.ok((await update({task_id:'4',clear_due_date:true,repeating:false})).verified);
+  assert.equal(writes,1);
+});
+
+test('incomplete evidence and unintended date changes never confirm a clear',async()=>{
+  for(const unexpected of [{dueDate:undefined},{startDate:null},{dueDate:'2027-01-05'},{id:5}]){
+    const before={id:4,startDate:'2027-01-01',dueDate:'2027-01-05',sequenceId:null};
+    let writes=0;
+    const update=updateTeamworkTask({get:async()=>({task:writes?{...before,dueDate:null,...unexpected}:before}),
+      send:async()=>{writes++;}});
+    const out=await update({task_id:'4',clear_due_date:true});
+    assert.equal(out.verified,false);
+    assert.equal(out.uncertain_write,true);
+    assert.equal(writes,1);
+  }
+});

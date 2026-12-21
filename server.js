@@ -2308,8 +2308,10 @@ const TEAMWORK_TOOLS = [
         estimate_minutes: { type: 'integer', minimum: 1, maximum: 100000, description: 'New total effort in minutes. Omit to keep the current estimate.' },
         repeat_schedule: repeatSchedules.schema,
         repeating: { type: 'boolean', enum: [false], description: 'Set to false to stop repeats. Omit to preserve the current setting.' },
-        start_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
-        due_date: { type: 'string', description: 'optional, YYYY-MM-DD' },
+        start_date: { type: 'string', description: 'Set a start date (YYYY-MM-DD). Omit to keep it.' },
+        due_date: { type: 'string', description: 'Set a due date (YYYY-MM-DD). Omit to keep it.' },
+        clear_start_date: { type: 'boolean', description: 'True only to remove the start date. To remove all dates, set both clear flags.' },
+        clear_due_date: { type: 'boolean', description: 'True only to remove the due date. Do not stop repeats without an explicit request.' },
         assignee_ids: { type: 'array', items: { type: 'string' }, description: 'optional — replaces assignees' },
         priority: { type: 'string', enum: ['low', 'medium', 'high'] },
         progress: { type: 'integer', description: 'optional 0-100' }

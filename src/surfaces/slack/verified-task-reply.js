@@ -44,7 +44,7 @@ function receipt(e, item) {
   }
   const create = e.tool_name === 'teamwork_create_task';
   const action = create ? (r.already_created ? 'I found the existing task ' : 'I created ') : 'I updated ';
-  const lines = [action + link(r.name) + '.'];
+  const lines = [r.unchanged && !create ? link(r.name)+' already matches your request.' : action + link(r.name) + '.'];
   const title = (text, id) => id ? clean(text).replace(new RegExp(' - ' + Number(id) + '$'), '') : clean(text);
   if (r.project && r.tasklist) lines.push(title(r.project,r.project_id) + ' / ' + title(r.tasklist,r.tasklist_id));
   const show = key => create || !r.changed || r.changed.includes(key);
@@ -56,6 +56,8 @@ function receipt(e, item) {
   else if (!create && show('assignee_ids') && r.assignee_ids?.length === 0) details.push('Unassigned');
   if (show('start_date') && r.start_date) details.push('Starts ' + date(r.start_date));
   if (show('due_date') && r.due_date) details.push('Due ' + date(r.due_date));
+  if (!create && r.changed?.includes('clear_start_date') && r.start_date===null) details.push('No start date');
+  if (!create && r.changed?.includes('clear_due_date') && r.due_date===null) details.push('No due date');
   if (show('priority') && r.priority) details.push(r.priority + ' priority');
   if (show('progress') && Number.isInteger(r.progress) && (!create || r.progress)) details.push(r.progress + '% complete');
   if (r.repeating === false) details.push('No longer repeats');
