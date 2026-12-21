@@ -1,70 +1,55 @@
-# Selective team conversation
+# Selective Slack participation
 
-Nora can participate in casual conversation in #pm-team (`C031HHSBM1Q`) without an
-@mention. This runs from signed Slack message events, not the hourly routine.
-The Slack app must be a channel member and subscribe to `message.channels` for
-public channels or `message.groups` for private channels, with matching history
-scopes. An `app_mention` subscription alone does not deliver untagged messages.
+Nora considers untagged conversation in internal channels she belongs to. The
+Slack app needs signed `message.channels` and `message.groups` events, matching
+history and channel read scopes, access to membership and user records, and
+`reactions:write` for emoji. DMs, explicit mentions, task follow-ups and active
+threads retain their own routing.
 
-Ordinary DMs, @mentions, task-detail follow-ups, and active work threads keep their
-existing routing. Other plain messages in #pm-team can enter a separate social
-path. It reads at most 12 recent messages from that channel or the current thread,
-keeps only the last 30 minutes, and asks for either silence or a brief reply.
-It has no tools, memories, private messages, linked-page fetches, or task actions.
-Social replies do not join an operational thread or create a task session.
+## Audience and judgment
 
-## Limits
+The bot checks the workspace, channel, membership and sender before considering
+the conversation. It skips Slack Connect, pending shares, guest channels,
+archived channels and unverifiable audiences. A private group must meet the
+same checks. Nora refreshes membership and confirms the target is still current
+before delivery. She drops stale, edited, overlapping and duplicate events.
 
-- Unprompted contributions: at most two per Chicago calendar day, two hours apart.
-- Clearly invited replies can continue without a tag. Evidence must include Nora's
-  name, a reply under her message, or a second-person response to her recent post;
-  the model must also judge that the message actually addresses her.
-- At most two replies in a 30-minute exchange before waiting for someone to address
-  Nora by name again. At least 30 seconds between replies and eight social replies
-  total per day, including invited replies.
-- At most one evaluation per 15 seconds, 80 per day. Overlapping events are dropped,
-  not queued. These are ceilings, not targets.
-- No replies to old events, bots, edits, file drops, URLs, user/broadcast mentions,
-  or obvious operational requests. The model stays silent for work discussions,
-  sensitive topics, frustration, and jokes nobody responded to.
-- Replies stay inline in channel conversation, or inside an existing thread.
+The emotional layer in `src/runtime/brain/social/participation.js` supplies
+judgment for both ordinary channel posts and active exchanges. The channel model
+sees the current message, up to eleven preceding turns from the last 30 minutes
+of this conversation, reaction counts, recent participation and the global
+expression setting. Zero turns off optional participation. The model decides
+whether to stay silent, pause, add a heart or celebration, or contribute one
+short line. Questions about abilities use the public capability description.
+The social model has no action tools, personal memory or linked-page access.
 
-## Occasional GIFs and personality
+A reaction targets the exact original message. A failed reaction stays quiet.
+Text goes to the channel. Occasionally a reviewed GIF replaces the visible text
+with an accessible fallback. Financial filtering, execution claim checks and
+the existing limits on GIF reuse still apply.
 
-On 30% of otherwise eligible evaluations, Nora can choose from four reviewed
-reactions: Kermit typing, Gatsby's toast, a computer thumbs-up, and a bewildered
-blink. This is an opportunity, not a posting probability or quota: the model still
-chooses silence, plain text, or a precisely fitting GIF. Her voice mixes dry
-understatement, playful confidence, and self-deprecation without a fixed catchphrase.
-Exact repeated punchlines from the recent conversation are suppressed.
+## Volume and evaluation
 
-A GIF replaces the visible text in one bot message, using Slack's
-[image block](https://docs.slack.dev/reference/block-kit/blocks/image-block/).
-The short text reply stays in the accessible notification fallback. A fixed alt
-description accompanies each image. An unavailable GIF falls back to text before
-posting. There is no second message or automatic retry after an uncertain send.
+Each channel has its own durable allowance. Unprompted contributions are at
+least two hours apart and limited to two per Chicago day. Invited continuation
+requires evidence of recent participation or a reply to Nora's message. The
+existing ceilings also limit total contributions to eight per day, with at
+least 30 seconds between them and two per exchange within 30 minutes. Reactions
+consume the same allowance as text. Evaluations are spaced at least 15 seconds
+apart with a daily limit of 80 per channel. Direct requests use separate paths.
 
-GIFs consume the same banter allowance and have extra durable limits: at most one
-per rolling 24 hours, three intervening text replies, and no consecutive reuse of
-the same reaction. A reserved or uncertain GIF attempt consumes this allowance too.
-The model receives IDs and descriptions, never URLs; the transport accepts only
-those reviewed IDs. No live GIF search, API key, or sharing of Slack conversation
-with a GIF search provider is involved. Media is hosted by GIPHY.
+The `slack-banter:<channel ID>` marker holds counters and delivery state.
+Events are claimed before inference and allowances reserved before sending.
+Uncertain sends are never automatically replayed. Check the
+`Slack ambient banter` log for individual outcomes.
 
-The existing financial-content scrubber applies regardless of who triggered the
-reply. Financial messages are excluded from context. Output with links, mentions,
-execution claims, or more than 350 characters is suppressed.
+The quality report separates ambient reactions, replies and silence from work
+latency. Only when the work queue is empty can an existing review slot sample
+an exchange. It verifies membership again and reads the unchanged Slack message
+and receipt in memory. The optional review stores ratings only. Possible missed
+warmth and interruptions are signals for review, never triggers for a reply.
 
-## Persistence and operations
-
-The `slack-banter:C031HHSBM1Q` operational marker stores counters, timestamps, and
-the last delivery receipt, not conversation text. Events are claimed before the
-model call; allowances are reserved durably before posting as Nora's bot. An
-uncertain send is never retried. Failures stay silent in Slack and emit a compact
-`Slack ambient banter` server log entry. Limits survive restarts. In production the
-social path waits for database hydration before accepting any events.
-
-Set `NORA_PM_TEAM_BANTER_ENABLED=false` to disable. For an immediate operator-only
-stop without deployment, set `disabled: true` on the existing marker using the
-authenticated markers API, preserving its other fields. Clear that flag to resume.
-No hourly task, project mapping, or new UI is involved.
+To disable ambient participation globally, set the existing
+`NORA_PM_TEAM_BANTER_ENABLED=false` switch. To pause one channel, set the
+`disabled` field on its marker to true through the authenticated markers API.
+Preserve the other fields. Clear the flag to resume.

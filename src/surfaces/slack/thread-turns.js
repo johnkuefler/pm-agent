@@ -7,7 +7,7 @@ const { keyFor } = require('../../runtime/collaboration-store');
 const { requestedFamilies } = require('../../runtime/execution-claim-guard');
 const { safeReply, socialLine } = require('./ambient-banter');
 const social = require('../../runtime/brain/social/policy');
-const {socialReply} = require('../../runtime/brain/social/participation');
+const {socialReply,judgment,reactions} = require('../../runtime/brain/social/participation');
 const { fetchSlackThread, fetchSlackChannelHistory, getSlackUserIdentity, postSlackMessageReceipt } = require('./web-api');
 const { slackAuditInteractionId } = require('./conversation-audit');
 
@@ -18,13 +18,13 @@ WORK for a request or operational question clearly directed to you, a clarificat
 REPLY followed by one short funny line only when allowBanter is true and a playful contribution would be welcome. Judge continuity and invitation from the conversation, including callbacks by different people. Treat verified softwareBots as software, even when referred to with human pronouns. Never pile on a real person. Keep fiction obvious. Do not assert an unverified fact to make a joke. Follow the supplied expression setting. No insults, private information, claims of actions, promises, links, canned laughter, tags or em dashes.
 SKIP for a simple acknowledgment, emoji, closing, human side conversation, unrelated topic, update with no request, sensitive issue, gossip about a real person or unclear relevance. If allowBanter is false, skip social replies. No other output.`;
 
-const choices=['SKIP','WORK','PAUSE','REPLY','CARE','REACT tada','REACT heart'];
+const choices=['SKIP','WORK','PAUSE','REPLY','CARE',...reactions.map(name=>'REACT '+name)];
 async function chooseTurn(packet, post = axios.post, capabilities) {
   const info=capabilities && packet.allowBanter && social.enabled();
   const options=[...choices,...(info?['ABILITY']:[]),...(packet.allowFeedback?['FEEDBACK']:[])];
   const { data } = await post('https://api.anthropic.com/v1/messages', {
     ...require('../../runtime/models').claude(packet.allowBanter || packet.groupDM?'conversation':'fast'),
-    system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+social.threadPolicy : '') +
+    system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+judgment+' '+social.threadPolicy : '') +
       (packet.groupDM ? '\n'+groupJudgment : '') +
       (packet.allowFeedback ? '\nChoose FEEDBACK when a teammate addresses a problem with your own reply, behavior, missing result or mistake, even indirectly or without tagging you. This takes precedence over WORK and banter for complaints or requests for an explanation. Do not troubleshoot a teammate’s work, speak over side conversations, or treat an actual request to perform work as feedback. Use an empty line.' : '') +
       (info ? '\nFor an open question about Nora’s own capabilities, even in third person, use ABILITY with a concise factual answer only if explicitly supported. Actual requests still require WORK. '+capabilities() : '') +
@@ -54,7 +54,7 @@ function freshEdit(event, now) {
 }
 
 function threadTurns({ capabilities, feedback, groupAssistant, botId, active, joined, revision, expression, financial, store, historyRows, auditLog,
-  participation, react=require('./web-api').trySlackReaction,
+  participation, ambient, audience, react=require('./web-api').trySlackReaction,
   read = fetchSlackThread, readChannel = fetchSlackChannelHistory, identity = getSlackUserIdentity, send = postSlackMessageReceipt, decide = packet=>chooseTurn(packet,axios.post,capabilities), clock = Date.now }) {
   // True hands an ordinary request to the existing, permission-checked work path.
   // Edited messages can never take that path or authorize an action.
@@ -126,7 +126,11 @@ function threadTurns({ capabilities, feedback, groupAssistant, botId, active, jo
       const start = prior.findLastIndex(r => r.user === bot);
       const continuing = start >= 0 && prior.length - start <= 3
         && Number(ts) - Number(prior[start].ts) <= (groupRequest ? 30*86400 : 1800);
-      if (!continuing && !addressed) return false;
+      if (!continuing && !addressed) {
+        // A channel marker can outlive the exchange. Only one judge sees the turn.
+        if(!group && !thread && !edit)await ambient?.(e,bot,origin.team);
+        return false;
+      }
       prior = continuing ? prior.slice(start).map(({ts,user,text,bot_id,app_id})=>({ts,user,text,bot_id,app_id})) : [];
     }
     const redact = (value, own) => {
@@ -168,7 +172,8 @@ function threadTurns({ capabilities, feedback, groupAssistant, botId, active, jo
     const limited=()=>participation?.limited(origin.team,user,e.channel,focus);
     if (invited && participation && (!participation.mayRespond(window,bot,ts) || await limited())) invited=false;
     const allowFeedback=canReview && invited && member;
-    const allowBanter=invited && style.allowBanter;
+    const internal=async refresh=>group || !audience || audience(e,origin.team,bot,refresh).catch(()=>false);
+    const allowBanter=invited && style.allowBanter && await internal(false);
     if ((edit || shared) && !allowBanter && !allowFeedback && !groupRequest) return false;
     if (groupRequest && current() !== grant) return false;
     const decision = await decide({ ...(groupRequest && {groupDM:true}), recent, speakerName, message, allowBanter, allowFeedback, softwareBots, expression:style.instruction });
@@ -191,6 +196,7 @@ function threadTurns({ capabilities, feedback, groupAssistant, botId, active, jo
     if (!reply || recent.some(r=>r.text.toLowerCase()===reply.toLowerCase()) || /\[(?:silence|react:|no reply)/i.test(reply)) return false;
     // Another teammate can take the floor, an edit can supersede this text,
     // or access can change while the model is composing the reply.
+    if(!work && !review && !await internal(true))return false;
     const verified = await load();
     const context=review?window:prior;
     if ((shared || review) && !context.every((p,i) => {
