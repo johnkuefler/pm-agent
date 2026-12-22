@@ -131,7 +131,7 @@ function createMeetingAppraisal({ classify, available, publish, onDecision, acou
       // Once speech has settled there may be no further caption to trigger
       // recovery. Retry a failed classification once within the same budgets.
       // A new speaker, a changed caption or a completed decision wins.
-      if(!retry && acoustic && settled && group?.() && revision===generation &&
+      if(!retry && acoustic && settled && revision===generation &&
           !decision && pending.get(revision)===request)return assess(turn,revision,true,false,true);
     } finally {
       clearTimeout(deadline);

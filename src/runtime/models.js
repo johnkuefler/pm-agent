@@ -46,8 +46,7 @@ function registry(){
   // Small JSON replies must leave room for the answer. Thinking controls differ by generation.
   function claude(role,config) {
     const id=model(role);
-    return {model:id,...(id===haiku?{thinking:{type:'disabled'}}:
-      id===sonnet?{thinking:{type:'adaptive'}}:{}),
+    return {model:id,...(id===haiku?{thinking:{type:'disabled'}}:{}),
       ...(id===sonnet||config?{output_config:{...(id===sonnet && {effort:'low'}),...config}}:{})};
   }
   function control(options){
