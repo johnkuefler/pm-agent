@@ -218,6 +218,21 @@ test('broad project questions combine fresh permitted tasks and GitHub, includin
   f.partial=true;
   assert.deepEqual((await f.ask(audience,overview)).sources,[]);
 });
+test('spoken attribution reopens both records without inventing a new answer or losing GitHub',async()=>{
+  const f=fixture();await f.github.refresh(signal);
+  const audience=async()=>({...ctx,spoken:true,direct:false,projects:['1']});
+  const first=await f.ask(audience,overview);
+  const decision={route:'followup',sources:[],detail:'citation'};
+  assert.ok(requested(decision,first.briefTurn));
+  const cite=()=>f.service.respond('How do you know?',decision,first.briefTurn,audience,signal);
+  const reply=await cite();
+  assert.match(reply.text,/GitHub/);
+  assert.match(reply.text,/Teamwork/);
+  assert.deepEqual(reply.sources,first.sources);
+  assert.equal(f.asked.length,1);
+  f.revoked=true;
+  assert.deepEqual((await cite()).sources,[]);
+});
 test('advice and verification keep the original cross-source topic through multiple turns',async()=>{
   const f=fixture();await f.github.refresh(signal);
   const audience=async()=>({...ctx,spoken:true,direct:false,projects:['1']});

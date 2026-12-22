@@ -8,7 +8,7 @@ const unavailable={text:'I couldn’t verify a current GitHub update for that re
 const key=r=>identity(resource(r));
 function continuation(decision,prior){
   return prior?.github && decision?.route==='followup' && !decision.sources?.length &&
-    (!prior.combined || ['ordinary','overview','advice','verify'].includes(decision.detail));
+    (!prior.combined || ['ordinary','overview','advice','verify','citation'].includes(decision.detail));
 }
 function requested(decision,prior){
   return decision?.sources?.includes('github') || continuation(decision,prior);
@@ -129,9 +129,14 @@ function githubAnswers({github,semantic,briefs,history,policy,financial,access,s
       const ordered=new Set(hits.map(h=>authorized.get(h.key)).filter(Boolean));
       if(pool.length<=6)for(const r of pool)ordered.add(r);
       const evidence=[],selected=[];
-      for(const r of [...ordered].slice(0,4)){
-        if(!await permitted(r,first,signal))return denied;
-        const record=await github.read(r);
+      const candidates=[...ordered].slice(0,4);
+      const records=await Promise.all(candidates.map(async r=>{
+        if(!await permitted(r,first,signal))return false;
+        return github.read(r);
+      }));
+      if(records.includes(false))return denied;
+      for(const [i,r] of candidates.entries()){
+        const record=records[i];
         if(!record)continue;
         const hit=hits.find(h=>h.key===key(r));
         const excerpt=hit&&passageRead(page(record),hit);
@@ -160,7 +165,16 @@ function githubAnswers({github,semantic,briefs,history,policy,financial,access,s
       const prompt=same?{previousQuestion:prior.question,latestQuestion:question,...(spoken&&{spoken:true}),
         ...(context && context===prior.context && prior.reply && {previousReply:prior.reply}),
         ...(anchor!==prior.question && {originalQuestion:anchor})}:spoken?{spoken:true,latestQuestion:question}:question;
-      const result=await synthesize(combined?client.name:'GitHub',evidence,financial,signal,prompt);
+      // Attribution can use the actual references without another generation.
+      // Require the same URLs, GitHub rows and permissions before speaking.
+      const citing=spoken && same && decision.detail==='citation' && prior.urls?.length;
+      let result;
+      if(citing){
+        const refs=prior.urls.map(url=>evidence.findIndex(s=>s.url===url &&
+          (s.type!=='github'||prior.refs?.includes(hash(s.url,s.text)))));
+        if(refs.includes(-1))return unavailable;
+        result={text:require('../knowledge-answer').spokenCitation(refs.map(i=>({type:evidence[i].type}))),refs};
+      }else result=await synthesize(combined?client.name:'GitHub',evidence,financial,signal,prompt);
       const sources=[...new Map(result.refs.map(i=>evidence[i]).filter(Boolean).map(s=>[s.url,{
         title:s.title,url:s.url,resource:'agency:'+s.type+':'+s.key,documentId:s.key
       }])).values()];
@@ -168,9 +182,11 @@ function githubAnswers({github,semantic,briefs,history,policy,financial,access,s
       if(combined&&!sources.some(s=>s.resource.startsWith('agency:teamwork:')))return unavailable;
       const last=await audience();
       if(JSON.stringify(last)!==JSON.stringify(first))return denied;
-      for(const note of evidence.filter(s=>s.type==='meeting'))
-        if(!await history.allowed(note.key,last.users,signal,note.revision,agency(last)))return denied;
-      for(const r of selected)if(!await permitted(r,last,signal)||!await github.read(r))return denied;
+      const checks=await Promise.all([
+        ...evidence.filter(s=>s.type==='meeting').map(note=>history.allowed(note.key,last.users,signal,note.revision,agency(last))),
+        ...selected.map(async r=>await permitted(r,last,signal) && await github.read(r))
+      ]);
+      if(!checks.every(Boolean))return denied;
       if(last.share && last.share.expires<=now())return denied;
       signal?.throwIfAborted();
       const keys=[...new Set(sources.filter(s=>s.resource.startsWith('agency:github:')).map(s=>s.documentId))];

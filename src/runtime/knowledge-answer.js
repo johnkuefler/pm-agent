@@ -6,7 +6,7 @@ const spokenText = text => [...text].slice(0,850).join('');
 // Full titles and links still go to chat. Reading several project codes aloud
 // can take longer than the answer itself.
 function spokenCitation(records) {
-  const systems={teamwork:'Teamwork',fleet:'Fleet',wiki:'the client wiki',confluence:'Confluence',meeting:'the meeting notes'};
+  const systems={teamwork:'Teamwork',github:'GitHub',fleet:'Fleet',wiki:'the client wiki',confluence:'Confluence',meeting:'the meeting notes'};
   const names=records.map(r=>systems[r.type] || 'the shared records');
   const labels=records.map((r,i)=>r.title+' in '+names[i]);
   const brief=labels.join(' and ').length<=64 && records.every(r=>r.title && !/\d/.test(r.title));
