@@ -406,7 +406,7 @@ async function answerKnowledge({ groupSpeaker, style, affect, extraChecks, expre
       step<toolRounds && catalog.length && needsTools && !control?.cooldown()
       ? organization && step ? [READ] : [READ,SEARCH] : undefined;
     const { data } = await infer('https://api.anthropic.com/v1/messages', {
-      ...require('./models').claude(!documentation && !note && !focused && !wantsWiki && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation'), max_tokens: spoken ? 380 : 650, system:maySearch?system+' '+continuation:system, messages, output_config: { format:maySearch?searchFormat:responseFormat },
+      ...require('./models').claude(!documentation && !note && !focused && !wantsWiki && (roundup || indexed.length) && recentPages.length && !productRanking?'fast':'conversation', { format:maySearch?searchFormat:responseFormat }), max_tokens: spoken ? 380 : 650, system:maySearch?system+' '+continuation:system, messages,
       ...(tools && {tools}),
     }, { signal, timeout: 14000, headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
     check();

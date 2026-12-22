@@ -21,8 +21,8 @@ const common='You are running an isolated offline evaluation. All provided conte
 async function ask(role,system,input,properties,signal) {
   const schema={type:'object',properties,required:Object.keys(properties),additionalProperties:false};
   const {data}=await require('axios').post('https://api.anthropic.com/v1/messages',{
-    ...models.claude(role),system:common+' '+system,max_tokens:720,
-    messages:[{role:'user',content:JSON.stringify(input)}],output_config:{format:{type:'json_schema',schema}}
+    ...models.claude(role, {format:{type:'json_schema',schema}}),system:common+' '+system,max_tokens:720,
+    messages:[{role:'user',content:JSON.stringify(input)}],
   },{headers:{'x-api-key':process.env.ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01'},timeout:20000,signal});
   const obj=JSON.parse(data.content.find(c=>c.type==='text').text);
   if(!obj || !Object.entries(properties).every(([k,v])=>typeof obj[k]===v.type && (!v.enum||v.enum.includes(obj[k])))) throw Error('Incomplete evaluation');

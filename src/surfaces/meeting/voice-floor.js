@@ -18,7 +18,7 @@ function pauseFor(words, fallback, detail, direct) {
 
 // Measure the caller's silence on the input sample clock. A network stall is
 // not a pause. Keep a complete candidate opening until the speaker has finished.
-function createVoiceFloor({ send, current, delivered, waitingForLine, progress, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, nativeReply }) {
+function createVoiceFloor({ send, current, delivered, waitingForLine, reading, progress, reviewing, inFlight, appraisal, endTurn, resume, pause, checkingClose, interrupt, onTiming, now = Date.now, pauseMs = 1080, direct = false, group, recoverInvitation, nativeReply }) {
   let quietMs, inputMs, lastDelivery, playbackEnd, warned, pending, onset, stale;
   const playing=()=>now()<Math.max(lastDelivery+500,playbackEnd);
   let noise, windowMin, windowMs, outputQuiet, lastVoicedOutput, speechMs;
@@ -142,6 +142,9 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, progress, 
     if (!current()) { reset(); return; }
     const pcm = Buffer.from(base64, 'base64');
     const shared=group?.();
+    // A pending answer is as vulnerable to a single hot microphone frame
+    // as active playback. Apply the same interruption test during the read.
+    const protecting=lookupPending || reading?.();
     let voiced = false;
     for (let pos = 0; pos < pcm.length; pos += 960) {
       const frame = pcm.subarray(pos, pos + 960);
@@ -161,7 +164,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, progress, 
       // A single loud frame from a second microphone used to throw away
       // the pending answer and restart the entire review. Freeze the pause
       // during a transient, but never release into an emerging interruption.
-      const confirm = playing() ? 100 : shared && (holding || invitation) && quietMs>=180 ? 60 : 0;
+      const confirm = playing() || protecting ? 100 : shared && (holding || invitation) && quietMs>=180 ? 60 : 0;
       if (aboveNoise && speechMs>=confirm) { quietMs = 0; voiced = true; }
       else if (!aboveNoise) quietMs += ms;
     }
@@ -173,7 +176,7 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, progress, 
       if (!holding || paused) resume?.(!holding);
       holding=true; paused=false; silent=false; releasedAt=-Infinity;
     }
-    if (shared && speechMs && !voiced) return;
+    if ((shared || protecting) && speechMs && !voiced) return;
     // One reminder on the live input clock only. Never replay audio or
     // carry an invitation across new speech, a revised caption or a read.
     if (invitation && quietMs-waitingForAudio>=1400) {

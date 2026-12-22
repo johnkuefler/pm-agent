@@ -482,17 +482,18 @@ test('only transient failures are retried once and a cancelled draft stays cance
 
 test('a silent provider gets one recovery while playback and interruptions retire it',()=>{
   const {createVoiceFloor}=require('../../src/surfaces/meeting/voice-floor');
-  for(const path of ['silence','played','interrupted','disconnected']){
+  for(const path of ['silence','transient','played','interrupted','disconnected']){
     let clock=0,calls=0;
     const floor=createVoiceFloor({current:()=>true,send(){},now:()=>clock});
     const pcm=v=>Buffer.alloc(960,v).toString('base64');
     floor.submitted('Checked',false,0,true,()=>calls++);
     if(path==='played')floor.output({type:'session.output_audio.delta',delta:pcm(7)});
-    if(path==='interrupted')floor.input(pcm(7));
+    if(path==='transient')floor.input(pcm(7));
+    if(path==='interrupted')for(let i=0;i<5;i++)floor.input(pcm(7));
     if(path==='disconnected')floor.reset();
     clock=2000;floor.input(pcm(0));assert.equal(calls,0);
     clock=3000;floor.input(pcm(0));clock+=4000;floor.input(pcm(0));
-    assert.equal(calls,path==='silence'?1:0);
+    assert.equal(calls,path==='silence'||path==='transient'?1:0);
   }
 });
 

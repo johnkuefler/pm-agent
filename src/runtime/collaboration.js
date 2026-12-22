@@ -224,6 +224,11 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       if(!options.decision && agencyRoom())return {text:'I missed which records you meant. Could you say that again?',sources:[]};
       const priorTurn=options.history?.at(-1)?.briefTurn;
       const named=agencyRoom() && agency.client(options.question);
+      // A named client can be the entire next utterance after a broad
+      // question. Resolve it against the live directory before reusing scope.
+      if(named && options.decision?.route==='followup' && !options.decision.sources?.length &&
+          (!priorTurn || priorTurn.client!==named.name) && ['overview','another','ordinary'].includes(options.decision.detail))
+        options={...options,roundup:false,decision:{...options.decision,route:'brief',detail:'overview',focus:'current'}};
       const automatic=activity?.overview(options.decision) && named && !options.roundup && !options.appraisal?.organization;
       if(automatic || activity?.requested(options.decision,priorTurn)){
         const result=await activity.respond(options.question,options.decision,priorTurn,async()=>
@@ -238,7 +243,10 @@ function createCollaboration({ app, db, getGoogleAccessToken, loadCalendarState,
       const intent=briefIntent(options.decision,priorTurn);
       const types=options.decision?.sources||[];
       const requested=types.filter(t=>['teamwork','wiki','fleet'].includes(t));
-      if(options.roundup && !named)return {text:'Which client or project would you like an update on?',sources:[]};
+      if(options.roundup && !named && (!priorTurn?.client || options.decision.route==='roundup' || options.decision.detail==='another')){
+        if(!scopeNow()?.workspace)return scopedAnswer();
+        return require('./brain/agency-delivery').spokenRoundup({...options,store,briefs:agency,financial,scopeNow});
+      }
       if(!intent.asking && (!named && !requested.length || types.length && !requested.length))return scopedAnswer();
       const question=options.question;
       const client=named || historyClient(intent,priorTurn?.client) ||

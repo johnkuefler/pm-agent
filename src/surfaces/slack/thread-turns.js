@@ -22,16 +22,16 @@ const choices=['SKIP','WORK','PAUSE','REPLY','CARE',...reactions.map(name=>'REAC
 async function chooseTurn(packet, post = axios.post, capabilities) {
   const info=capabilities && packet.allowBanter && social.enabled();
   const options=[...choices,...(info?['ABILITY']:[]),...(packet.allowFeedback?['FEEDBACK']:[])];
+  const config={format:{type:'json_schema',schema:{type:'object',additionalProperties:false,
+    properties:{decision:{type:'string',enum:options},line:{type:'string'}},required:['decision','line']}}};
   const { data } = await post('https://api.anthropic.com/v1/messages', {
-    ...require('../../runtime/models').claude(packet.allowBanter || packet.groupDM?'conversation':'fast'),
+    ...require('../../runtime/models').claude(packet.allowBanter || packet.groupDM?'conversation':'fast', config),
     system: SYSTEM + (social.enabled() ? '\nAdditional decisions: '+judgment+' '+social.threadPolicy : '') +
       (packet.groupDM ? '\n'+groupJudgment : '') +
       (packet.allowFeedback ? '\nChoose FEEDBACK when a teammate addresses a problem with your own reply, behavior, missing result or mistake, even indirectly or without tagging you. This takes precedence over WORK and banter for complaints or requests for an explanation. Do not troubleshoot a teammate’s work, speak over side conversations, or treat an actual request to perform work as feedback. Use an empty line.' : '') +
       (info ? '\nFor an open question about Nora’s own capabilities, even in third person, use ABILITY with a concise factual answer only if explicitly supported. Actual requests still require WORK. '+capabilities() : '') +
       '\nUse the decision field for the label. Put only the spoken line in line for REPLY, CARE or ABILITY, otherwise use an empty string.',
-    max_tokens: 150,
-    output_config:{format:{type:'json_schema',schema:{type:'object',additionalProperties:false,
-      properties:{decision:{type:'string',enum:options},line:{type:'string'}},required:['decision','line']}}},
+    max_tokens: 320,
     messages: [{ role: 'user', content: JSON.stringify(packet) }],
   }, { headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, timeout: 6000 });
   if(data.stop_reason!=='end_turn')return 'SKIP';

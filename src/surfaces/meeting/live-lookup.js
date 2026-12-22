@@ -102,8 +102,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     transcriptRevision = undefined;
     spoken='';preface=null;previous=undefined;
   }
-  function stopPending() {
+  function stopPending(reason='superseded') {
     clearTimeout(timer);
+    if(turnDelivery)turnDelivery.cancelled=reason;
     turnDelivery = null;
     pending?.abort();
     pending = null;
@@ -124,7 +125,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     awaitingWords=true;
     clearTimeout(timer);
     if(turnDelivery?.submitted)pending?.abort();
-    else stopPending();
+    else stopPending(newTurn?'new_speech':'audio_tail');
   }
   // On the live relay a fresh stretch of speech always calls resume first.
   // A detached caption in silence must not supersede an active or completed read.
@@ -152,7 +153,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(previous.native)checked=undefined;
     }
     restating=undefined;
-    stopPending();
+    stopPending('caption_revision');
     const gap = event.start_ms - lastEnd;
     freshReply=true;
     // Speech recognition may close a segment after "Look it up in Confluence."
@@ -213,7 +214,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     if(conversational && !checkWords && decision.route!=='this_meeting')return;
     if(conversational && hasReply(transcriptRevision))return;
     if(local || (isDirect() || directed) && (['brief','history','knowledge','roundup'].includes(decision.route) ||
-      (decision.route==='followup' && (decision.sources?.length||prior?.roundup||prior?.sources?.length||prior?.briefTurn))))
+      (decision.route==='followup' && (decision.sources?.length||prior?.roundup||prior?.sources?.length||prior?.briefTurn||prior?.unresolved||decision.focus==='current'))))
       schedule(local,decision,checkWords,directed);
   }
   function schedule(local,decision,checkWords,directed){
@@ -222,7 +223,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     // The classifier has already established a complete question or a
     // follow-up anchored to this audience. Playback still waits for the floor.
     const sharedRead=!local && decision.route!=='roundup';
-    const ready=!preface && (sharedRead && (decision.clarify || decision.focus==='current' || decision.route==='followup' || decision.route==='history' ||
+    const ready=!preface && (decision.route==='roundup' || sharedRead && (decision.clarify || decision.focus==='current' || decision.route==='followup' || decision.route==='history' ||
       (decision.detail==='verify' && decision.sources?.length)) ||
       checkWords);
     const directOnly=!directed && (!local || checkWords);
@@ -377,11 +378,11 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       relevant.find(h=>h.readback && h.briefTurn?.callDate===decision.callDate);
     // A confirmed lookup owns the response even when the appraiser won
     // the race. Don't also cue a native answer at the end of the turn.
-    delivery.waiting=!recheck && (!!isDiscussion || historical || route==='knowledge');
+    delivery.waiting=!recheck && (!!isDiscussion || historical || ['knowledge','brief','roundup'].includes(route));
     const dateAnswer = route==='local_date' && require('../../lib/scheduling').agencyDateLabel();
-    const continuing=prior?.roundup && (route==='followup' || ['verify','citation','another'].includes(decision?.detail));
+    const continuing=prior?.roundup && (route==='followup' || route!=='brief' && ['verify','citation','another'].includes(decision?.detail));
     const update=!isDiscussion && (route==='roundup' || (continuing && (decision.detail==='citation' || !decision.sources?.length)));
-    const roundup = update && canLookup() && scope?.resources?.some(id=>['teamwork','fleet','wiki'].includes(scope.catalog?.[id]?.type));
+    const roundup = update && canLookup() && (!!scope?.workspace || scope?.resources?.some(id=>['teamwork','fleet','wiki'].includes(scope.catalog?.[id]?.type)));
     const clarifyTopic = update && !roundup;
     const allowed = () => Boolean(scopeNow() && (isDiscussion || dateAnswer || clarifyTopic || canLookup()));
     const key = keyFor('lookup', [bot, id]);
@@ -543,7 +544,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       if(candidate && prepared===candidate)discardPreview();
       if (pending === controller) pending = null;
       controller.abort();
-      logger.info?.('Meeting lookup', { bot, turn: id, status });
+      if(status==='cancelled')failure=delivery.cancelled || 'context_changed';
+      logger.info?.('Meeting lookup', { bot, turn: id, status, route, failure });
       if (claimed) await store.update(key, r => r?.status === 'started' ? { ...r, status, sources, failure, submittedAt, prepared:delivery.prepared, timing:delivery.timing } : null);
     }
   }
@@ -553,6 +555,7 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
     return true;
   }
   return { acceptsCaption, hear, delegate, cancel, resume, classified, context, delivered, waitingForLine, prepare,takeCheck,recentCheck,
+    reading:()=>!!pending && !turnDelivery?.submitted,
     progress:()=>turnDelivery?.progress && !turnDelivery.submitted };
 }
 module.exports = { voiceLookup };

@@ -6,6 +6,49 @@ const {answerKnowledge}=require('../../src/runtime/knowledge-answer');
 const {createMeetingAppraisal}=require('../../src/runtime/brain/meeting-appraisal');
 const {setTimeout:delay}=require('node:timers/promises');
 
+test('a broad update and a named follow-up work even without provider delegation or a prior citation',async t=>{
+  const reads=[];
+  let decision;
+  const bridge=voiceLookup({bot:'qa',direct:true,scopeNow:()=>({workspace:'staff',revision:1}),available:()=>true,logger:{},send(){},
+    appraisal:()=>decision,store:{update:async()=>({changed:true})},references:async()=>{},
+    answer:async o=>{reads.push(o);return {text:'I need a bit more context.',sources:[]};}});
+  t.after(bridge.cancel);
+  for(const [i,route] of ['roundup','followup','brief'].entries()){
+    bridge.resume();
+    const delta=['Anything happening across clients?','How about Oak?','Can you catch me up on Birch?'][i];
+    bridge.hear({type:'session.input_transcript.delta',delta,start_ms:i*4500,end_ms:i*4500+500});
+    decision={route,move:'work',detail:'overview',focus:'current',sources:[]};
+    bridge.classified(decision,delta);
+    await delay(10);
+    await bridge.delegate({delegation:{target:'client',id:'duplicate'+i}});
+    assert.equal(reads.length,i+1);
+    assert.equal(reads[i].question,delta);
+  }
+  assert.equal(reads[0].roundup,true);
+  assert.ok(!reads[2].roundup);
+});
+
+test('agency highlights cite a current project, avoid repeats, and recheck the audience',async()=>{
+  const {spokenRoundup}=require('../../src/runtime/brain/agency-delivery');
+  let scope;
+  const rows=['A','B','C','D','E'].map(name=>({value:{client:name,name,sections:[{
+    type:name==='D'?'meeting':'teamwork',title:name,key:name,text:name,url:'https://example.org/'+name,at:Date.now()
+  }]}}));
+  const opts={store:{scan:async()=>rows},signal:new AbortController().signal,financial:v=>v==='C',
+    briefs:{read:async(id,b)=>id==='B'?null:b},history:[{roundup:true,briefTurn:{client:'E'}}],
+    scopeNow:()=>scope,question:'Any client news?',synthesize:async(_,pages)=>{
+      assert.deepEqual(pages.map(p=>p.key),['A']);
+      return {text:'A is in review.',refs:[0]};
+    }};
+  scope={revision:1};
+  assert.deepEqual((await spokenRoundup(opts)).sources,[]);
+  scope={workspace:'agency',revision:2};
+  const answer=await spokenRoundup(opts);
+  assert.equal(answer.briefTurn.client,'A');
+  assert.equal(answer.sources[0].url,'https://example.org/A');
+  assert.deepEqual((await spokenRoundup({...opts,synthesize:async()=>{scope=null;return {refs:[0],text:'A'};}})).sources,[]);
+});
+
 test('an audio tail after the last caption can finish the same directed question only once',async()=>{
   for(const mode of ['tail','fresh','changed','aside','delivered']){
     const reads=[];

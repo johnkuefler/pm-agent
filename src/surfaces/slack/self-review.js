@@ -69,10 +69,10 @@ function feedbackService({historyRows,financial,capabilities,post=axios.post,bui
     const previous=prior&&scoped.find(r=>r.inbound_ts===prior.ts);
     const packet={question,replies,expression,...(previous&&{previousRequest:{...signals(previous,build),text:clean(prior.text)}})};
     try {
+      const config={format:{type:'json_schema',schema:{type:'object',additionalProperties:false,
+        properties:{category:{type:'string',enum:categories},line:{type:'string'}},required:['category','line']}}};
       const {data}=await post('https://api.anthropic.com/v1/messages',{
-        ...claude('conversation'),max_tokens:240,system:system+' Capabilities: '+JSON.stringify(capabilities(true)),
-        output_config:{format:{type:'json_schema',schema:{type:'object',additionalProperties:false,
-          properties:{category:{type:'string',enum:categories},line:{type:'string'}},required:['category','line']}}},
+        ...claude('conversation', config),max_tokens:240,system:system+' Capabilities: '+JSON.stringify(capabilities(true)),
         messages:[{role:'user',content:JSON.stringify(packet)}]
       },{headers:{'x-api-key':process.env.ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01'},timeout:5000});
       if(data.stop_reason!=='end_turn')throw Error('Incomplete');

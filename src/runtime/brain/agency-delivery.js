@@ -69,6 +69,40 @@ function draftKey(name,question,pages){
     [caption(question.latestQuestion),caption(question.previousQuestion)];
   return JSON.stringify([name,turn,fingerprint(pages),pages.map(p=>[p.revision,p.meetingDay,p.updated,p.previouslyCited,p.attendanceVerified])]);
 }
+// Use the same current, shareable project samples as individual briefs. No
+// cross-client transcript search or per-project network calls on a live turn.
+async function spokenRoundup({store,briefs,financial,scopeNow,signal,question,history=[],synthesize=summarize}){
+  const scope=scopeNow();
+  const missing={text:'I couldn’t verify a current client highlight from the briefs.',sources:[]};
+  if(!scope?.workspace)return missing;
+  const seen=new Set(history.filter(h=>h.roundup).map(h=>h.briefTurn?.client));
+  const samples=[];
+  for(const {value:b} of await store.scan('agencybrief')){
+    signal.throwIfAborted();
+    if(!b?.client || !b.name || financial(b.name) || seen.has(b.name))continue;
+    const brief=await briefs.read(b.client,b);
+    if(!brief)continue;
+    for(const s of brief.sections){
+      if(!['teamwork','fleet'].includes(s.type) || !s.text || !s.url || financial(s.text) || financial(s.title) || financial(s.url))continue;
+      const activity=Date.parse(s.activityAt || (s.type==='fleet'?s.text.split(' | ',1)[0]:'')) || 0;
+      samples.push({...s,client:b.name,title:b.name+' / '+s.title,activity});
+    }
+  }
+  samples.sort((a,b)=>Number(!!b.blocked)-Number(!!a.blocked) || b.activity-a.activity);
+  const clients=new Set();
+  const pages=samples.filter(s=>!clients.has(s.client) && clients.add(s.client)).slice(0,12);
+  const current=()=>{
+    const now=scopeNow();
+    return now?.revision===scope.revision && now?.workspace===scope.workspace;
+  };
+  if(!pages.length || !current())return missing;
+  const result=await synthesize('Agency',pages,financial,signal,{roundup:true,latestQuestion:question});
+  signal.throwIfAborted();
+  const page=pages[result.refs[0]];
+  if(!page || result.refs.length!==1 || !current() || financial(result.text))return missing;
+  return {text:result.text,sources:[{title:page.title,url:page.url,resource:'agency:'+page.type+':'+page.key,documentId:page.key}],
+    briefTurn:{client:page.client,route:'brief',detail:'overview',question,urls:[page.url]}};
+}
 function agencyDelivery({github,semantic,personal,briefs,access,history,documents,store,financial,serialize,post,botId,slackScopeNow,workspace,reviews,synthesize=summarize}) {
   async function respond(q,client,audience,signal,prior,options={}) {
     const {detail,route,citing}=options;
@@ -339,4 +373,4 @@ function agencyDelivery({github,semantic,personal,briefs,access,history,document
   }
   return {inbound,respond,enabled};
 }
-module.exports={agencyDelivery,readableSection,briefIntent,taskPointers,historyClient};
+module.exports={agencyDelivery,readableSection,briefIntent,taskPointers,historyClient,spokenRoundup};
