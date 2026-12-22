@@ -90,7 +90,7 @@ async function spokenRoundup({store,briefs,financial,scopeNow,signal,question,hi
   }
   samples.sort((a,b)=>Number(!!b.blocked)-Number(!!a.blocked) || b.activity-a.activity);
   const clients=new Set();
-  const pages=samples.filter(s=>!clients.has(s.client) && clients.add(s.client)).slice(0,12);
+  const pages=selected(samples.filter(s=>!clients.has(s.client) && clients.add(s.client)));
   const current=()=>{
     const now=scopeNow();
     return now?.revision===scope.revision && now?.workspace===scope.workspace;

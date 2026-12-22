@@ -247,7 +247,8 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       run(randomUUID(), {id:null,directOnly}, decision).catch(()=>logger.warn?.('Meeting document read unavailable'));
     };
     // Claim the turn before any buffered voice can be released.
-    if(ready && !grace && (checkWords || historical || decision.clarify || directed && needsSource))return start();
+    if(ready && !grace && (checkWords || historical || decision.clarify || directed && needsSource ||
+        decision.route==='followup' && decision.detail==='citation'))return start();
     timer=setTimeout(start,grace?180:ready?0:Math.max(0,settleMs-(now()-received))).unref();
   }
   async function delegate(event) {
@@ -424,8 +425,9 @@ function voiceLookup({ bot, store, scopeNow, answer, discussion, recap, send, di
       // A recheck can follow a clarification with no citation. Give the
       // new read its usual window so a progress cue doesn't delay the answer.
       const revisiting=decision?.detail==='verify' || prior && (route==='followup' || decision?.focus==='last');
-      const elapsed=isDiscussion || historical || revisiting && !clientRead ? 0 : Math.max(0,now()-received);
-      const cueAt=clientRead ? Math.min(progressMs,1800) : progressMs;
+      const fastRead=route==='roundup' || decision?.detail==='citation';
+      const elapsed=isDiscussion || historical || fastRead || revisiting && !clientRead ? 0 : Math.max(0,now()-received);
+      const cueAt=clientRead && !fastRead ? Math.min(progressMs,1800) : progressMs;
       let progressSpoken=false;
       progressTimer = setTimeout(() => {
         if (signal.aborted || submitted || !current() || !canLookup()) return;
