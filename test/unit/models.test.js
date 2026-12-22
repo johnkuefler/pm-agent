@@ -22,7 +22,7 @@ test('only compatible operator assignments persist, refresh, and roll back witho
   assert.equal(version,0);
   assert.equal(assignments.slack,'gpt-6-luna');
   assert.equal(assignments.voice,'gpt-6-luna');
-  assert.equal(assignments.conversation,'claude-sonnet-5-5');
+  assert.equal(assignments.conversation,'claude-sonnet-5-6');
   for(const bad of [null,{}, {...assignments,slack:assignments.fast},{...assignments,other:'a'},{...assignments,screen:assignments.planning}])
     assert.equal((await put({assignments:bad,version})).status,409);
   const change={assignments:{...assignments,slack:'gpt-6.1-terra'},version};
@@ -38,6 +38,24 @@ test('only compatible operator assignments persist, refresh, and roll back witho
 test('Claude response budgets use provider-compatible thinking controls',()=>{
   const r=registry();
   assert.equal(r.claude('fast').thinking.type,'disabled');
-  assert.equal(r.claude('conversation').thinking.type,'between_tools');
+  assert.deepEqual(r.claude('conversation'),{model:'claude-sonnet-5-6',thinking:{type:'adaptive'},output_config:{effort:'low'}});
   assert.equal(r.claude('reasoning').thinking,undefined);
+});
+test('5.6 upgrades active and undo assignments once and keeps custom routing',async t=>{
+  const {keyFor,collaborationStore}=require('../../src/runtime/collaboration-store');
+  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'nora-models-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true,maxRetries:3}));
+  const opts={directory,postgres:()=>false};
+  const control=registry().control(opts);
+  const {defaults}=await control.refresh();
+  const assignments={...defaults,slack:'gpt-6.1-terra',reasoning:'claude-opus-5-5',conversation:'claude-sonnet-5-5'};
+  const previous={...defaults,reasoning:'claude-sonnet-5-5',fast:'claude-sonnet-5-5',conversation:'claude-opus-5-5'};
+  await collaborationStore(opts).update(keyFor('brain','model-assignments'),()=>({assignments,previous}));
+  const upgraded=await control.refresh();
+  assert.deepEqual(upgraded.assignments,{...defaults,slack:'gpt-6.1-terra'});
+  assert.equal(upgraded.version,2);
+  assert.equal((await registry().control(opts).refresh()).version,2);
+  assert.equal(await control.save({version:2,assignments}),null);
+  assert.deepEqual((await control.save({version:2,undo:true})).assignments,
+    {...defaults,fast:defaults.conversation,reasoning:defaults.conversation,conversation:defaults.reasoning});
 });

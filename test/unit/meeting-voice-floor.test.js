@@ -9,6 +9,24 @@ function packet(value, ms = 20) {
   return pcm.toString('base64');
 }
 
+test('transients cannot cancel a lookup before speech or after a progress cue, sustained speech still interrupts',()=>{
+  for(const shared of [true,false]){
+    let starts=0;
+    const floor=createVoiceFloor({direct:!shared,group:()=>shared,current:()=>true,send(){},
+      reading:()=>true,resume(){starts++;}});
+    floor.input(packet(800,250));
+    floor.input(packet(0,1300));
+    assert.equal(starts,1);
+    for(const ms of [20,40,80]){
+      floor.input(packet(900,ms));
+      floor.input(packet(0,350));
+      assert.equal(starts,1);
+    }
+    for(let i=0;i<5;i++)floor.input(packet(900));
+    assert.equal(starts,2);
+  }
+});
+
 test('a video handoff waits through queued playback and releases on silence or reset',()=>{
   let at=0;
   const f=createVoiceFloor({current:()=>true,now:()=>at,send(){}});

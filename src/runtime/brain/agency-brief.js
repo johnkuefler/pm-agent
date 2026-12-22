@@ -104,6 +104,7 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     if(blocker && !deadlines && !target && !candidates.includes(blocker))candidates[5]=blocker;
     const lines=candidates.map(taskLine);
     return {type:'teamwork',key:p.id,title:p.name,url:new URL('/app/projects/'+p.id,process.env.TEAMWORK_BASE_URL).href,
+      ...(rows[0]?.updatedAt && {activityAt:rows[0].updatedAt}),
       text:lines.join('\n') || 'No shareable tasks in the current task list.',at:now(),
       ...(candidates.some(t=>t.status==='blocked') && {blocked:true,blocker}),
       ...(deadlines && {nextDue:candidates[0] || null,upcoming:candidates,more:Boolean(data.meta?.page?.hasMore)}),
@@ -285,10 +286,10 @@ function agencyBriefs({store,db,call,twGet,financial,affect,now=Date.now,logger=
     },
     async meetingList(){return (await db.listTranscripts()).filter(t=>t.ended && t.utterance_count>0)
       .map(t=>({id:t.bot_id,date:t.ended})).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));},
-    async read(id){
+    async read(id,snapshot){
       const client=clients.find(c=>c.id===id);
       if(!client)return null;
-      const b=await store.read(briefKey(id));
+      const b=snapshot || await store.read(briefKey(id));
       if(!b?.updated || now()-b.updated>=2*HOUR)return null;
       const grants={wiki:new Set(client.vaults),teamwork:new Set(client.projects.map(p=>p.id)),fleet:new Set(client.agents.map(a=>a.slug))};
       return {...b,status:briefState(b,now()),sections:b.sections.filter(s=>grants[s.type]?.has(s.key)),meetings:meetings[id]||[]};

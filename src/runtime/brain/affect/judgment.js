@@ -89,6 +89,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     if(dialogue.context.checked)options.push('restatement');
     properties.changeCall={type:['string','null'],description:'Only to switch away from the cited call, including another undated meeting. Copy the exact words requesting a different meeting or date from latestUtterance alone. A topic change alone never switches calls. Otherwise null.'};
   } else if(recall)options.push('last_call','yesterday_call','today_call');
+  if(solo && !sharing)options.push('agency_news','client_update');
   const full={type:'object',additionalProperties:false,properties,required:Object.keys(properties)};
   const schema=quick ? {type:'object',additionalProperties:false,required:['turn'],properties:{turn:{anyOf:[
     {type:'string',enum:options},full
@@ -123,6 +124,7 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({model:require('../../models').model(role),store:false,reasoning_effort:'none',max_completion_tokens:voice&&dialogue.context?.sharing?215:150,
       messages:[{role:'system',content:video?system:system+' '+routing.instructions(voice)+shortcut+
+        (solo && !sharing?' Prefer agency_news for broad workplace developments, highlights or risks across accounts, including a casual request for what happened today. A check on your personal wellbeing alone is social. Choose client_update for a general update on a named client, even if spoken as a fragment after a broad update or an unanswered question. A new name sets the topic. For a particular source, task, meeting or detail use the specific service instead.':'')+
         (unresolved?' context.unresolved contains consecutive checks with no verified answer. For a direct records question first determine what new identifying detail the speaker supplied. A switch of service or asking for a different fact about the same unidentified item does not resolve it. Do not reuse a previously unmatched label. In that case return {clarify} asking for the one missing detail without repeating a question. A named activity is enough for a general process question. Read normally if the target is clear, even if a different system failed.':'')+
         (options.includes('restatement')?' Prefer restatement over same_call only when context.checked already answers the entire follow-up explicitly, including a reason stated there. Never for verification, a new detail, correction, different meeting, source request or changed decision.':'')+
         (sharing && dialogue.context.checkedSources?.length?' For a direct follow-up requiring additional facts from the last verified record use external with the checkedSources service label. Keep that topic unless the speaker changes it.':'')+
@@ -188,6 +190,10 @@ async function judge({apiKey=process.env.OPENAI_API_KEY,dialogue,voice=false,rec
     move:'work',event:'routine',focus:'current',initiative:value==='flag',issueIndex:-1,
     route:'general',detail:'ordinary',sources:[],invited:value==='visible',flag:value==='flag',
     ...(value==='visible' && {screen:'visible'})
+  };
+  if(options.includes(value) && ['agency_news','client_update'].includes(value))return {
+    move:'work',event:'routine',focus:'current',initiative:false,issueIndex:-1,directed:true,
+    route:value==='agency_news'?'roundup':'brief',detail:'overview',sources:[]
   };
   if(previous && value==='update')return {
     move:'listen',event:'routine',focus:'current',initiative:false,issueIndex:-1,

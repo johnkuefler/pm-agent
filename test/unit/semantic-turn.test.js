@@ -28,8 +28,8 @@ test('one decision for the signed message only and complexity independent of wor
   assert.equal(calls,1);
   assert.equal(turn(event),turn(source));
   assert.equal(turn({...event}),undefined);
-  assert.equal(slackResponseModel(turn(event)),'claude-sonnet-5-5');
-  assert.equal(slackResponseModel({complex:true}),'claude-opus-5-5');
+  assert.equal(slackResponseModel(turn(event)),'claude-sonnet-5-6');
+  assert.equal(slackResponseModel({complex:true}),'claude-opus-5-6');
 });
 test('an explicit task ID can route an effort lookup without relaxing the financial gate',async()=>{
   const {financial}=require('../helpers/guide-replay');

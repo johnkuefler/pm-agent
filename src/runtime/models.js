@@ -3,7 +3,7 @@
 const {keyFor,collaborationStore}=require('./collaboration-store');
 const key=keyFor('brain','model-assignments');
 const luna='gpt-6-luna', terra='gpt-6.1-terra', sol='gpt-6.2-sol';
-const sonnet='claude-sonnet-5-5', opus='claude-opus-5-5', haiku='claude-haiku-5-5';
+const sonnet='claude-sonnet-5-6', opus='claude-opus-5-6', haiku='claude-haiku-5-5';
 // Only offer swaps within a compatible provider and request shape. Never accept a URL or an arbitrary ID.
 const choices={
   reasoning:[opus,sonnet,'claude-opus-4-8'],
@@ -19,6 +19,20 @@ function valid(value) {
     Object.keys(value).length===Object.keys(choices).length &&
     Object.entries(choices).every(([role,ids])=>ids.includes(value[role]));
 }
+// Preserve unrelated operator choices and undo history in the same versioned write.
+function upgrade(row){
+  let changed=false;
+  for(const set of [row?.assignments,row?.previous]){
+    if(!set)continue;
+    for(const role of Object.keys(choices)){
+      const id=set[role];
+      if(id!=='claude-sonnet-5-5' && id!=='claude-opus-5-5')continue;
+      set[role]=id==='claude-sonnet-5-5'?sonnet:opus;
+      changed=true;
+    }
+  }
+  return changed && valid(row.assignments)?row:null;
+}
 function registry(){
   let state={version:0,assignments:defaults},timer;
   function accept(row){
@@ -30,14 +44,15 @@ function registry(){
     return state.assignments[role];
   }
   // Small JSON replies must leave room for the answer. Thinking controls differ by generation.
-  function claude(role) {
+  function claude(role,config) {
     const id=model(role);
     return {model:id,...(id===haiku?{thinking:{type:'disabled'}}:
-      id===sonnet?{thinking:{type:'between_tools'}}:{})};
+      id===sonnet?{thinking:{type:'adaptive'}}:{}),
+      ...(id===sonnet||config?{output_config:{...(id===sonnet && {effort:'low'}),...config}}:{})};
   }
   function control(options){
     const store=collaborationStore(options);
-    const refresh=async()=>accept(await store.read(key));
+    const refresh=async()=>accept((await store.update(key,upgrade)).value);
     async function save({version,assignments,undo}){
       if(!Number.isSafeInteger(version)||(!undo&&!valid(assignments)))return null;
       const result=await store.update(key,p=>{

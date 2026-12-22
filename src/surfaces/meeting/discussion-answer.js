@@ -55,8 +55,7 @@ async function answerDiscussion(question, excerpts, history, signal, financial, 
   // requests distinct from the assistant's wording and from project history.
   const prior = history.filter(h=>h.discussion && h.question && !financial(h.question)).map(h=>h.question);
   const request = () => post('https://api.anthropic.com/v1/messages', {
-    ...require('../../runtime/models').claude('conversation'), max_tokens: 220,
-    ...(context.preview ? {output_config:previewFormat} : context.compose && {output_config:editFormat}),
+    ...require('../../runtime/models').claude('conversation', context.preview ? previewFormat : context.compose && editFormat), max_tokens: 220,
     system: context.preview ? preview : context.compose ? edit : instructions,
     messages: [{role:'user',content:JSON.stringify({excerpts,prior,previousRequest:context.previousQuestion,
       assistantWording:context.lastReply,currentRequest:question})}],
