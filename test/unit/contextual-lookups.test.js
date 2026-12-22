@@ -229,6 +229,31 @@ test('silence cannot replace a live check and delayed captions can still complet
   assert.equal(live.acceptsCaption({start_ms:3000}),true);
   live.cancel();
 });
+test('a heard progress cue cannot retire the actual answer, but new speech or playback does',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  for(const next of ['silence','answer','interrupt']){
+    let finish,recover;
+    const replayed=[];
+    const bridge=voiceLookup({bot:'read',direct:true,available:()=>true,scopeNow:()=>({revision:'r'}),logger:{},
+      store:{update:async()=>({changed:true})},appraisal:()=>({route:'brief',move:'work'}),send(){},
+      dictate:line=>replayed.push(line),onSubmitted:(line,mismatch,start,compose,retry)=>{recover=retry;},
+      answer:()=>new Promise(resolve=>{finish=resolve;})});
+    bridge.hear({type:'session.input_transcript.delta',delta:'Update on Oak?',start_ms:0,end_ms:500});
+    const read=bridge.delegate({delegation:{id:'read',target:'client'}});
+    await new Promise(setImmediate);
+    t.mock.timers.tick(2200);
+    assert.ok(bridge.progress());
+    bridge.delivered({delta:'Let me check that.'});
+    finish({text:'Design is in review.',sources:[]});
+    await read;
+    if(next==='answer')bridge.delivered({delta:'Design'});
+    if(next==='interrupt')bridge.resume();
+    recover();
+    assert.deepEqual(replayed,next==='silence'?['Design is in review.']:[]);
+    bridge.cancel();
+  }
+});
+
 test('quick transcript checks skip progress even after routing, slow ones still acknowledge once',async t=>{
   t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
   const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(setImmediate);};
