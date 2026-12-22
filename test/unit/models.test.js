@@ -38,7 +38,9 @@ test('only compatible operator assignments persist, refresh, and roll back witho
 test('Claude response budgets use provider-compatible thinking controls',()=>{
   const r=registry();
   assert.equal(r.claude('fast').thinking.type,'disabled');
-  assert.deepEqual(r.claude('conversation'),{model:'claude-sonnet-5-6',thinking:{type:'adaptive'},output_config:{effort:'low'}});
+  assert.deepEqual(r.claude('conversation'),{model:'claude-sonnet-5-6',output_config:{effort:'low'}});
+  assert.deepEqual(r.claude('conversation',{format:{type:'json_schema'}}).output_config,
+    {effort:'low',format:{type:'json_schema'}});
   assert.equal(r.claude('reasoning').thinking,undefined);
 });
 test('5.6 upgrades active and undo assignments once and keeps custom routing',async t=>{
