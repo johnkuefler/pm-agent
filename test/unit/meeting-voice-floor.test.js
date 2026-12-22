@@ -279,6 +279,17 @@ test('direct questions can release earlier without shortening incomplete thought
     assert.equal(output.length,1);
   }
 });
+test('a completed question can settle before playback without granting the floor early',()=>{
+  const phases=[];
+  const floor=createVoiceFloor({direct:true,current:()=>true,send(){},pause:final=>phases.push(final)});
+  floor.input(packet(800,120));
+  floor.hear('What is the status of Oak?');
+  floor.input(packet(0,460));
+  assert.deepEqual(phases,[false,true]);
+  assert.equal(floor.stats.turns,0);
+  floor.input(packet(0,200));
+  assert.equal(floor.stats.turns,1);
+});
 test('a trailing word in direct conversation arrives before the unpunctuated final assessment',()=>{
   const phases=[];
   const floor=createVoiceFloor({direct:true,current:()=>true,send(){},pause:final=>phases.push(final)});

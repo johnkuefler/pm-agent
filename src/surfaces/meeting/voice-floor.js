@@ -207,7 +207,8 @@ function createVoiceFloor({ send, current, delivered, waitingForLine, reading, p
     // In direct calls the last word often arrives around a second after
     // the audio. Use that pause to stabilize it instead of classifying a
     // partial name. Punctuation and provider requests can still start early.
-    if (holding && paused===1 && quietMs>=Math.min(direct && !shared ? pauseMs : 450,normal)) {paused=2;pause?.(true);}
+    const waitForTail=direct && !shared && !words.trim().endsWith('?');
+    if (holding && paused===1 && quietMs>=Math.min(waitForTail ? pauseMs : 450,normal)) {paused=2;pause?.(true);}
     const threshold = holding && normal===pauseMs && checkingClose?.() ? pauseMs+950 : normal;
     // Delay the provider's go-ahead only while the current question is
     // being assessed. A delegation already in progress owns its own wait.
